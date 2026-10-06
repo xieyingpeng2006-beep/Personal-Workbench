@@ -6,6 +6,9 @@ import { invoke } from "@tauri-apps/api/core";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 class AudioStub extends EventTarget {
   src = ""; volume = 1; currentTime = 0; duration = 120; paused = true; error = null;
+  ended = false;
+  removeAttribute(name: string) { if (name === "src") this.src = ""; }
+  load() { this.currentTime = 0; this.ended = false; }
   play = vi.fn(async () => { this.paused = false; this.dispatchEvent(new Event("play")); });
   pause() { this.paused = true; this.dispatchEvent(new Event("pause")); }
 }
@@ -13,7 +16,7 @@ beforeEach(() => {
   vi.resetModules(); vi.resetAllMocks(); vi.stubGlobal("Audio", AudioStub);
   vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "url" : name === "music_lyric" ? "[00:00]first\n[00:30]second" : false));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(async () => { cleanup(); (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
 
 it("time updates render progress without rerendering queue, controls or unchanged lyrics", async () => {
   const { player } = await import("../src/lib/player");

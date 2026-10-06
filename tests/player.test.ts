@@ -4,7 +4,9 @@ import type { Song } from "../src/lib/player";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 class AudioStub extends EventTarget {
-  src = ""; volume = 1; currentTime = 0; duration = 0; paused = true; error = null;
+  src = ""; volume = 1; currentTime = 0; duration = 0; paused = true; ended = false; error: { code: number } | null = null;
+  removeAttribute(name: string) { if (name === "src") this.src = ""; }
+  load() { this.currentTime = 0; this.ended = false; this.error = null; }
   play = vi.fn(async () => { this.paused = false; });
   pause() { this.paused = true; }
 }
@@ -12,7 +14,7 @@ const song = (id: string, source = "netease"): Song => ({ id, source, name: id, 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 beforeEach(() => { vi.resetModules(); vi.resetAllMocks(); vi.stubGlobal("Audio", AudioStub); });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(async () => { (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
 
 describe("player request ordering", () => {
   it("never lets an old URL or finally overwrite a newer song", async () => {
@@ -170,7 +172,9 @@ describe("player reuse and URL cache", () => {
   it("expired audio error invalidates its cached link", async () => {
     vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "url" : ""));
     const { player } = await import("../src/lib/player");
-    await player.playSong(song("a")); player.audio.dispatchEvent(new Event("error"));
+    await player.playSong(song("a"));
+    (player.audio as unknown as AudioStub).error = { code: 2 };
+    player.audio.dispatchEvent(new Event("error"));
     await player.playSong(song("a"));
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(2);
   });
@@ -190,7 +194,10 @@ describe("player reuse and URL cache", () => {
     vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "url" : ""));
     const { player } = await import("../src/lib/player");
     await player.setQueue([song("a")], 0);
-    player.mode = "one"; player.audio.dispatchEvent(new Event("ended")); await flush();
+    player.mode = "one";
+    (player.audio as unknown as AudioStub).ended = true;
+    (player.audio as unknown as AudioStub).paused = true;
+    player.audio.dispatchEvent(new Event("ended")); await flush();
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(1);
     expect((player.audio as unknown as AudioStub).play).toHaveBeenCalledTimes(2);
   });

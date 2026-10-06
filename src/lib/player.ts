@@ -4,6 +4,7 @@ import { fromSong, toSong, trackKey } from "./music/bridge";
 import { musicContext } from "./music/context";
 import { musicService } from "./music/service";
 import type { Song } from "./music/types";
+import { replacePlayerOwner, releasePlayerOwner } from "./playerOwner";
 export type { Song } from "./music/types";
 
 type Listener = () => void;
@@ -28,30 +29,91 @@ export class PlayerEngine {
   private loadedKey: string | null = null;
   private activeSong: Song | null = null;
   private resolvedSong: { key: string; song: Song } | null = null;
+  private disposed = false;
+  private mediaGeneration = 0;
+  private playIntent = false;
+  private canAdvance = false;
+  private unbindMedia: (() => void) | null = null;
+  private checkNaturalEnd: (() => void) | null = null;
+  private unsubscribeAccount: () => void;
 
-  constructor() {
-    musicService.onAccountChanged(() => this.invalidateUrls());
+  private constructor() {
+    this.unsubscribeAccount = musicService.onAccountChanged(() => this.invalidateUrls());
     this.audio.volume = this.volume;
-    this.audio.addEventListener("ended", () => {
-      if (this.loading) return;
-      if (this.mode === "one") this.playAt(this.index, true);
-      else this.next();
-    });
-    this.audio.addEventListener("timeupdate", () => { this.cur = this.audio.currentTime; this.emit(); });
-    this.audio.addEventListener("durationchange", () => { this.dur = this.audio.duration || 0; this.emit(); });
-    this.audio.addEventListener("play", () => { this.playing = true; this.emit(); });
-    this.audio.addEventListener("pause", () => { this.playing = false; this.emit(); });
-    this.audio.addEventListener("error", () => {
-      if (this.loading && !this.loadedKey) return;
-      if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));
-      this.loadedKey = null;
-      this.playing = false;
-      if (this.audio.error) this.error = "歌曲无法播放（链接失效或格式不支持）";
-      this.emit();
-    });
+  }
+  static create() { return replacePlayerOwner(() => new PlayerEngine()); }
+
+  private syncPlaying() { this.playing = !this.disposed && !this.audio.paused && !this.audio.ended; }
+
+  private bindMedia(key: string) {
+    const generation = this.mediaGeneration;
+    const audio = this.audio, source = audio.src;
+    const current = () => !this.disposed && generation === this.mediaGeneration && this.loadedKey === key
+      && audio.src === source && (!audio.currentSrc || audio.currentSrc === source);
+    const handlers: Record<string, EventListener> = {
+      ended: () => {
+        if (!current() || !audio.ended || !this.playIntent || !this.canAdvance || this.loading
+          || !this.song || songKey(this.song) !== key) return;
+        this.canAdvance = false;
+        this.syncPlaying();
+        if (this.mode === "one") void this.playAt(this.index, true);
+        else this.next();
+      },
+      timeupdate: () => { if (current()) { this.cur = audio.currentTime; this.syncPlaying(); this.emit(); } },
+      durationchange: () => { if (current()) { this.dur = Number.isFinite(audio.duration) ? audio.duration : 0; this.emit(); } },
+      play: () => {
+        if (!current()) return;
+        // A delayed play event cannot undo a user's explicit pause.
+        if (!this.playIntent) { audio.pause(); this.syncPlaying(); this.emit(); return; }
+        this.syncPlaying(); this.canAdvance = this.playing; this.emit();
+      },
+      pause: () => {
+        if (!current() || !audio.paused) return;
+        // Browsers may dispatch pause before a natural ended event.
+        if (!audio.ended) { this.playIntent = false; this.canAdvance = false; }
+        this.syncPlaying(); this.emit();
+      },
+      error: () => {
+        if (!current() || !audio.error) return;
+        if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));
+        this.stopMedia();
+        this.requests.cancel();
+        this.loading = false;
+        this.error = "歌曲无法播放（链接失效或格式不支持）";
+        this.emit();
+      },
+    };
+    this.checkNaturalEnd = () => handlers.ended(new Event("ended"));
+    Object.entries(handlers).forEach(([event, handler]) => audio.addEventListener(event, handler));
+    this.unbindMedia = () => Object.entries(handlers).forEach(([event, handler]) => audio.removeEventListener(event, handler));
   }
 
-  sub(l: Listener) { this.ls.add(l); return () => { this.ls.delete(l); }; }
+  private stopMedia() {
+    this.mediaGeneration++;
+    this.playbackAttempt++;
+    this.playIntent = false; this.canAdvance = false;
+    this.unbindMedia?.(); this.unbindMedia = null;
+    this.checkNaturalEnd = null;
+    this.audio.pause();
+    this.audio.removeAttribute("src");
+    this.audio.load();
+    this.loadedKey = null;
+    this.syncPlaying();
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.requests.cancel();
+    this.pending = null; this.loading = false;
+    this.stopMedia();
+    this.unsubscribeAccount();
+    this.activeSong = null; this.resolvedSong = null;
+    this.cur = 0; this.dur = 0; this.lyrics = "";
+    this.emit(); this.ls.clear();
+  }
+
+  sub(l: Listener) { if (!this.disposed) this.ls.add(l); return () => { this.ls.delete(l); }; }
   private emit() { this.ls.forEach((l) => l()); }
 
   get song() { return this.queue[this.index] || null; }
@@ -64,17 +126,20 @@ export class PlayerEngine {
     this.playbackAttempt++;
     this.requests.cancel();
     this.pending = null;
+    this.stopMedia();
     this.loading = false;
     this.emit();
   }
 
   /** Successful account writes invalidate both cached and in-flight URLs. Current audio keeps playing. */
   invalidateUrls() {
+    if (this.disposed) return;
     musicService.invalidateUrls();
     if (this.loading) this.cancelPending();
   }
 
   playSong(s: Song, restart = false): Promise<void> {
+    if (this.disposed) return Promise.resolve();
     const key = songKey(s);
     if (this.loading && this.pending?.key === key) return this.pending.task;
     if (!restart && this.loadedKey === key && !this.audio.error && (s.localUrl || musicService.cached(fromSong(s)))) {
@@ -87,10 +152,10 @@ export class PlayerEngine {
   }
 
   private async loadSong(s: Song, key: string) {
-    this.playbackAttempt++;
+    this.stopMedia();
     const requestId = this.requests.start();
-    const current = () => this.requests.isCurrent(requestId);
-    this.audio.pause();
+    const generation = this.mediaGeneration;
+    const current = () => !this.disposed && generation === this.mediaGeneration && this.requests.isCurrent(requestId);
     this.activeSong = s; this.loadedKey = null; this.resolvedSong = null;
     this.loading = true; this.error = ""; this.lyrics = ""; this.cur = 0; this.dur = 0; this.emit();
     try {
@@ -100,6 +165,8 @@ export class PlayerEngine {
       this.resolvedSong = { key, song: toSong(resolvedTrack) };
       this.audio.src = url;
       this.loadedKey = key;
+      this.bindMedia(key);
+      this.playIntent = true;
       this.error = notice ?? "";
       // Lyrics are independent of autoplay success, but share the operation ID.
       if (musicService.adapter(resolvedTrack.ref.source).capabilities.lyrics !== "unsupported") {
@@ -108,68 +175,95 @@ export class PlayerEngine {
           .catch((error) => { if (current()) { this.error = "歌词加载失败：" + String(error); this.emit(); } });
       }
       await this.audio.play();
+      if (this.disposed) { this.stopMedia(); return; }
+      if (current()) {
+        this.syncPlaying();
+        if (this.playIntent && this.playing) this.canAdvance = true;
+      }
     } catch (error) {
       if (current() && !(error instanceof RequestCancelled)) {
         musicService.invalidate(fromSong(s));
         // Autoplay rejection does not invalidate the media already assigned.
         // A subsequent user gesture can resume it without another URL lookup.
         if (this.audio.error) this.loadedKey = null;
+        this.playIntent = false; this.canAdvance = false; this.syncPlaying();
         this.error = "播放失败：" + String(error); this.emit();
       }
     } finally {
-      if (current()) { this.loading = false; this.emit(); }
+      if (current()) {
+        this.loading = false; this.syncPlaying(); this.emit();
+        // Very short media can end while play() is still settling.
+        if (this.audio.ended) this.checkNaturalEnd?.();
+      }
     }
   }
 
-  setQueue(q: Song[], i: number) { this.queue = q; this.emit(); return this.playAt(i); }
-  addToQueue(s: Song) { this.queue = [...this.queue, s]; this.emit(); }
+  setQueue(q: Song[], i: number) { if (this.disposed) return Promise.resolve(); this.queue = q; this.emit(); return this.playAt(i); }
+  addToQueue(s: Song) { if (this.disposed) return; this.queue = [...this.queue, s]; this.emit(); }
   playAt(i: number, restart = false): Promise<void> {
-    if (i < 0 || i >= this.queue.length) return Promise.resolve();
+    if (this.disposed || i < 0 || i >= this.queue.length) return Promise.resolve();
     if (this.index !== i) { this.index = i; this.emit(); }
     return this.playSong(this.queue[i], restart);
   }
   removeFromQueue(i: number) {
-    if (i < 0 || i >= this.queue.length) return;
+    if (this.disposed || i < 0 || i >= this.queue.length) return;
     const song = this.song;
     this.queue = this.queue.filter((_, index) => index !== i);
     this.index = song ? this.queue.indexOf(song) : -1;
     this.emit();
     if (this.index < 0) {
       if (this.queue.length) void this.playAt(Math.min(i, this.queue.length - 1));
-      else { this.cancelPending(); this.audio.pause(); this.audio.src = ""; this.loadedKey = null; this.activeSong = null; this.cur = 0; this.dur = 0; this.lyrics = ""; this.emit(); }
+      else { this.cancelPending(); this.activeSong = null; this.resolvedSong = null; this.cur = 0; this.dur = 0; this.lyrics = ""; this.emit(); }
     }
   }
   next() { if (this.queue.length) this.playAt((this.index + 1) % this.queue.length, true); }
   prev() { if (this.queue.length) this.playAt((this.index - 1 + this.queue.length) % this.queue.length, true); }
   private async resume() {
     const attempt = ++this.playbackAttempt;
+    const generation = this.mediaGeneration;
+    const current = () => !this.disposed && generation === this.mediaGeneration && attempt === this.playbackAttempt;
+    this.playIntent = true;
     try {
       await this.audio.play();
-      if (attempt === this.playbackAttempt && this.error.startsWith("播放失败")) {
-        this.error = ""; this.emit();
+      if (this.disposed) { this.stopMedia(); return; }
+      if (generation === this.mediaGeneration && !this.playIntent) {
+        this.audio.pause(); this.syncPlaying(); this.emit(); return;
+      }
+      if (current()) {
+        this.syncPlaying(); this.canAdvance = this.playIntent && this.playing;
+        if (this.error.startsWith("播放失败")) this.error = "";
+        this.emit();
       }
     }
     catch (error) {
-      if (attempt === this.playbackAttempt) {
+      if (current()) {
         if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));
         if (this.audio.error) this.loadedKey = null;
+        this.playIntent = false; this.canAdvance = false; this.syncPlaying();
         this.error = "播放失败：" + String(error); this.emit();
       }
     }
   }
   toggle() {
-    if (this.loading) { this.cancelPending(); this.audio.pause(); return; }
+    if (this.disposed) return;
+    if (this.loading) { this.cancelPending(); return; }
     if (!this.audio.src || !this.loadedKey) return;
-    if (!this.audio.paused) { this.playbackAttempt++; this.audio.pause(); return; }
+    if (!this.audio.paused) {
+      this.playbackAttempt++; this.playIntent = false; this.canAdvance = false;
+      this.audio.pause(); this.syncPlaying(); this.emit(); return;
+    }
     // Resume the existing media buffer, even if the URL cache has expired.
     void this.resume();
   }
-  seek(t: number) { this.audio.currentTime = t; this.cur = t; this.emit(); }
-  setVolume(v: number) { this.volume = v; this.audio.volume = v; this.emit(); }
-  toggleMode() { this.mode = this.mode === "all" ? "one" : "all"; this.emit(); }
+  seek(t: number) { if (this.disposed) return; this.audio.currentTime = t; this.cur = t; this.emit(); }
+  setVolume(v: number) { if (this.disposed) return; this.volume = v; this.audio.volume = v; this.emit(); }
+  toggleMode() { if (this.disposed) return; this.mode = this.mode === "all" ? "one" : "all"; this.emit(); }
 }
 
-export const player = new PlayerEngine();
+export const player = PlayerEngine.create();
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => releasePlayerOwner(player));
+}
 
 /** 解析 LRC 歌词为 [{time, text}] */
 export function parseLrc(lrc: string): { time: number; text: string }[] {

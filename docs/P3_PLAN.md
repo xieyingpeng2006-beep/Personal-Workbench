@@ -26,6 +26,21 @@
 
 ## 当前事实与范围
 
+### 播放器生命周期紧急修复（功能开发暂停，待人工重启验收）
+
+- 修复前阶段一代码已提交为 `0c00889`，可作为回退检查点。P3 阶段二/三继续暂停。
+- 原因：模块级 player 在 HMR 重执行时创建新 Audio，旧实例缺少销毁；原 ended 只检查 loading，旧监听没有 TrackRef/代际和暂停意图隔离。
+- `playerOwner.ts` 使用 globalThis 的 Symbol 所有权槽；创建新引擎前先 dispose 旧 owner。PlayerEngine 构造器改为 private，经 create() 取得所有权。import.meta.hot.dispose 释放旧 owner，迟到的旧 dispose 不删除新 owner。
+- dispose 幂等：请求失效、移除全部媒体监听、pause、removeAttribute('src')、load() 释放媒体、解除账号订阅和 UI 订阅；已销毁引擎不能再播放或切歌，迟到 play 成功会再次停止旧媒体。
+- 每次加载新曲先停止和释放旧媒体，并递增 mediaGeneration；事件闭包绑定歌曲 key、代际、src/currentSrc。时间、错误、play/pause 与 ended 都过滤旧回调，同一曲和暂停恢复仍复用有效媒体。
+- 自动续播要求当前歌曲身份、真实 audio.ended、用户播放意图、已成功开始播放及非加载状态；显式暂停立即撤销续播，自然结束时的 paused=true 不被误判为用户暂停。重复 ended 不重复推进，极短音频在 play Promise 未完成时自然结束也会正确收敛。
+- UI 的 playing 在操作和媒体事件后从 audio.paused/ended 同步；迟到 play 事件不能推翻显式暂停。普通切页/关闭面板仍只清理 UI，不调用 dispose。
+- 新增 playerLifecycle.test.ts 的 13 项回归：切歌立即释放、旧回调失效、暂停后 ended 不续播、自然结束一次推进、极短音频结束、外部暂停、迟到媒体事件、反复切歌监听计数、完整幂等销毁、迟到 URL/play、模块重执行替换及旧 owner 迟到释放。
+- 原 72 项前端测试及断言保留；Audio 夹具补齐 removeAttribute/load/ended/error 真实语义，并在测试结束 dispose，避免全局所有权跨用例泄露。当前前端 14 文件/85 项与 Rust 13 项全部通过，npm run build、严格 Clippy、cargo build 通过。仍有既有 MSVC linker_messages 提示。
+- 已运行 npm run tauri dev；另在该 Vite 开发服务器上用无头 Edge 的真实 HTMLAudio 和静音 WAV Blob 做三轮切歌/暂停/恢复、自然结束及模块重执行检查，替换后活跃 Audio 数为 1。该检查是原生浏览器媒体状态验证，不是 WebView2 真实网易云音源听感验收。
+- 用户将完整关闭终端和开发窗口、重新 npm run tauri dev 后做最终人工验收；首次重启清除修复前未登记的旧孤儿 Audio。原始 bug 不应标记为已人工通过。
+- 临时 Edge 配置目录的递归清理被自动审批检查拒绝（blocked by policy，无具体原因），保留 `%USERPROFILE%\AppData\Local\Temp\wb-player-smoke-zkgLyR`；不影响项目代码/测试。
+
 - 用户实测 music_play_url 返回“酷狗直链解析失败或超时，建议换网易云源”。这表明现有接口没有在预算内给出可用直链，单凭此响应不能区分版权、签名、风控或网络原因。
 - 停止投入酷狗 VIP/高级接口逆向。保留旧接口尽力解析、单接口 2 秒/总预算 5 秒、现有友好提示和网易云回退；旧签名处标记 TODO。
 - 优先保证网易云搜索、播放、歌词、cookie 与歌单体验；不承诺无权限账号可播放 VIP 内容。

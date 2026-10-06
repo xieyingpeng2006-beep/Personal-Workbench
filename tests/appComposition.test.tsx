@@ -20,6 +20,9 @@ vi.mock("../src/components/views/SettingsView", () => ({ SettingsView: () => nul
 class AudioStub extends EventTarget {
   static instances: AudioStub[] = [];
   src = ""; volume = 1; currentTime = 0; duration = 300; paused = true; error = null;
+  ended = false;
+  removeAttribute(name: string) { if (name === "src") this.src = ""; }
+  load() { this.currentTime = 0; this.ended = false; }
   constructor() { super(); AudioStub.instances.push(this); }
   play = vi.fn(async () => { this.paused = false; this.dispatchEvent(new Event("play")); });
   pause = vi.fn(() => { this.paused = true; this.dispatchEvent(new Event("pause")); });
@@ -28,7 +31,7 @@ beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks(); localStorage.clear(); localStorage.setItem("wb_agent_open", "0");
   AudioStub.instances = []; vi.stubGlobal("Audio", AudioStub);
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(async () => { cleanup(); (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
 
 it.each([false, true])("keeps the singleton audio and player panel mounted across views and closing (dark=%s)", async (dark) => {
   localStorage.setItem("wb_dark", dark ? "1" : "0");

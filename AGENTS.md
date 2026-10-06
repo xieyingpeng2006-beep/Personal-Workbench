@@ -151,3 +151,11 @@ src-tauri/（Rust 后端）
 - 2026-10-07 重新验证 npm test（61）、npm run build、cargo test（13）、严格 Clippy 与 cargo build 均通过；MSVC 链接器提示仍存在。
 - 阶段一新增 lib/music 适配层及后端 music/{http,account,netease,kugou}；music.rs 保留 IPC 兼容包装。直链缓存只在 MusicService，PlayerEngine 只合并整个媒体启动任务，不创建新 Audio；显示歌曲可使用 displaySong，队列身份仍用 song。
 - 阶段一当前前端 72 项/13 文件、Rust 13 项全通过，前后端构建与严格 Clippy 通过。npm run tauri dev 已启动正常，窗口供用户人工验收。V9、asset 权限和持久化 UI 尚未实施；本地仍为会话 Blob。
+
+## 十二、播放器生命周期修复（P3 功能暂停）
+
+- 阶段一修复前检查点 `0c00889`；当前等待用户完整重启开发窗口并验收播放器，禁止继续 P3 阶段二/三。
+- playerOwner 的全局 Symbol 所有权与 HMR dispose 必须保留；新的引擎创建前销毁旧 owner，迟到旧销毁不能删除新 owner。普通面板关闭/切页不得 dispose。
+- 切歌使媒体代际失效、解绑事件、pause、移除 src、load 释放资源，再绑定当前歌曲身份/代际/src；销毁还要取消请求、账号订阅和 UI 订阅。
+- ended 必须验证真实 ended 和用户播放意图，不可仅检查 paused（自然结束也为 true）；用户暂停立即撤销续播，旧回调与销毁后的迟到 Promise 不可恢复播放。
+- 当前前端 85 项（保留全部原 72 项）、Rust 13 项及构建/严格 Clippy 通过。真实 Edge Audio 开发服务器测试三轮通过；WebView2 听感和真实音源最终验收待用户重启完成。
