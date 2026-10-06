@@ -146,6 +146,8 @@ src-tauri/（Rust 后端）
 ## 十一、P3 设计状态（2026-10-07）
 
 - 用户决定暂停酷狗 VIP/高级 API 逆向；保持友好失败提示、预算与网易云回退，旧签名处 TODO 不表示已支持高级 API。
-- P3 方案见 docs/P3_PLAN.md，当前仅设计，必须获得用户确认后才能实施适配层、V9 迁移、曲库或文件权限变更。
+- P3 方案见 docs/P3_PLAN.md，用户已批准；阶段一适配层/兼容层已实施，必须等待用户人工验收确认才进入阶段二 V9、原子曲库导入与受控 asset 协议，阶段三同样须上一阶段确认。
 - 拟统一 TrackRef / Track / PlaybackResource 与音乐源能力接口；player 保留唯一 Audio，曲库只持久化路径/元数据，不持久化 Blob 或签名 URL。
 - 2026-10-07 重新验证 npm test（61）、npm run build、cargo test（13）、严格 Clippy 与 cargo build 均通过；MSVC 链接器提示仍存在。
+- 阶段一新增 lib/music 适配层及后端 music/{http,account,netease,kugou}；music.rs 保留 IPC 兼容包装。直链缓存只在 MusicService，PlayerEngine 只合并整个媒体启动任务，不创建新 Audio；显示歌曲可使用 displaySong，队列身份仍用 song。
+- 阶段一当前前端 72 项/13 文件、Rust 13 项全通过，前后端构建与严格 Clippy 通过。npm run tauri dev 已启动正常，窗口供用户人工验收。V9、asset 权限和持久化 UI 尚未实施；本地仍为会话 Blob。

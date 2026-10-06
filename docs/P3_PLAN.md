@@ -1,6 +1,26 @@
-# P3 音乐源适配层与本地曲库（方案待用户确认）
+# P3 音乐源适配层与本地曲库（方案已获批准）
 
-日期：2026-10-07。此文档是设计提案，尚未实施适配层、数据库迁移或本地文件权限变更。
+日期：2026-10-07。用户已批准方案并要求逐阶段人工验收：阶段一已实施，等待人工验收；阶段二和阶段三须在上一阶段人工确认后开始。
+
+## 阶段一实施记录
+
+- 前端新增 lib/music 的 types、bridge、context、errors、service 与 netease/kugou/local 适配器；网易云搜索、直链、歌词、账号及歌单均通过适配层调用原 IPC。duration_ms 正确转换为 durationMs；cookie 状态只显示已配置。
+- MusicService 接管唯一的直链缓存、解析任务合并、账号失效和准确跨源匹配。PlayerEngine 保留 Audio、媒体事件和整个播放启动任务合并（包含 audio.play）；这是媒体启动合并，不是第二份直链缓存。
+- RequestScope 增加随取消失效的 AbortSignal；上下文只在前端传递，IPC 仍使用独立 requestId。写入账号不作假取消，成功后缓存失效及取消旧播放器任务不依赖组件是否仍挂载。
+- MusicPlayer 接入搜索、账号、歌单适配层；账号保存有并发 guard，初始账号读取按平台代际过滤。回退显示实际歌曲元数据，队列保留原请求；暂停恢复、切页与分区订阅保留。
+- 后端 music.rs 保留七个音乐 IPC 兼容命令，拆出 music/http.rs、account.rs、netease.rs、kugou.rs。原连接池、账号原子文件存储、酷狗 2/5 秒预算及取消保持。
+- 本地 adapter 此阶段仅桥接原会话 Blob 播放，声明索引搜索/歌词尚不支持；未添加 V9、dialog 或 asset 权限，待阶段二实施。
+- 保留原 61 项前端测试与 13 项 Rust 测试；酷狗缓存测试改用歌名/作者匹配的候选，歌词 Profiler 测试等待独立歌词结果后采样，原断言保留。新增 11 项 MusicService 契约测试，合计前端 13 文件/72 项。
+- npm test（72 项）、npm run build、cargo test --offline --locked（13 项）、严格 Clippy、cargo build --offline --locked 已通过；既有 MSVC linker_messages 提示仍存在。
+- 已执行 npm run tauri dev：Vite 1420 启动，target/debug/workbench-tauri.exe 运行，窗口“个人工作台”响应正常。运行中的开发会话保留供用户验收；启动验证不等同于真实账号在线功能已人工通过。
+
+### 人工验收与下一步门槛
+
+1. 网易云搜索已知可播放歌曲，选择播放；确认歌词、时长、封面与作者显示正常。
+2. 同曲连续点击；暂停后恢复；切换业务页/关闭播放器面板，确认不断播、不重新加载恢复位置。
+3. 自己的网易云 cookie 保存/清除：成功显示“已配置/未配置”，正常拉取歌单；失败保留输入，不关闭表单。
+4. 酷狗失败保留友好提示；有准确匹配时提示网易云回退，无法匹配时不播放搜索第一条。
+5. 人工确认阶段一后再实施阶段二 V9、原子索引导入与受控 asset 协议；阶段三 UI 需阶段二确认。无需重新批准总体方案。
 
 提交前回归：npm test（61 项）、npm run build、cargo test --offline --locked（13 项）、严格 Clippy 与 cargo build --offline --locked 全部通过；仍有既有 MSVC 链接器提示。工作区根目录 PROJECT_SUMMARY.md 与 AGENTS.md 已保存，但处于本 Git 仓库之外；本提案与项目 AGENTS.md 随代码提交。
 

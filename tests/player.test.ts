@@ -100,7 +100,7 @@ describe("player reuse and URL cache", () => {
   it("retains fallback metadata and skips both lookups for cached Kugou fallback", async () => {
     vi.mocked(invoke).mockImplementation((name, args) => {
       if (name === "music_play_url") return (args as { source: string }).source === "kugou" ? Promise.reject(new Error("unavailable")) : Promise.resolve("fallback-url");
-      if (name === "music_search") return Promise.resolve([song("match")]);
+      if (name === "music_search") return Promise.resolve([{ ...song("match"), name: "a" }]);
       return Promise.resolve("lyrics");
     });
     const { player } = await import("../src/lib/player");
@@ -110,6 +110,10 @@ describe("player reuse and URL cache", () => {
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(2);
     expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_search")).toHaveLength(1);
     expect(player.error).toContain("自动切换");
+    player.queue = [song("a", "kugou")]; player.index = 0;
+    expect(player.displaySong?.source).toBe("netease");
+    expect(player.displaySong?.id).toBe("match");
+    expect(player.song?.source).toBe("kugou");
     expect(invoke).toHaveBeenLastCalledWith("music_lyric", expect.objectContaining({ source: "netease", id: "match" }));
   });
 

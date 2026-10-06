@@ -72,7 +72,7 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
 });
 
 export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
-  const song = usePlayerValue(() => player.song);
+  const song = usePlayerValue(() => player.displaySong);
   const playing = usePlayerValue(() => player.playing);
   const p = { playing };
   return <>

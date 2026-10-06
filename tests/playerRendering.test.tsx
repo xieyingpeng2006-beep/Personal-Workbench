@@ -19,6 +19,8 @@ it("time updates render progress without rerendering queue, controls or unchange
   const { player } = await import("../src/lib/player");
   const { MusicProgress, MusicLyrics, MusicQueue, MusicControls } = await import("../src/components/music/PlayerParts");
   await player.setQueue([{ id: "a", source: "netease", name: "song", artist: "artist", album: "", pic: "", durationMs: 120000 }], 0);
+  // Lyrics load independently of audio; wait for that result before profiling it.
+  await vi.waitFor(() => expect(player.lyrics).toContain("second"));
   const progress = vi.fn(), lyrics = vi.fn(), queue = vi.fn(), controls = vi.fn();
   render(<>
     <Profiler id="progress" onRender={progress}><MusicProgress /></Profiler>

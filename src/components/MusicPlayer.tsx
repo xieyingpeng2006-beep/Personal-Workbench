@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { invoke } from "@tauri-apps/api/core";
 import { player, Song } from "../lib/player";
 import { RequestScope } from "../lib/requests";
+import { sourceId, toSong } from "../lib/music/bridge";
+import { musicContext } from "../lib/music/context";
+import { musicService } from "../lib/music/service";
 import { Icon } from "../lib/icons";
 import { usePlayerValue } from "../hooks/usePlayerValue";
 import { MusicControls, MusicError, MusicProgress, MusicQueue, MusicSong } from "./music/PlayerParts";
@@ -13,7 +15,7 @@ const SOURCES = [
 ];
 
 export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
-  const song = usePlayerValue(() => player.song);
+  const song = usePlayerValue(() => player.displaySong);
   const [source, setSource] = useState("netease");
   const [kw, setKw] = useState("");
   const [results, setResults] = useState<Song[]>([]);
@@ -36,6 +38,9 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
   const playlistRequests = useRef(new RequestScope());
   const [cookieError, setCookieError] = useState("");
   const mounted = useRef(false);
+  const accountEpoch = useRef({ netease: 0, kugou: 0 });
+  const accountBusy = useRef(false);
+  const [savingAccount, setSavingAccount] = useState(false);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; searchRequests.current.cancel(); playlistRequests.current.cancel(); };
@@ -46,19 +51,25 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
     if (!props.open) { playlistRequests.current.cancel(); setShowPls(false); }
   }, [source, kw, props.open]);
   const saveCookie = async (platform: "netease" | "kugou", cookie: string) => {
+    if (accountBusy.current) return;
+    accountBusy.current = true; accountEpoch.current[platform]++; setSavingAccount(true);
     setCookieError("");
     try {
-      await invoke("set_music_cookie", { platform, cookie });
-      player.invalidateUrls();
+      await musicService.saveAccount(platform, cookie);
       if (!mounted.current) return;
       if (platform === "netease") setCookieNetease(!!cookie);
       else setCookieKugou(!!cookie);
       setCookieInput(""); setShowCookie(false);
     } catch (error) { if (mounted.current) setCookieError("账号保存失败：" + String(error)); }
+    finally { accountBusy.current = false; if (mounted.current) setSavingAccount(false); }
   };
   useEffect(() => {
-    invoke<boolean>("has_music_cookie", { platform: "netease" }).then((value) => { if (mounted.current) setCookieNetease(value); }).catch((error) => { if (mounted.current) setCookieError("账号读取失败：" + String(error)); });
-    invoke<boolean>("has_music_cookie", { platform: "kugou" }).then((value) => { if (mounted.current) setCookieKugou(value); }).catch((error) => { if (mounted.current) setCookieError("账号读取失败：" + String(error)); });
+    const epoch = { ...accountEpoch.current };
+    let active = true;
+    const current = (platform: "netease" | "kugou") => active && mounted.current && epoch[platform] === accountEpoch.current[platform];
+    musicService.accountStatus("netease").then((value) => { if (current("netease")) setCookieNetease(value.status === "configured"); }).catch((error) => { if (current("netease")) setCookieError("账号读取失败：" + String(error)); });
+    musicService.accountStatus("kugou").then((value) => { if (current("kugou")) setCookieKugou(value.status === "configured"); }).catch((error) => { if (current("kugou")) setCookieError("账号读取失败：" + String(error)); });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -70,7 +81,8 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
     const requestId = searchRequests.current.start();
     setSearching(true); setSearchErr("");
     try {
-      const r = await searchRequests.current.invoke<Song[]>(requestId, "music_search", { source, keyword: kw.trim() });
+      const page = await musicService.search(sourceId(source), kw.trim(), musicContext(searchRequests.current, requestId));
+      const r = page.items.map(toSong);
       if (!searchRequests.current.isCurrent(requestId)) return;
       playlistRequests.current.cancel();
       setResults(r); setShowResults(true); setShowPls(false); setShowList(false);
@@ -89,7 +101,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
     const requestId = playlistRequests.current.start();
     setShowPls(true); setShowResults(false); setShowList(false); setPlsErr(""); setPls(null);
     try {
-      const r = await playlistRequests.current.invoke<Array<{ id: number; name: string; trackCount: number }>>(requestId, "music_my_playlists", {});
+      const r = await musicService.playlists("netease", musicContext(playlistRequests.current, requestId));
       if (!playlistRequests.current.isCurrent(requestId)) return;
       setPls(r.map((x) => ({ id: String(x.id), name: x.name, trackCount: x.trackCount })));
     } catch (e) { if (playlistRequests.current.isCurrent(requestId)) setPlsErr(String(e)); }
@@ -97,7 +109,8 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
   const openPl = async (pid: string) => {
     const requestId = playlistRequests.current.start();
     try {
-      const songs = await playlistRequests.current.invoke<Song[]>(requestId, "music_playlist_songs", { pid });
+      const tracks = await musicService.playlistTracks("netease", pid, musicContext(playlistRequests.current, requestId));
+      const songs = tracks.map(toSong);
       if (!playlistRequests.current.isCurrent(requestId)) return;
       if (!songs.length) { setPlsErr("该歌单是空的"); return; }
       player.setQueue(songs, 0); setShowPls(false);
@@ -155,21 +168,21 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
           <div className="mp-cookie">
             <div className="mp-cookie-row">
               <span className="mp-cookie-plat">网易云</span>
-              <span className={"mp-plat-tag" + (cookieNetease ? " on" : "")}>{cookieNetease ? "已登录" : "未登录"}</span>
+              <span className={"mp-plat-tag" + (cookieNetease ? " on" : "")}>{cookieNetease ? "已配置" : "未配置"}</span>
               <input value={cookieTarget === "netease" ? cookieInput : ""}
                 placeholder="网页版 Cookie 里的 MUSIC_U 值" onFocus={() => setCookieTarget("netease")}
                 onChange={(e) => setCookieInput(e.target.value)} />
-              <button className="mp-go" onClick={() => void saveCookie("netease", cookieInput.trim())}>保存</button>
-              {cookieNetease && <button className="mp-go mp-cookie-clear" onClick={() => void saveCookie("netease", "")}>清除</button>}
+              <button className="mp-go" disabled={savingAccount} onClick={() => void saveCookie("netease", cookieInput.trim())}>保存</button>
+              {cookieNetease && <button className="mp-go mp-cookie-clear" disabled={savingAccount} onClick={() => void saveCookie("netease", "")}>清除</button>}
             </div>
             <div className="mp-cookie-row">
               <span className="mp-cookie-plat">酷狗</span>
-              <span className={"mp-plat-tag" + (cookieKugou ? " on" : "")}>{cookieKugou ? "已登录" : "未登录"}</span>
+              <span className={"mp-plat-tag" + (cookieKugou ? " on" : "")}>{cookieKugou ? "已配置" : "未配置"}</span>
               <input value={cookieTarget === "kugou" ? cookieInput : ""}
                 placeholder="酷狗网页版 Cookie（可选，提升直链成功率）" onFocus={() => setCookieTarget("kugou")}
                 onChange={(e) => setCookieInput(e.target.value)} />
-              <button className="mp-go" onClick={() => void saveCookie("kugou", cookieInput.trim())}>保存</button>
-              {cookieKugou && <button className="mp-go mp-cookie-clear" onClick={() => void saveCookie("kugou", "")}>清除</button>}
+              <button className="mp-go" disabled={savingAccount} onClick={() => void saveCookie("kugou", cookieInput.trim())}>保存</button>
+              {cookieKugou && <button className="mp-go mp-cookie-clear" disabled={savingAccount} onClick={() => void saveCookie("kugou", "")}>清除</button>}
             </div>
           </div>
         )}

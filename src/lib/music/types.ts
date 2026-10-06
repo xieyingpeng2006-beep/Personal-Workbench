@@ -1,0 +1,39 @@
+import type { RequestScope } from "../requests";
+
+export type SourceId = "netease" | "kugou" | "local";
+export type TrackRef = { source: "netease" | "kugou"; sourceTrackId: string }
+  | { source: "local"; libraryTrackId: string };
+export interface Song {
+  source: string; id: string; name: string; artist: string; album: string;
+  pic: string; durationMs: number; fee?: number; localUrl?: string;
+}
+export interface Track {
+  ref: TrackRef; title: string; artists: string[]; album?: string;
+  durationMs: number | null; coverUrl?: string;
+  access: "unknown" | "public" | "account_required" | "unavailable";
+  fee?: number;
+  /** Compatibility for session-only files until persistent library implementation. */
+  sessionUrl?: string;
+}
+export interface PlaybackResource {
+  requestedRef: TrackRef; resolvedTrack: Track; url: string; expiresAt?: number; notice?: string;
+}
+export interface SearchPage { items: Track[]; nextCursor?: string }
+export type LyricResult = { status: "available"; lrc: string } | { status: "none" | "unsupported"; lrc: "" };
+export interface AccountStatus { status: "unconfigured" | "configured" | "verified" | "expired" | "unsupported" }
+export type Capability = "supported" | "best_effort" | "unsupported";
+export interface RequestContext { operationId: string; signal: AbortSignal; scope: RequestScope }
+export interface Playlist { id: string; name: string; trackCount: number }
+export interface MusicSourceAdapter {
+  id: SourceId;
+  capabilities: Record<"search" | "playback" | "lyrics" | "account" | "playlists", Capability>;
+  search(query: string, ctx: RequestContext): Promise<SearchPage>;
+  resolvePlayback(track: Track, ctx: RequestContext): Promise<PlaybackResource>;
+  lyrics(ref: TrackRef, ctx: RequestContext): Promise<LyricResult>;
+  accountStatus(): Promise<AccountStatus>;
+  saveAccount(cookie: string): Promise<void>;
+  playlists?: {
+    list(ctx: RequestContext): Promise<Playlist[]>;
+    tracks(id: string, ctx: RequestContext): Promise<Track[]>;
+  };
+}

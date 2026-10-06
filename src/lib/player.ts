@@ -1,23 +1,13 @@
 /* 音乐播放引擎（Word APP5 需求3）：全局单例，切页/关闭面板不断播 */
 import { RequestScope, RequestCancelled } from "./requests";
-
-export interface Song {
-  source: string;      // netease / kugou / local
-  id: string;
-  name: string;
-  artist: string;
-  album: string;
-  pic: string;
-  durationMs: number;
-  fee?: number;        // 网易云：1=VIP（APP8 显示原因徽标）
-  localUrl?: string;   // 本地文件 blob URL
-}
+import { fromSong, toSong, trackKey } from "./music/bridge";
+import { musicContext } from "./music/context";
+import { musicService } from "./music/service";
+import type { Song } from "./music/types";
+export type { Song } from "./music/types";
 
 type Listener = () => void;
-type ResolvedUrl = { url: string; played: Song; notice: string; expiresAt: number };
-const URL_CACHE_TTL = 60_000;
-const URL_CACHE_LIMIT = 64;
-const songKey = (song: Song) => JSON.stringify([song.source, song.id, song.localUrl || ""]);
+const songKey = (song: Song) => trackKey(fromSong(song));
 
 export class PlayerEngine {
   audio = new Audio();
@@ -34,12 +24,13 @@ export class PlayerEngine {
   private requests = new RequestScope();
   private playbackAttempt = 0;
   private ls = new Set<Listener>();
-  private urls = new Map<string, ResolvedUrl>();
   private pending: { key: string; task: Promise<void> } | null = null;
   private loadedKey: string | null = null;
-  private activeKey: string | null = null;
+  private activeSong: Song | null = null;
+  private resolvedSong: { key: string; song: Song } | null = null;
 
   constructor() {
+    musicService.onAccountChanged(() => this.invalidateUrls());
     this.audio.volume = this.volume;
     this.audio.addEventListener("ended", () => {
       if (this.loading) return;
@@ -52,7 +43,7 @@ export class PlayerEngine {
     this.audio.addEventListener("pause", () => { this.playing = false; this.emit(); });
     this.audio.addEventListener("error", () => {
       if (this.loading && !this.loadedKey) return;
-      if (this.activeKey) this.urls.delete(this.activeKey);
+      if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));
       this.loadedKey = null;
       this.playing = false;
       if (this.audio.error) this.error = "歌曲无法播放（链接失效或格式不支持）";
@@ -64,6 +55,10 @@ export class PlayerEngine {
   private emit() { this.ls.forEach((l) => l()); }
 
   get song() { return this.queue[this.index] || null; }
+  get displaySong() {
+    const song = this.song;
+    return song && this.resolvedSong?.key === songKey(song) ? this.resolvedSong.song : song;
+  }
 
   cancelPending() {
     this.playbackAttempt++;
@@ -75,21 +70,14 @@ export class PlayerEngine {
 
   /** Successful account writes invalidate both cached and in-flight URLs. Current audio keeps playing. */
   invalidateUrls() {
-    this.urls.clear();
+    musicService.invalidateUrls();
     if (this.loading) this.cancelPending();
-  }
-
-  private cached(key: string) {
-    const value = this.urls.get(key);
-    if (value && value.expiresAt > Date.now()) return value;
-    this.urls.delete(key);
-    return undefined;
   }
 
   playSong(s: Song, restart = false): Promise<void> {
     const key = songKey(s);
     if (this.loading && this.pending?.key === key) return this.pending.task;
-    if (!restart && this.loadedKey === key && !this.audio.error && (s.localUrl || this.cached(key))) {
+    if (!restart && this.loadedKey === key && !this.audio.error && (s.localUrl || musicService.cached(fromSong(s)))) {
       return this.audio.paused ? this.resume() : Promise.resolve();
     }
     const task = this.loadSong(s, key);
@@ -103,45 +91,26 @@ export class PlayerEngine {
     const requestId = this.requests.start();
     const current = () => this.requests.isCurrent(requestId);
     this.audio.pause();
-    this.activeKey = key; this.loadedKey = null;
+    this.activeSong = s; this.loadedKey = null; this.resolvedSong = null;
     this.loading = true; this.error = ""; this.lyrics = ""; this.cur = 0; this.dur = 0; this.emit();
     try {
-      const cached = this.cached(key);
-      let url = s.localUrl || cached?.url || "";
-      let played = cached?.played || s;
-      let notice = cached?.notice || "";
-      if (!url) {
-        try {
-          url = await this.requests.invoke<string>(requestId, "music_play_url", { source: s.source, id: s.id });
-        } catch (error) {
-          if (!current() || error instanceof RequestCancelled || s.source !== "kugou") throw error;
-          const alt = await this.requests.invoke<Song[]>(requestId, "music_search", { source: "netease", keyword: `${s.name} ${s.artist}`.trim() });
-          const hit = alt.find((x) => x.name === s.name) || alt.find((x) => s.name.includes(x.name) || x.name.includes(s.name)) || alt[0];
-          if (!hit) throw error;
-          url = await this.requests.invoke<string>(requestId, "music_play_url", { source: "netease", id: hit.id });
-          played = { ...hit, name: s.name, artist: `${s.artist}（酷狗→网易云）` };
-          notice = "酷狗直链不可用，已自动切换网易云播放";
-        }
-      }
+      const ctx = musicContext(this.requests, requestId);
+      const { url, resolvedTrack, notice } = await musicService.resolvePlayback(fromSong(s), ctx);
       if (!current()) return;
-      if (!url) throw new Error("音源未返回播放地址");
-      if (!s.localUrl && !cached) {
-        if (this.urls.size >= URL_CACHE_LIMIT) this.urls.delete(this.urls.keys().next().value!);
-        this.urls.set(key, { url, played, notice, expiresAt: Date.now() + URL_CACHE_TTL });
-      }
+      this.resolvedSong = { key, song: toSong(resolvedTrack) };
       this.audio.src = url;
       this.loadedKey = key;
-      this.error = notice;
+      this.error = notice ?? "";
       // Lyrics are independent of autoplay success, but share the operation ID.
-      if (played.source !== "local") {
-        void this.requests.invoke<string>(requestId, "music_lyric", { source: played.source, id: played.id })
-          .then((lyrics) => { if (current()) { this.lyrics = lyrics; this.emit(); } })
+      if (musicService.adapter(resolvedTrack.ref.source).capabilities.lyrics !== "unsupported") {
+        void musicService.lyrics(resolvedTrack, ctx)
+          .then((lyrics) => { if (current()) { this.lyrics = lyrics.lrc; this.emit(); } })
           .catch((error) => { if (current()) { this.error = "歌词加载失败：" + String(error); this.emit(); } });
       }
       await this.audio.play();
     } catch (error) {
       if (current() && !(error instanceof RequestCancelled)) {
-        this.urls.delete(key);
+        musicService.invalidate(fromSong(s));
         // Autoplay rejection does not invalidate the media already assigned.
         // A subsequent user gesture can resume it without another URL lookup.
         if (this.audio.error) this.loadedKey = null;
@@ -167,7 +136,7 @@ export class PlayerEngine {
     this.emit();
     if (this.index < 0) {
       if (this.queue.length) void this.playAt(Math.min(i, this.queue.length - 1));
-      else { this.cancelPending(); this.audio.pause(); this.audio.src = ""; this.loadedKey = null; this.activeKey = null; this.cur = 0; this.dur = 0; this.lyrics = ""; this.emit(); }
+      else { this.cancelPending(); this.audio.pause(); this.audio.src = ""; this.loadedKey = null; this.activeSong = null; this.cur = 0; this.dur = 0; this.lyrics = ""; this.emit(); }
     }
   }
   next() { if (this.queue.length) this.playAt((this.index + 1) % this.queue.length, true); }
@@ -182,7 +151,7 @@ export class PlayerEngine {
     }
     catch (error) {
       if (attempt === this.playbackAttempt) {
-        if (this.activeKey) this.urls.delete(this.activeKey);
+        if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));
         if (this.audio.error) this.loadedKey = null;
         this.error = "播放失败：" + String(error); this.emit();
       }
