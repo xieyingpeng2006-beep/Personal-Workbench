@@ -1,23 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { player, parseLrc, fmtTime, Song } from "../lib/player";
+import { player, Song } from "../lib/player";
 import { RequestScope } from "../lib/requests";
 import { Icon } from "../lib/icons";
+import { usePlayerValue } from "../hooks/usePlayerValue";
+import { MusicControls, MusicError, MusicProgress, MusicQueue, MusicSong } from "./music/PlayerParts";
 
 const SOURCES = [
   { key: "netease", label: "网易云" },
   { key: "kugou", label: "酷狗" },
 ];
 
-function usePlayer() {
-  const [, setV] = useState(0);
-  useEffect(() => player.sub(() => setV((v) => v + 1)), []);
-  return player;
-}
-
 export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
-  const p = usePlayer();
+  const song = usePlayerValue(() => player.song);
   const [source, setSource] = useState("netease");
   const [kw, setKw] = useState("");
   const [results, setResults] = useState<Song[]>([]);
@@ -34,7 +30,6 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
   const [showPls, setShowPls] = useState(false);
   const [pls, setPls] = useState<{ id: string; name: string; trackCount: number }[] | null>(null);
   const [plsErr, setPlsErr] = useState("");
-  const lyricBox = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const searchRequests = useRef(new RequestScope());
@@ -54,6 +49,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
     setCookieError("");
     try {
       await invoke("set_music_cookie", { platform, cookie });
+      player.invalidateUrls();
       if (!mounted.current) return;
       if (platform === "netease") setCookieNetease(!!cookie);
       else setCookieKugou(!!cookie);
@@ -64,24 +60,6 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
     invoke<boolean>("has_music_cookie", { platform: "netease" }).then((value) => { if (mounted.current) setCookieNetease(value); }).catch((error) => { if (mounted.current) setCookieError("账号读取失败：" + String(error)); });
     invoke<boolean>("has_music_cookie", { platform: "kugou" }).then((value) => { if (mounted.current) setCookieKugou(value); }).catch((error) => { if (mounted.current) setCookieError("账号读取失败：" + String(error)); });
   }, []);
-
-  const song = p.song;
-  const lines = useMemo(() => parseLrc(p.lyrics), [p.lyrics]);
-  const activeLine = useMemo(() => {
-    let idx = -1;
-    for (let i = 0; i < lines.length; i++) if (lines[i].time <= p.cur + 0.2) idx = i;
-    return idx;
-  }, [lines, Math.floor(p.cur)]);
-
-  /* 歌词自动滚动（只滚容器自身）；用户手动滚动后暂停跟滚 2.5s，前奏不回弹 */
-  const holdRef = useRef(0);
-  const holdScroll = () => { holdRef.current = Date.now() + 2500; };
-  useEffect(() => {
-    if (!lyricBox.current || activeLine < 0) return;
-    if (Date.now() < holdRef.current) return;
-    const el = lyricBox.current.querySelector(`[data-line="${activeLine}"]`) as HTMLElement | null;
-    if (el) lyricBox.current.scrollTop = el.offsetTop - lyricBox.current.clientHeight / 2;
-  }, [activeLine]);
 
   useEffect(() => {
     if (!kw.trim()) setShowResults(false);
@@ -125,7 +103,6 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
       player.setQueue(songs, 0); setShowPls(false);
     } catch (e) { if (playlistRequests.current.isCurrent(requestId)) setPlsErr(String(e)); }
   };
-  const seekToLine = (t: number) => { if (t > 0) player.seek(t); };
 
   /* 真·软件全屏（APP9 需求2）：Fullscreen API，不只是换布局 */
   const toggleFull = async () => {
@@ -226,66 +203,11 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
         </div>
       )}
 
-      {lyricsMode ? (
-        <div className="mp-full">
-          <div className="mp-full-left">
-            <div className={"mp-disc mp-disc-big" + (p.playing ? "" : " paused")}>
-              {song?.pic ? <img src={song.pic} alt="" /> : <div className="mp-disc-holes"><Icon name="star" size={44} /></div>}
-              <div className="mp-disc-center" />
-            </div>
-            <div className="mp-song-name">{song ? song.name : ""}</div>
-            <div className="mp-song-artist">{song ? song.artist : ""}</div>
-          </div>
-          <div className="mp-lyric mp-lyric-full" ref={lyricBox} onWheel={holdScroll} onPointerDown={holdScroll}>
-            {lines.length === 0 ? (
-              <div className="mp-lyric-empty">♪ 暂无歌词</div>
-            ) : lines.map((l, i) => (
-              <div key={i} data-line={i} onClick={() => seekToLine(l.time)}
-                className={"mp-line mp-line-big" + (i === activeLine ? " on" : "")}>{l.text || "…"}</div>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="mp-main">
-          <div className="mp-left">
-            <div className={"mp-disc" + (p.playing ? "" : " paused")}>
-              {song?.pic ? <img src={song.pic} alt="" /> : <div className="mp-disc-holes"><Icon name="star" size={44} /></div>}
-              <div className="mp-disc-center" />
-            </div>
-            <div className="mp-song-name">{song ? song.name : "还没有播放歌曲"}</div>
-            <div className="mp-song-artist">{song ? `${song.artist}${song.album ? " · " + song.album : ""}` : "搜索或从本地曲库添加，双击列表播放"}</div>
-          </div>
-          <div className="mp-lyric" ref={lyricBox} onWheel={holdScroll} onPointerDown={holdScroll}>
-            {lines.length === 0 ? (
-              <div className="mp-lyric-empty">♪ 暂无歌词</div>
-            ) : lines.map((l, i) => (
-              <div key={i} data-line={i} onClick={() => seekToLine(l.time)}
-                className={"mp-line" + (i === activeLine ? " on" : "")}>{l.text || "…"}</div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {p.error && <div className="mp-error">⚠ {p.error}</div>}
-
+      <MusicSong full={lyricsMode} />
+      <MusicError />
       <div className="mp-bar">
-        <span className="mp-time">{fmtTime(p.cur)}</span>
-        <input className="mp-seek" type="range" min={0} max={p.dur || 0} step={0.5} value={p.cur}
-          onChange={(e) => player.seek(parseFloat(e.target.value))} />
-        <span className="mp-time">{fmtTime(p.dur)}</span>
-        <div className="mp-ctrl">
-          <button title="列表" onClick={() => { setShowList((v) => { const nv = !v; if (nv) { setShowPls(false); setShowResults(false); } return nv; }); }}><Icon name="plan" size={17} /></button>
-          <button title="上一首" onClick={() => player.prev()}><Icon name="arrow-l" size={18} /></button>
-          <button className="mp-play" title="播放/暂停" onClick={() => player.toggle()}>
-            <Icon name={p.playing ? "pause" : "play"} size={22} />
-          </button>
-          <button title="下一首" onClick={() => player.next()}><Icon name="arrow-r" size={18} /></button>
-          <button title={p.mode === "all" ? "列表循环" : "单曲循环"} onClick={() => player.toggleMode()}>
-            <span className={"mp-mode" + (p.mode === "one" ? " one" : "")}>{p.mode === "one" ? "1" : "∞"}</span>
-          </button>
-          <Icon name="star" size={14} />
-          <input className="mp-vol" type="range" min={0} max={1} step={0.02} value={p.volume} onChange={(e) => player.setVolume(parseFloat(e.target.value))} />
-        </div>
+        <MusicProgress />
+        <MusicControls onToggleList={() => { setShowList((v) => { const nv = !v; if (nv) { setShowPls(false); setShowResults(false); } return nv; }); }} />
       </div>
 
       {showPls && (
@@ -303,21 +225,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void }) {
           </div>
         </div>
       )}
-      {showList && (
-        <div className="mp-list">
-          <div className="mp-list-head">播放队列（{p.queue.length}）<button onClick={() => setShowList(false)}><Icon name="close" size={14} /></button></div>
-          <div className="mp-list-body">
-            {p.queue.map((s, i) => (
-              <div key={i} className={"mp-list-item" + (i === p.index ? " on" : "")} onDoubleClick={() => player.playAt(i)}>
-                <span className="mp-list-name" onClick={() => player.playAt(i)}>{s.name}</span>
-                <span className="mp-list-artist">{s.artist}</span>
-                <button onClick={() => { const q = p.queue.filter((_, j) => j !== i); const cur = p.queue[p.index]; const ni = q.indexOf(cur); player.queue = q; player.playAt(ni < 0 ? 0 : ni); }}><Icon name="close" size={12} /></button>
-              </div>
-            ))}
-            {!p.queue.length && <div className="mp-lyric-empty">队列是空的，去搜索或加本地音乐吧</div>}
-          </div>
-        </div>
-      )}
+      <MusicQueue open={showList} onClose={() => setShowList(false)} />
     </div>,
     document.body,
   );

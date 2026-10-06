@@ -67,3 +67,127 @@ describe("player request ordering", () => {
     expect(player.audio.src).toBe(""); expect(player.error).toBe("");
   });
 });
+
+describe("player reuse and URL cache", () => {
+  it("merges same-song clicks while URL and audio start are pending", async () => {
+    const url = deferred<string>(), start = deferred<void>();
+    vi.mocked(invoke).mockImplementation((name) => name === "music_play_url" ? url.promise : Promise.resolve(""));
+    const { player } = await import("../src/lib/player");
+    const audio = player.audio as unknown as AudioStub;
+    audio.play.mockReturnValueOnce(start.promise);
+    player.queue = [song("a")];
+    const first = player.playAt(0), second = player.playAt(0);
+    expect(first).toBe(second);
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(1);
+    url.resolve("a-url"); await flush();
+    expect(player.playAt(0)).toBe(first);
+    start.resolve(); await first;
+    expect(audio.play).toHaveBeenCalledOnce();
+    expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "cancel_request")).toBe(false);
+  });
+
+  it("reuses a cached URL across songs and refreshes it after expiration", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+    vi.mocked(invoke).mockImplementation((name, args) => Promise.resolve(name === "music_play_url" ? String((args as { id: string }).id) : ""));
+    const { player } = await import("../src/lib/player");
+    await player.playSong(song("a")); await player.playSong(song("b")); await player.playSong(song("a"));
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(2);
+    clock.mockReturnValue(60_001);
+    await player.playSong(song("a"));
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(3);
+  });
+
+  it("retains fallback metadata and skips both lookups for cached Kugou fallback", async () => {
+    vi.mocked(invoke).mockImplementation((name, args) => {
+      if (name === "music_play_url") return (args as { source: string }).source === "kugou" ? Promise.reject(new Error("unavailable")) : Promise.resolve("fallback-url");
+      if (name === "music_search") return Promise.resolve([song("match")]);
+      return Promise.resolve("lyrics");
+    });
+    const { player } = await import("../src/lib/player");
+    await player.playSong(song("a", "kugou"));
+    await player.playSong({ ...song("local", "local"), localUrl: "blob:local" });
+    await player.playSong(song("a", "kugou")); await flush();
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(2);
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_search")).toHaveLength(1);
+    expect(player.error).toContain("自动切换");
+    expect(invoke).toHaveBeenLastCalledWith("music_lyric", expect.objectContaining({ source: "netease", id: "match" }));
+  });
+
+  it("drops failed playback URLs so retry resolves a fresh link", async () => {
+    vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "url" : ""));
+    const { player } = await import("../src/lib/player");
+    (player.audio as unknown as AudioStub).play.mockRejectedValueOnce(new Error("media failed"));
+    await player.playSong(song("a")); await player.playSong(song("a"));
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(2);
+  });
+
+  it("invalidates cached links on account change without pausing current audio", async () => {
+    vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "url" : ""));
+    const { player } = await import("../src/lib/player");
+    await player.playSong(song("a")); player.invalidateUrls();
+    expect(player.audio.paused).toBe(false);
+    await player.playSong(song("a"));
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(2);
+  });
+
+  it("does not cache an account's in-flight response after account change", async () => {
+    const old = deferred<string>();
+    vi.mocked(invoke).mockImplementation((name) => name === "music_play_url" ? old.promise : Promise.resolve(""));
+    const { player } = await import("../src/lib/player");
+    const task = player.playSong(song("a")); player.invalidateUrls(); old.resolve("old-account-url"); await task;
+    expect(player.audio.src).toBe("");
+    vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "new-account-url" : ""));
+    await player.playSong(song("a"));
+    expect(player.audio.src).toBe("new-account-url");
+  });
+
+  it("pause and resume keep the media position without URL or lyric lookups", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+    vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "url" : ""));
+    const { player } = await import("../src/lib/player");
+    await player.playSong(song("a")); await flush();
+    const calls = vi.mocked(invoke).mock.calls.length;
+    player.audio.currentTime = 37; player.toggle(); clock.mockReturnValue(90_000);
+    player.toggle(); await flush();
+    expect(player.audio.currentTime).toBe(37); expect(player.audio.paused).toBe(false);
+    expect(invoke).toHaveBeenCalledTimes(calls);
+  });
+
+  it("resumes after autoplay rejection using the user's gesture and assigned media", async () => {
+    vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "url" : ""));
+    const { player } = await import("../src/lib/player");
+    const audio = player.audio as unknown as AudioStub;
+    audio.play.mockRejectedValueOnce(new DOMException("gesture required", "NotAllowedError"));
+    await player.playSong(song("a")); await flush(); const calls = vi.mocked(invoke).mock.calls.length;
+    player.toggle(); await flush();
+    expect(audio.paused).toBe(false); expect(invoke).toHaveBeenCalledTimes(calls);
+  });
+
+  it("expired audio error invalidates its cached link", async () => {
+    vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "url" : ""));
+    const { player } = await import("../src/lib/player");
+    await player.playSong(song("a")); player.audio.dispatchEvent(new Event("error"));
+    await player.playSong(song("a"));
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(2);
+  });
+
+  it("removing another queue item does not restart the current song", async () => {
+    vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "url" : ""));
+    const { player } = await import("../src/lib/player");
+    await player.setQueue([song("a"), song("b")], 1);
+    player.audio.currentTime = 20;
+    const calls = vi.mocked(invoke).mock.calls.length;
+    player.removeFromQueue(0);
+    expect(player.index).toBe(0); expect(player.song?.id).toBe("b");
+    expect(player.audio.currentTime).toBe(20); expect(invoke).toHaveBeenCalledTimes(calls);
+  });
+
+  it("single-song looping restarts using the cached link", async () => {
+    vi.mocked(invoke).mockImplementation((name) => Promise.resolve(name === "music_play_url" ? "url" : ""));
+    const { player } = await import("../src/lib/player");
+    await player.setQueue([song("a")], 0);
+    player.mode = "one"; player.audio.dispatchEvent(new Event("ended")); await flush();
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url")).toHaveLength(1);
+    expect((player.audio as unknown as AudioStub).play).toHaveBeenCalledTimes(2);
+  });
+});

@@ -131,3 +131,21 @@ src-tauri/（Rust 后端）
 - 新增 12 项前端回归，当前前端 11 文件/47 项、Rust 10 项；旧 35/10 基线全部保留。发布失败验证调用真实 npm/Tauri CLI，在隔离临时目录模拟前端失败与旧 dist。
 - 统一入口 `npm run release` → tauri build → beforeBuildCommand 的 npm run build；无需再在 release 前重复构建。直接 tauri build 同样经过门禁，前端失败禁止继续打包。
 - 本轮未生成新安装包，未做真实账号端到端或原生 WebView2 人工视觉验收；DOM 测试覆盖亮/暗主题切换和播放器稳定性。交付实际安装包需另行执行发布入口并验证产物。
+
+
+## 十、播放器网络与渲染优化约定
+
+- music.rs 复用 OnceLock 内的 Client；禁止每个接口重新 build 客户端。酷狗单接口 2 秒、总网络解析 5 秒（包含 JSON body），超时丢弃 Future，保留跨源回退。
+- player.ts 同曲正在加载时复用同一 Promise；已加载同曲不重设 src/位置。重播/单曲循环需走明确 restart 路径。
+- 直链内存缓存 TTL 60 秒、上限 64，播放失败/媒体错误失效；cookie 保存成功后必须 invalidateUrls（在组件 mounted 检查之前），避免卸载后保存成功却仍保留旧账号缓存。失败保存不清空当前有效缓存。
+- toggle 暂停恢复不进行直链/歌词网络请求，缓存过期不影响现有缓冲恢复；保留取消及过期结果过滤。
+- usePlayerValue 使用基础值/稳定引用 selector；禁止返回每次新建的对象给 useSyncExternalStore。Progress/Lyrics/Queue/Controls 各自订阅，避免 timeupdate 重绘整个 MusicPlayer。
+- 删除非当前队列项不得重启音频；队列变更通过引擎操作并通知订阅。
+- 当前前端 61 项（保留原 47 项），Rust 13 项（保留原 10 项）。总预算与 DOM Profiler 验证不等于真实网络出声时延；安装包仍需 npm run release 重新生成。
+
+## 十一、P3 设计状态（2026-10-07）
+
+- 用户决定暂停酷狗 VIP/高级 API 逆向；保持友好失败提示、预算与网易云回退，旧签名处 TODO 不表示已支持高级 API。
+- P3 方案见 docs/P3_PLAN.md，当前仅设计，必须获得用户确认后才能实施适配层、V9 迁移、曲库或文件权限变更。
+- 拟统一 TrackRef / Track / PlaybackResource 与音乐源能力接口；player 保留唯一 Audio，曲库只持久化路径/元数据，不持久化 Blob 或签名 URL。
+- 2026-10-07 重新验证 npm test（61）、npm run build、cargo test（13）、严格 Clippy 与 cargo build 均通过；MSVC 链接器提示仍存在。

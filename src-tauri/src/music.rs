@@ -2,6 +2,11 @@
 APP8：cookie 分平台存储（netease/kugou），酷狗三级直链链路，fee 徽标 */
 
 use serde::Serialize;
+use std::{future::Future, sync::OnceLock, time::Duration};
+
+const KUGOU_INTERFACE_TIMEOUT: Duration = Duration::from_secs(2);
+const KUGOU_TOTAL_BUDGET: Duration = Duration::from_secs(5);
+static MUSIC_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
 use tauri::Manager;
 
 #[derive(Serialize)]
@@ -16,12 +21,14 @@ pub struct MusicItem {
     pub fee: i64, // 网易云：1=VIP；酷狗固定 -1
 }
 
-fn mclient() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
+fn mclient() -> Result<&'static reqwest::Client, String> {
+    MUSIC_CLIENT.get_or_init(|| reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(3))
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36")
         .build()
-        .map_err(|e| format!("创建音乐 HTTP 客户端失败: {e}"))
+        .map_err(|e| format!("创建音乐 HTTP 客户端失败: {e}")))
+        .as_ref().map_err(Clone::clone)
 }
 
 /* ---- cookie 分平台持久化（music.cookie 为 JSON {netease,kugou}，兼容旧单值） ---- */
@@ -237,64 +244,80 @@ async fn music_play_url_impl(
     }
 }
 
-/// 酷狗直链三级链路（APP8 修复）
+/// Budget covers every attempt including response body/JSON, not just headers.
+async fn resolve_kugou_with<F, Fut>(
+    budget: Duration,
+    per_attempt: Duration,
+    mut attempt: F,
+) -> Result<String, String>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: Future<Output = Result<String, String>>,
+{
+    let deadline = tokio::time::Instant::now() + budget;
+    for index in 0..3 {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let attempt_deadline = deadline.min(now + per_attempt);
+        if let Ok(Ok(url)) = tokio::time::timeout_at(attempt_deadline, attempt(index)).await {
+            if !url.is_empty() {
+                return Ok(url);
+            }
+        }
+    }
+    Err("酷狗直链解析失败或超时，建议换网易云源".into())
+}
+
 async fn kugou_play_url(app: &tauri::AppHandle, hash: &str) -> Result<String, String> {
     let cookie = read_cookie(app, "kugou")?;
-    // ① trackercdn cmd=25（key = md5(hash + "kgcloudv2")）
+    let client = mclient()?;
+    // TODO: 酷狗高级API待后续更新。旧签名/接口仅作尽力解析，失败继续友好降级。
     let key = format!("{:x}", md5::compute(format!("{}kgcloudv2", hash)));
-    let u1 = format!(
-        "https://trackercdn.kugou.com/i/v2/?cmd=25&hash={}&key={}&behavior=play",
-        hash, key
-    );
-    if let Ok(resp) = mclient()?.get(&u1).send().await {
-        if let Ok(v) = resp.json::<serde_json::Value>().await {
-            if let Some(u) = v["url"]
-                .as_array()
-                .and_then(|a| a.first())
-                .and_then(|x| x.as_str())
-            {
-                if !u.is_empty() {
-                    return Ok(u.to_string());
-                }
+    let endpoints = [
+        format!("https://trackercdn.kugou.com/i/v2/?cmd=25&hash={hash}&key={key}&behavior=play"),
+        format!("https://wwwapi.kugou.com/play/songinfo?srcappid=2919&clientver=20000&clienttime=0&mid=0&uuid=0&dfid=0&hash={hash}"),
+        format!("https://m.kugou.com/app/i/get_song_info.php?cmd=playinfo&hash={hash}"),
+    ];
+    resolve_kugou_with(KUGOU_TOTAL_BUDGET, KUGOU_INTERFACE_TIMEOUT, |index| {
+        let mut request = client
+            .get(&endpoints[index])
+            .timeout(KUGOU_INTERFACE_TIMEOUT);
+        if index == 1 {
+            request = request.header("Referer", "https://www.kugou.com/");
+        } else if index == 2 {
+            request = request.header("Referer", "https://m.kugou.com/");
+        }
+        if index == 1 {
+            if let Some(cookie) = &cookie {
+                request = request.header("Cookie", cookie);
             }
         }
-    }
-    // ② wwwapi play/songinfo
-    let u2 = format!(
-        "https://wwwapi.kugou.com/play/songinfo?srcappid=2919&clientver=20000&clienttime=0&mid=0&uuid=0&dfid=0&hash={}",
-        hash
-    );
-    let mut r2 = mclient()?
-        .get(&u2)
-        .header("Referer", "https://www.kugou.com/");
-    if let Some(ck) = &cookie {
-        r2 = r2.header("Cookie", ck);
-    }
-    if let Ok(resp) = r2.send().await {
-        if let Ok(v) = resp.json::<serde_json::Value>().await {
-            if let Some(u) = v["url"].as_str().filter(|s| !s.is_empty()) {
-                return Ok(u.to_string());
-            }
+        async move {
+            let value: serde_json::Value = request
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .error_for_status()
+                .map_err(|e| e.to_string())?
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            let url = if index == 0 {
+                value["url"]
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(|s| s.as_str())
+            } else {
+                value["url"].as_str()
+            };
+            url.filter(|url| !url.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| "接口未返回直链".into())
         }
-    }
-    // ③ m.kugou playinfo
-    let u3 = format!(
-        "https://m.kugou.com/app/i/get_song_info.php?cmd=playinfo&hash={}",
-        hash
-    );
-    if let Ok(resp) = mclient()?
-        .get(&u3)
-        .header("Referer", "https://m.kugou.com/")
-        .send()
-        .await
-    {
-        if let Ok(v) = resp.json::<serde_json::Value>().await {
-            if let Some(u) = v["url"].as_str().filter(|s| !s.is_empty()) {
-                return Ok(u.to_string());
-            }
-        }
-    }
-    Err("酷狗该歌曲暂无可用直链（版权/接口限制），建议换网易云源".into())
+    })
+    .await
 }
 
 /// 歌词（LRC 文本）
@@ -461,6 +484,120 @@ pub async fn music_lyric(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn music_client_and_connections_are_reused() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+        assert!(std::ptr::eq(mclient().unwrap(), mclient().unwrap()));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < deadline);
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            // Both requests must arrive on this same TCP connection.
+            for _ in 0..2 {
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK",
+                    )
+                    .unwrap();
+            }
+        });
+        tauri::async_runtime::block_on(async {
+            for _ in 0..2 {
+                assert_eq!(
+                    mclient()
+                        .unwrap()
+                        .get(format!("http://{address}/"))
+                        .send()
+                        .await
+                        .unwrap()
+                        .text()
+                        .await
+                        .unwrap(),
+                    "OK"
+                );
+            }
+        });
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn kugou_budget_bounds_all_attempts_and_drops_timed_out_work() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        struct Work(Arc<AtomicUsize>);
+        impl Drop for Work {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        tauri::async_runtime::block_on(async {
+            let dropped = Arc::new(AtomicUsize::new(0));
+            let started = std::time::Instant::now();
+            let result =
+                resolve_kugou_with(Duration::from_millis(90), Duration::from_millis(60), |_| {
+                    let work = Work(dropped.clone());
+                    async move {
+                        let _work = work;
+                        futures_util::future::pending::<Result<String, String>>().await
+                    }
+                })
+                .await;
+            assert!(result.is_err());
+            // Scheduler delays may consume the remaining budget after attempt 1.
+            // No third attempt may start, and all started work must be dropped.
+            assert!((1..=2).contains(&dropped.load(Ordering::SeqCst)));
+            assert!(started.elapsed() < Duration::from_secs(1));
+        });
+    }
+
+    #[test]
+    fn kugou_falls_through_failure_and_stops_at_first_success() {
+        tauri::async_runtime::block_on(async {
+            let mut attempts = Vec::new();
+            let result = resolve_kugou_with(KUGOU_TOTAL_BUDGET, KUGOU_INTERFACE_TIMEOUT, |index| {
+                attempts.push(index);
+                async move {
+                    if index == 0 {
+                        Err("failed".into())
+                    } else {
+                        Ok("https://audio.test/song".into())
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(result, "https://audio.test/song");
+            assert_eq!(attempts, vec![0, 1]);
+        });
+    }
     #[test]
     fn corrupt_cookie_config_is_not_silently_replaced() {
         assert!(parse_cookie_map("{broken").is_err());

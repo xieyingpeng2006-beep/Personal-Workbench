@@ -14,6 +14,10 @@ export interface Song {
 }
 
 type Listener = () => void;
+type ResolvedUrl = { url: string; played: Song; notice: string; expiresAt: number };
+const URL_CACHE_TTL = 60_000;
+const URL_CACHE_LIMIT = 64;
+const songKey = (song: Song) => JSON.stringify([song.source, song.id, song.localUrl || ""]);
 
 export class PlayerEngine {
   audio = new Audio();
@@ -30,12 +34,16 @@ export class PlayerEngine {
   private requests = new RequestScope();
   private playbackAttempt = 0;
   private ls = new Set<Listener>();
+  private urls = new Map<string, ResolvedUrl>();
+  private pending: { key: string; task: Promise<void> } | null = null;
+  private loadedKey: string | null = null;
+  private activeKey: string | null = null;
 
   constructor() {
     this.audio.volume = this.volume;
     this.audio.addEventListener("ended", () => {
       if (this.loading) return;
-      if (this.mode === "one") this.playAt(this.index);
+      if (this.mode === "one") this.playAt(this.index, true);
       else this.next();
     });
     this.audio.addEventListener("timeupdate", () => { this.cur = this.audio.currentTime; this.emit(); });
@@ -43,7 +51,9 @@ export class PlayerEngine {
     this.audio.addEventListener("play", () => { this.playing = true; this.emit(); });
     this.audio.addEventListener("pause", () => { this.playing = false; this.emit(); });
     this.audio.addEventListener("error", () => {
-      if (this.loading) return;
+      if (this.loading && !this.loadedKey) return;
+      if (this.activeKey) this.urls.delete(this.activeKey);
+      this.loadedKey = null;
       this.playing = false;
       if (this.audio.error) this.error = "歌曲无法播放（链接失效或格式不支持）";
       this.emit();
@@ -58,20 +68,48 @@ export class PlayerEngine {
   cancelPending() {
     this.playbackAttempt++;
     this.requests.cancel();
+    this.pending = null;
     this.loading = false;
     this.emit();
   }
 
-  async playSong(s: Song) {
+  /** Successful account writes invalidate both cached and in-flight URLs. Current audio keeps playing. */
+  invalidateUrls() {
+    this.urls.clear();
+    if (this.loading) this.cancelPending();
+  }
+
+  private cached(key: string) {
+    const value = this.urls.get(key);
+    if (value && value.expiresAt > Date.now()) return value;
+    this.urls.delete(key);
+    return undefined;
+  }
+
+  playSong(s: Song, restart = false): Promise<void> {
+    const key = songKey(s);
+    if (this.loading && this.pending?.key === key) return this.pending.task;
+    if (!restart && this.loadedKey === key && !this.audio.error && (s.localUrl || this.cached(key))) {
+      return this.audio.paused ? this.resume() : Promise.resolve();
+    }
+    const task = this.loadSong(s, key);
+    this.pending = { key, task };
+    void task.then(() => { if (this.pending?.task === task) this.pending = null; });
+    return task;
+  }
+
+  private async loadSong(s: Song, key: string) {
     this.playbackAttempt++;
     const requestId = this.requests.start();
     const current = () => this.requests.isCurrent(requestId);
     this.audio.pause();
+    this.activeKey = key; this.loadedKey = null;
     this.loading = true; this.error = ""; this.lyrics = ""; this.cur = 0; this.dur = 0; this.emit();
     try {
-      let url = s.localUrl || "";
-      let played = s;
-      let notice = "";
+      const cached = this.cached(key);
+      let url = s.localUrl || cached?.url || "";
+      let played = cached?.played || s;
+      let notice = cached?.notice || "";
       if (!url) {
         try {
           url = await this.requests.invoke<string>(requestId, "music_play_url", { source: s.source, id: s.id });
@@ -86,7 +124,13 @@ export class PlayerEngine {
         }
       }
       if (!current()) return;
+      if (!url) throw new Error("音源未返回播放地址");
+      if (!s.localUrl && !cached) {
+        if (this.urls.size >= URL_CACHE_LIMIT) this.urls.delete(this.urls.keys().next().value!);
+        this.urls.set(key, { url, played, notice, expiresAt: Date.now() + URL_CACHE_TTL });
+      }
       this.audio.src = url;
+      this.loadedKey = key;
       this.error = notice;
       // Lyrics are independent of autoplay success, but share the operation ID.
       if (played.source !== "local") {
@@ -97,6 +141,10 @@ export class PlayerEngine {
       await this.audio.play();
     } catch (error) {
       if (current() && !(error instanceof RequestCancelled)) {
+        this.urls.delete(key);
+        // Autoplay rejection does not invalidate the media already assigned.
+        // A subsequent user gesture can resume it without another URL lookup.
+        if (this.audio.error) this.loadedKey = null;
         this.error = "播放失败：" + String(error); this.emit();
       }
     } finally {
@@ -104,23 +152,48 @@ export class PlayerEngine {
     }
   }
 
-  setQueue(q: Song[], i: number) { this.queue = q; this.playAt(i); }
+  setQueue(q: Song[], i: number) { this.queue = q; this.emit(); return this.playAt(i); }
   addToQueue(s: Song) { this.queue = [...this.queue, s]; this.emit(); }
-  playAt(i: number) {
-    if (i < 0 || i >= this.queue.length) return;
-    this.index = i; this.emit();
-    this.playSong(this.queue[i]);
+  playAt(i: number, restart = false): Promise<void> {
+    if (i < 0 || i >= this.queue.length) return Promise.resolve();
+    if (this.index !== i) { this.index = i; this.emit(); }
+    return this.playSong(this.queue[i], restart);
   }
-  next() { if (this.queue.length) this.playAt((this.index + 1) % this.queue.length); }
-  prev() { if (this.queue.length) this.playAt((this.index - 1 + this.queue.length) % this.queue.length); }
+  removeFromQueue(i: number) {
+    if (i < 0 || i >= this.queue.length) return;
+    const song = this.song;
+    this.queue = this.queue.filter((_, index) => index !== i);
+    this.index = song ? this.queue.indexOf(song) : -1;
+    this.emit();
+    if (this.index < 0) {
+      if (this.queue.length) void this.playAt(Math.min(i, this.queue.length - 1));
+      else { this.cancelPending(); this.audio.pause(); this.audio.src = ""; this.loadedKey = null; this.activeKey = null; this.cur = 0; this.dur = 0; this.lyrics = ""; this.emit(); }
+    }
+  }
+  next() { if (this.queue.length) this.playAt((this.index + 1) % this.queue.length, true); }
+  prev() { if (this.queue.length) this.playAt((this.index - 1 + this.queue.length) % this.queue.length, true); }
+  private async resume() {
+    const attempt = ++this.playbackAttempt;
+    try {
+      await this.audio.play();
+      if (attempt === this.playbackAttempt && this.error.startsWith("播放失败")) {
+        this.error = ""; this.emit();
+      }
+    }
+    catch (error) {
+      if (attempt === this.playbackAttempt) {
+        if (this.activeKey) this.urls.delete(this.activeKey);
+        if (this.audio.error) this.loadedKey = null;
+        this.error = "播放失败：" + String(error); this.emit();
+      }
+    }
+  }
   toggle() {
     if (this.loading) { this.cancelPending(); this.audio.pause(); return; }
-    if (!this.audio.src) return;
-    if (!this.audio.paused) { this.audio.pause(); return; }
-    const attempt = ++this.playbackAttempt;
-    this.audio.play().catch((error) => {
-      if (attempt === this.playbackAttempt) { this.error = "播放失败：" + String(error); this.emit(); }
-    });
+    if (!this.audio.src || !this.loadedKey) return;
+    if (!this.audio.paused) { this.playbackAttempt++; this.audio.pause(); return; }
+    // Resume the existing media buffer, even if the URL cache has expired.
+    void this.resume();
   }
   seek(t: number) { this.audio.currentTime = t; this.cur = t; this.emit(); }
   setVolume(v: number) { this.volume = v; this.audio.volume = v; this.emit(); }
