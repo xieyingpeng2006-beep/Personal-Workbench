@@ -1,0 +1,55 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { AgentView } from "../src/components/views/AgentView";
+import { saveMemory } from "../src/lib/db";
+import type { AppState } from "../src/lib/types";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+vi.mock("../src/lib/db", () => ({
+  recordAgentAction: vi.fn(), markActionUndone: vi.fn(), saveMemory: vi.fn(), recordUsage: vi.fn().mockResolvedValue(undefined),
+  listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }),
+}));
+vi.mock("../src/components/PetOverlay", () => ({ PetOverlay: () => null, PetMenuPanel: () => null, petAnim: () => "", WHISPERS: ["test"] }));
+const handlers = new Map<string, (event: { payload: unknown }) => void>();
+const state: AppState = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
+beforeEach(() => {
+  handlers.clear(); vi.mocked(invoke).mockClear(); vi.mocked(saveMemory).mockClear();
+  HTMLElement.prototype.scrollTo = vi.fn();
+  vi.mocked(listen).mockImplementation(async (name, handler) => {
+    handlers.set(name, handler as (event: { payload: unknown }) => void);
+    return () => { handlers.delete(name); };
+  });
+  vi.mocked(invoke).mockImplementation((name) => name === "chat_stream" ? new Promise(() => {}) : Promise.resolve(name === "has_api_key"));
+});
+afterEach(cleanup);
+
+async function start() {
+  const view = render(<AgentView state={state} createRecord={vi.fn()} updateRecord={vi.fn()} removeRecord={vi.fn()} setBudget={vi.fn()} showToast={vi.fn()} />);
+  const input = await screen.findByPlaceholderText(/输入你的问题/);
+  fireEvent.change(input, { target: { value: "测试请求" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "chat_stream")).toBe(true));
+  const args = vi.mocked(invoke).mock.calls.find(([name]) => name === "chat_stream")![1] as { requestId: string };
+  return { view, requestId: args.requestId };
+}
+
+it("stopping generation cancels IPC and prevents late tool execution", async () => {
+  const { requestId } = await start();
+  fireEvent.click(screen.getByRole("button", { name: "停止生成" }));
+  expect(invoke).toHaveBeenCalledWith("cancel_request", { requestId });
+  await act(async () => {
+    handlers.get("agent-done")!({ payload: { requestId, content: "", tool_calls: [{ id: "tool", function: { name: "save_memory", arguments: '{"内容":"stale"}' } }], usage: {} } });
+  });
+  expect(saveMemory).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "发送" })).toBeTruthy();
+});
+
+it("unmounting cancels the active request and unregisters events", async () => {
+  const { view, requestId } = await start();
+  view.unmount();
+  expect(invoke).toHaveBeenCalledWith("cancel_request", { requestId });
+  expect(handlers.size).toBe(0);
+});

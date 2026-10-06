@@ -1,0 +1,133 @@
+# AGENTS.md
+
+> 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
+> 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
+
+> **2026-10-06 交接状态：P0/P1 已完成且用户验证通过；P2 已获用户确认并实施。先阅读根目录 PROJECT_SUMMARY.md 了解当前模块职责和验证记录。**
+
+## 一、常用命令
+
+以下命令从 `WORKBENCH_ROOT\workbench-tauri` 执行（工作区根目录没有 package.json）；Cargo 命令从 src-tauri 执行。
+
+```bash
+# 前端热更新开发（仅 Vite，无桌面窗口）
+npm run dev
+
+# 桌面应用开发（窗口 + 后端热编译）
+npm run tauri dev
+
+# 前端构建（tsc 类型检查 + vite 打包 → dist/）
+npm run build
+
+# 正式发布入口（前端构建门禁 + Windows NSIS）
+npm run release
+
+# 直接打包也经过相同前端门禁
+npm run tauri build
+
+# 前端回归测试
+npm test
+
+# 单独编译 Rust（快速验证后端改动，不打包）
+cd src-tauri && cargo build
+```
+
+> **发布门禁已建立**：`beforeBuildCommand` 为 `npm run build`，构建失败必须停止。release 与直接 tauri build 均由 hook 构建一次前端，禁止清空 hook 或用旧 dist 兜底。
+
+## 二、架构速览
+
+```
+src/（React 前端）
+├── App.tsx          # 根布局与业务状态组合、视图分派、主题/锁屏/任务计划
+├── App.css          # 全部样式（单文件，较大）
+├── hooks/useAppState.ts   # 全局状态 + SQLite 读写统一封装
+├── components/views/      # 8 个视图（今日/日程/待办/资金/任务计划/复盘/Agent/设置）
+├── components/            # Modal / PetOverlay(桌宠) / MusicPlayer / LockScreen / SearchPalette
+└── lib/                   # types / constants / db(SQLite) / tools(Agent工具) / lunar / player(音乐) / apps ...
+
+src-tauri/（Rust 后端）
+├── src/lib.rs       # 应用组合、插件/状态与 IPC 注册
+├── src/deepseek.rs  # DeepSeek AI（流式对话/余额/密钥存储）
+├── src/music.rs     # 音乐源聚合（网易云/酷狗 搜索/播放/歌词/账号 cookie）
+├── src/persistence.rs # 复用 SQL 插件连接池的真实事务 execute_transaction
+├── src/requests.rs  # 按窗口 + 请求 ID 取消网络任务
+├── src/sse.rs       # 字节级 SSE 解码与流式 completion 累积
+├── src/files.rs     # 文件 IPC、默认任务路径、原子写入/可选读取
+├── src/snapshot.rs # 快照命令、有效日期、保留 7 份轮换
+├── src/launcher.rs # 应用启动和开始菜单快捷方式
+├── src/migrations.rs # V1–V8 SQL 与迁移列表
+└── tauri.conf.json / capabilities/default.json / Cargo.toml
+```
+
+**数据流**：前端 `useAppState` → `invoke()` IPC → Rust 命令 → SQLite / DeepSeek / 音乐源 HTTP。
+
+**前端异步基础**：`lib/requests.ts` 负责请求代际和 IPC 取消，`lib/agentStream.ts` 负责 Agent 事件隔离/监听生命周期，`lib/dataActions.ts` 保证清空完成后刷新；测试位于 `tests/`，配置为 `vitest.config.ts`。
+
+**音乐引擎**：`lib/player.ts` 是全局单例（HTMLAudio 常驻，切页/关面板不断播），UI 通过订阅刷新。
+
+## 三、关键约定
+
+1. **数据持久化**：业务数据走 SQLite（表结构在 `migrations.rs` 的 `MIGRATION` SQL）；轻量偏好走 `localStorage`（`wb_*` 前缀）。
+2. **密钥/账号**：DeepSeek Key 存 `{app_config_dir}/deepseek.key`；音乐 cookie 存 `{app_config_dir}/music.cookie`（JSON `{netease,kugou}`）。**不要硬编码**。
+3. **新增 Agent 工具**：在 `lib/tools.ts` 定义 + `AgentView.tsx` 接入；后端逻辑在 `deepseek.rs`。
+4. **新增音乐源**：在 `music.rs` 加 `xxx_search/play/lyric` 并注册命令，前端 `MusicPlayer.tsx` 加 tab 和 `Song.source` 分支。
+5. **IPC 命令注册**：Rust 端 `#[tauri::command]` 函数需在 `lib.rs` 的 `invoke_handler` 里显式列出。
+6. **金融配色**：遵循中国习惯——**涨红跌绿**（`FinanceView` 相关样式）。
+7. **前端 TS 严格模式**：未使用变量/类型会报错（`noUnusedLocals`），改完记得 `npm run build` 跑类型检查。
+
+## 四、踩坑记录（务必注意）
+
+- **`contain: paint` 会破坏 `position:fixed`**：曾导致桌宠浮层完全不可见。`.card` 上不要加 `contain:paint`；浮宠用 `createPortal(document.body)` 挂载规避。
+- **`scrollIntoView` 会连带滚动整页**：容器内定位当前项请用 `container.scrollTop = el.offsetTop - N`，别用 `scrollIntoView({block})`。
+- **CSS 有重复块**：`App.css` 里 `mp-*`（音乐播放器）样式因历史脚本存在重复块（规则一致）。改样式时注意可能有多处同名规则，按文件顺序后者生效。
+- **`lnk` crate API**：`ShellLink::open(path, lnk::encoding::WINDOWS_1252)` 是**两个参数**；取目标用 `link.link_target()`（没有 `local_base_path()`/`arguments()` 方法）。
+- **`reqwest` `.form()`**：元组必须全 `String`（`("br", "320000".to_string())`），不能混 `&str`。
+- **`app.path()`**：需要 `use tauri::Manager;` 才能调用。
+- **音乐直链**：网易云 outer url 会重定向到 `http`（WebView 混合内容拦截），需在 Rust 跟随重定向并转 `https`；酷狗免费直链极不稳定，前端 `player.ts` 已做「酷狗失败→网易云同名回退」。
+
+## 五、WebView2 相关
+
+- 透明 WebM（VP9 + AlphaMode）素材在 `public/whale/anim/`（61 个文件，约 29MB，是打包体积主因）。
+- 音乐内嵌 iframe 需要 `csp: null`（当前已配置，勿收紧，否则网易云外链/音频会挂）。
+- 本地文件音频用 `<input type="file">` + `URL.createObjectURL`（会话内有效，不持久）。
+
+## 六、完成改动的检查清单
+
+1. `npm run build` 通过（含 TS 类型检查）。
+2. 若改后端：`cd src-tauri && cargo build` 通过。
+3. 交付安装包使用 `npm run release`，hook 强制前端构建成功再打包。
+4. 涉及界面布局时，检查亮/暗主题都正常（`.cal-day.sel`、`.mp-*` 等大量用 `var(--accent)` 主题变量）。
+
+
+## 七、P0/P1 后必须保持的契约
+
+1. **保存成功的含义**：useAppState 的业务变更返回 Promise；调用方必须 await。SQLite 成功后才提交 React 状态/缓存、提示成功、关闭 Modal 或清空输入。数据库未就绪不得静默成功；串行队列和 stateRef 防止连续操作丢失。
+2. **真实事务**：批量覆盖、追加导入、设置和清空使用 db.ts 收集参数化语句，再调用 persistence.rs 的 execute_transaction。它复用 `sqlite:workbench.db` 的 DbInstances pool，全部 SQL 在一个 transaction 连接执行。独立插件 execute 的 BEGIN/COMMIT 不能保证同连接，禁止替换成此做法。
+3. **失败导入保留原数据**：先纯解析/收集，后一次提交；失败不提交 UI 或缓存，不显示导入成功。Settings 导入/清空 busy guard 必须保留。
+4. **清空后刷新**：await clearData 成功后才 reload；失败不刷新。清空过程中/刷新前阻止写入，保留 initialized/meta/设置，避免空库被当新用户播种；预算 0 是有效值。
+5. **请求 ID 与取消**：网络操作用 RequestScope；每个逻辑任务及其 IPC 子请求独立 ID。后端 `(window label, requestId)` 隔离；chat_stream 要求 ID，所有 Agent delta/done/error 都携带 requestId。取消先失效前端代际，再发后端 cancel_request。
+6. **Agent 生命周期**：监听器注册完才能启动流；每个面板独立 controller。停止/卸载清理监听及未完成工具上下文，防止迟到事件、重复 done/error、迟到 IPC 拒绝污染新请求；工具 await 前后检查当前任务。取消不会回滚已经提交或进行中的业务写入。
+7. **播放器单例**：只使用 player.ts 导出的全局 player。切歌取消旧 URL/回退/歌词，每次 await 后过滤过期结果；晚到的 play 错误也要按播放尝试过滤。MusicPlayer 搜索/歌单请求独立取消；关闭面板只清理 UI 请求，当前音乐继续播放。
+8. **SSE 解码**：先缓冲字节形成完整 UTF-8 行/事件，支持 CRLF、多行 data 和尾段；禁止逐 chunk lossy 解码。无效 JSON/服务错误/非法工具片段及未见 [DONE] 的提前 EOF 必须失败。
+9. **文件操作**：仅 NotFound 可视为未配置；目录/权限/读取/JSON 解析错误传播。写入通过 files.rs 同目录临时文件原子替换，失败保留旧文件并清理临时文件。损坏 cookie 不能当空配置覆盖；读改写保持 Mutex。app_config_dir 出错不得回退 cwd。
+10. **快照**：有效真实日期 YYYY-MM-DD；只轮换符合命名的普通快照文件，保留最近 7 份；遍历/删除错误可见。任意路径 read_file/write_file 与 Windows 启动器的权限边界仍未重新设计，不能宣称已经加固。
+
+## 八、验证基线与工具注意事项
+
+- P0 最终前端 25 / Rust 2 项；P1 扩展后前端 **35 项（7 文件）**、Rust **10 项**均通过；npm run build、cargo build、严格 Clippy 已通过。详细覆盖见 PROJECT_SUMMARY.md。
+- 修改相关代码后运行 `npm test`、`npm run build`；后端依次运行 `cargo test --offline --locked`、`cargo clippy --offline --locked --all-targets -- -D warnings`、`cargo build --offline --locked`。offline 需缓存依赖，缺失时说明并恢复依赖；保留两个 lockfiles。
+- Cargo 检查顺序执行，避免并发争用构建锁。MSVC 的 linker_messages 可能输出“正在创建库 …dll.lib 和对象 …dll.exp”；严格 Clippy 已通过，不要以全局屏蔽警告代替修复，也不要宣称构建完全无 warning。
+- 前端测试模拟 IPC/Audio/DOM，Rust 有真实内存 SQLite/本地文件测试；尚无真实账号网络端到端验证。迁移前安装包不是 P0/P1 发布包，后续交付必须重新构建。
+- npm 曾遇 ECONNRESET，重试恢复；不要为此随意改依赖或删除锁文件。中文脚本显式 UTF-8；Python 不在 PATH，可用 Codex bundled Python（具体路径见 PROJECT_SUMMARY.md）。
+- 子 Agent 审计结果由主模型结合调用方核验，不将猜测当缺陷。不得发送密钥、cookie、.env、个人数据库或备份给外部模型。
+
+## 九、P2 实施后的模块与验证约定
+
+- P2 已获用户确认并实施，具体交接见 PROJECT_SUMMARY.md 第 5 节；不再重复请求该方案的实施确认。
+- 后端 snapshot/launcher/migrations/files 按职责拆分。lib.rs 保留组合与全部 IPC 注册，迁移版本/描述/SQL/顺序及 IPC 名称保持原样。
+- 前端 useNavigation、useApps、useReminders、useAppDialogs 管理各自职责；Sidebar、AppsManagerDialog、AppDialogs 负责呈现。应用列表只由一份 useApps 管理；弹窗保存继续 await。
+- MusicPlayer 位于 App 稳定根层，禁止按 view 加 key 重挂载或创建第二个 PlayerEngine。切页/关面板保留当前音频及位置。
+- 提醒卸载清理 interval，权限 await 后检查当前 effect 是否仍有效；快捷键监听清理且使用最新导航回调。
+- 新增 12 项前端回归，当前前端 11 文件/47 项、Rust 10 项；旧 35/10 基线全部保留。发布失败验证调用真实 npm/Tauri CLI，在隔离临时目录模拟前端失败与旧 dist。
+- 统一入口 `npm run release` → tauri build → beforeBuildCommand 的 npm run build；无需再在 release 前重复构建。直接 tauri build 同样经过门禁，前端失败禁止继续打包。
+- 本轮未生成新安装包，未做真实账号端到端或原生 WebView2 人工视觉验收；DOM 测试覆盖亮/暗主题切换和播放器稳定性。交付实际安装包需另行执行发布入口并验证产物。

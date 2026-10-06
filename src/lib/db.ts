@@ -1,0 +1,327 @@
+import { invoke } from "@tauri-apps/api/core";
+import Database from "@tauri-apps/plugin-sql";
+import type { ScheduleEvent, TodoItem, Txn, Account, Settings, AppState, AttachmentMeta } from "./types";
+
+let db: Database | null = null;
+let dbReady = false;
+
+type Writer = Pick<Database, "execute">;
+type Statement = { query: string; values: unknown[] };
+
+function requireDb(): Database {
+  if (!db || !dbReady) throw new Error("数据库尚未就绪，请稍后重试");
+  return db;
+}
+
+async function transaction(work: (writer: Writer) => Promise<void>): Promise<void> {
+  requireDb();
+  const statements: Statement[] = [];
+  const writer: Writer = {
+    async execute(query, values = []) {
+      statements.push({ query, values });
+      return { rowsAffected: 0, lastInsertId: 0 };
+    },
+  };
+  await work(writer);
+  await invoke("execute_transaction", { statements });
+}
+
+/* 附件 JSON 解析（容错：非数组/缺字段返回 undefined） */
+function parseAttachments(v: unknown): AttachmentMeta[] | undefined {
+  if (!v) return undefined;
+  try {
+    const arr = JSON.parse(String(v));
+    if (!Array.isArray(arr)) return undefined;
+    const ok = arr.filter((a) => a && typeof a.name === "string" && typeof a.dataUrl === "string");
+    return ok.length ? (ok as AttachmentMeta[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function initDb(): Promise<boolean> {
+  try {
+    db = await Database.load("sqlite:workbench.db");
+    dbReady = true;
+    return true;
+  } catch (e) {
+    console.error("[db] SQLite 初始化失败，回退 localStorage:", e);
+    dbReady = false;
+    return false;
+  }
+}
+
+export function isDbReady(): boolean {
+  return dbReady;
+}
+
+/* ---------- 行映射（DB 英文列 → 前端中文字段） ---------- */
+type Row = Record<string, unknown>;
+function rowToSchedule(r: Row): ScheduleEvent {
+  return {
+    id: String(r.id),
+    标题: String(r.title ?? ""),
+    日期: String(r.date ?? ""),
+    开始时间: String(r.start_time ?? ""),
+    结束时间: String(r.end_time ?? ""),
+    全天: !!r.all_day,
+    地点: String(r.location ?? ""),
+    备注: String(r.note ?? ""),
+    remind: !!r.remind,
+    attachments: parseAttachments(r.attachments),
+  };
+}
+function rowToTodo(r: Row): TodoItem {
+  return {
+    id: String(r.id),
+    标题: String(r.title ?? ""),
+    优先级: (String(r.priority ?? "P2") as TodoItem["优先级"]),
+    截止日期: String(r.due_date ?? ""),
+    状态: (String(r.status ?? "待办") as TodoItem["状态"]),
+    备注: String(r.note ?? ""),
+    parent_id: String(r.parent_id ?? ""),
+    focus: !!r.focus,
+    attachments: parseAttachments(r.attachments),
+  };
+}
+function rowToAccount(r: Row): Account {
+  return {
+    id: String(r.id),
+    name: String(r.name ?? ""),
+    type: String(r.type ?? "现金"),
+    balance: Number(r.balance ?? 0),
+    archived: !!r.archived,
+  };
+}
+function rowToTxn(r: Row): Txn {
+  return {
+    id: String(r.id),
+    类型: (String(r.kind ?? "支出") as Txn["类型"]),
+    金额: Number(r.amount ?? 0),
+    分类: String(r.category ?? ""),
+    账户: String(r.account ?? ""),
+    日期: String(r.date ?? ""),
+    备注: String(r.note ?? ""),
+  };
+}
+
+/* ---------- 全量读取 ---------- */
+export async function loadAllFromDb(): Promise<AppState | null> {
+  if (!db) return null;
+  const schedule = (await db.select<Row[]>("SELECT * FROM schedule_event")).map(rowToSchedule);
+  const todo = (await db.select<Row[]>("SELECT * FROM todo_item")).map(rowToTodo);
+  const txn = (await db.select<Row[]>("SELECT * FROM txn")).map(rowToTxn);
+  const accounts = (await db.select<Row[]>("SELECT * FROM account")).map(rowToAccount);
+  const meta = await db.select<Row[]>("SELECT key, value FROM meta");
+  const settings: Settings = { budget: 5000, reduceTransparency: false, taskFile: "" };
+  for (const m of meta) {
+    const k = String(m.key);
+    const v = String(m.value ?? "");
+    if (k === "budget") settings.budget = Number.isFinite(Number(v)) ? Number(v) : 5000;
+    else if (k === "reduceTransparency") settings.reduceTransparency = v === "true";
+    else if (k === "taskFile") settings.taskFile = v;
+  }
+  return { schedule, todo, txn, accounts, settings };
+}
+
+async function writeSettings(settings: Settings, writer: Writer): Promise<void> {
+  const upsert = (k: string, v: string) =>
+    writer.execute("INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value = $2", [k, v]);
+  await upsert("budget", String(settings.budget));
+  await upsert("reduceTransparency", String(settings.reduceTransparency));
+  await upsert("taskFile", settings.taskFile);
+  await upsert("initialized", "true");
+}
+
+export async function saveSettingsToDb(settings: Settings): Promise<void> {
+  await transaction((writer) => writeSettings(settings, writer));
+}
+
+export async function hasStoredState(): Promise<boolean> {
+  const rows = await requireDb().select<Row[]>("SELECT key FROM meta WHERE key IN ('initialized', 'budget', 'reduceTransparency', 'taskFile') LIMIT 1");
+  return rows.length > 0;
+}
+
+/* ---------- 日程 CRUD ---------- */
+export async function upsertSchedule(e: ScheduleEvent, writer: Writer = requireDb()): Promise<void> {
+  await writer.execute(
+    `INSERT INTO schedule_event (id, title, date, start_time, end_time, all_day, location, note, remind, attachments)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+     ON CONFLICT(id) DO UPDATE SET title=$2, date=$3, start_time=$4, end_time=$5, all_day=$6, location=$7, note=$8, remind=$9, attachments=$10`,
+    [e.id, e.标题, e.日期, e.开始时间, e.结束时间, e.全天 ? 1 : 0, e.地点, e.备注, e.remind ? 1 : 0, JSON.stringify(e.attachments ?? [])],
+  );
+}
+export async function deleteSchedule(id: string, writer: Writer = requireDb()): Promise<void> {
+  await writer.execute("DELETE FROM schedule_event WHERE id = $1", [id]);
+}
+
+/* ---------- 待办 CRUD ---------- */
+export async function upsertTodo(e: TodoItem, writer: Writer = requireDb()): Promise<void> {
+  await writer.execute(
+    `INSERT INTO todo_item (id, title, priority, due_date, status, note, parent_id, focus, attachments)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT(id) DO UPDATE SET title=$2, priority=$3, due_date=$4, status=$5, note=$6, parent_id=$7, focus=$8, attachments=$9`,
+    [e.id, e.标题, e.优先级, e.截止日期, e.状态, e.备注, e.parent_id, e.focus ? 1 : 0, JSON.stringify(e.attachments ?? [])],
+  );
+}
+export async function deleteTodo(id: string, writer: Writer = requireDb()): Promise<void> {
+  await writer.execute("DELETE FROM todo_item WHERE id = $1", [id]);
+}
+
+/* ---------- 账户 CRUD ---------- */
+export async function upsertAccount(a: Account, writer: Writer = requireDb()): Promise<void> {
+  await writer.execute(
+    `INSERT INTO account (id, name, type, balance, archived) VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT(id) DO UPDATE SET name=$2, type=$3, balance=$4, archived=$5`,
+    [a.id, a.name, a.type, a.balance, a.archived ? 1 : 0],
+  );
+}
+export async function deleteAccount(id: string, writer: Writer = requireDb()): Promise<void> {
+  await writer.execute("DELETE FROM account WHERE id = $1", [id]);
+}
+
+/* ---------- 资金 CRUD ---------- */
+export async function upsertTxn(e: Txn, writer: Writer = requireDb()): Promise<void> {
+  await writer.execute(
+    `INSERT INTO txn (id, kind, amount, category, account, date, note)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT(id) DO UPDATE SET kind=$2, amount=$3, category=$4, account=$5, date=$6, note=$7`,
+    [e.id, e.类型, e.金额, e.分类, e.账户, e.日期, e.备注],
+  );
+}
+export async function deleteTxn(id: string, writer: Writer = requireDb()): Promise<void> {
+  await writer.execute("DELETE FROM txn WHERE id = $1", [id]);
+}
+
+/* ---------- 批量写入（导入 / 首次种子 / 清空重建） ---------- */
+async function clearRecords(writer: Writer): Promise<void> {
+  for (const table of ["schedule_event", "todo_item", "txn", "account"]) {
+    await writer.execute(`DELETE FROM ${table}`);
+  }
+}
+
+export async function bulkWrite(state: AppState): Promise<void> {
+  await transaction(async (writer) => {
+    await clearRecords(writer);
+    for (const e of state.schedule) await upsertSchedule(e, writer);
+    for (const e of state.todo) await upsertTodo(e, writer);
+    for (const e of state.txn) await upsertTxn(e, writer);
+    for (const a of state.accounts) await upsertAccount(a, writer);
+    await writeSettings(state.settings, writer);
+  });
+}
+
+export async function appendRecords(records: { schedule: ScheduleEvent[]; todo: TodoItem[]; txn: Txn[] }): Promise<void> {
+  await transaction(async (writer) => {
+    for (const e of records.schedule) await upsertSchedule(e, writer);
+    for (const e of records.todo) await upsertTodo(e, writer);
+    for (const e of records.txn) await upsertTxn(e, writer);
+  });
+}
+
+export async function clearAllDb(): Promise<void> {
+  await transaction(async (writer) => {
+    await clearRecords(writer);
+    await writer.execute("INSERT INTO meta (key, value) VALUES ('initialized', 'true') ON CONFLICT(key) DO UPDATE SET value = 'true'");
+  });
+}
+
+/* ---------- Agent 审计日志 ---------- */
+export interface AgentAction {
+  id: string;
+  tool: string;
+  level: string;
+  args_json: string;
+  preview: string;
+  undo_payload: string | null;
+  status: string;
+  created_at: number;
+  executed_at: number | null;
+  undone_at: number | null;
+}
+
+export async function recordAgentAction(a: AgentAction): Promise<void> {
+  if (!db) return;
+  await db.execute(
+    `INSERT INTO agent_action (id, tool, level, args_json, preview, undo_payload, status, created_at, executed_at, undone_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [a.id, a.tool, a.level, a.args_json, a.preview, a.undo_payload, a.status, a.created_at, a.executed_at, a.undone_at],
+  );
+}
+
+export async function listAgentActions(): Promise<AgentAction[]> {
+  if (!db) return [];
+  const rows = await db.select<Row[]>("SELECT * FROM agent_action ORDER BY created_at DESC LIMIT 100");
+  return rows.map((r) => ({
+    id: String(r.id),
+    tool: String(r.tool ?? ""),
+    level: String(r.level ?? "L2"),
+    args_json: String(r.args_json ?? ""),
+    preview: String(r.preview ?? ""),
+    undo_payload: r.undo_payload != null ? String(r.undo_payload) : null,
+    status: String(r.status ?? "executed"),
+    created_at: Number(r.created_at ?? 0),
+    executed_at: r.executed_at != null ? Number(r.executed_at) : null,
+    undone_at: r.undone_at != null ? Number(r.undone_at) : null,
+  }));
+}
+
+export async function markActionUndone(id: string): Promise<void> {
+  if (!db) return;
+  await db.execute("UPDATE agent_action SET status='undone', undone_at=$2 WHERE id=$1", [id, Date.now()]);
+}
+
+/* ---------- LLM 用量账本 ---------- */
+export async function recordUsage(u: { token_in: number; token_out: number; latency_ms: number; ok: boolean }): Promise<void> {
+  if (!db) return;
+  await db.execute(
+    `INSERT INTO llm_usage (id, model, profile, token_in, token_out, latency_ms, ok, created_at)
+     VALUES ($1, 'deepseek-flash', 'fast', $2, $3, $4, $5, $6)`,
+    ["u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), u.token_in, u.token_out, u.latency_ms, u.ok ? 1 : 0, Date.now()],
+  );
+}
+
+export async function getUsageStats(): Promise<{ calls: number; token_in: number; token_out: number }> {
+  if (!db) return { calls: 0, token_in: 0, token_out: 0 };
+  const rows = await db.select<Row[]>("SELECT COUNT(*) AS cnt, COALESCE(SUM(token_in),0) AS tin, COALESCE(SUM(token_out),0) AS tout FROM llm_usage");
+  const r = rows[0];
+  return { calls: Number(r?.cnt ?? 0), token_in: Number(r?.tin ?? 0), token_out: Number(r?.tout ?? 0) };
+}
+
+/* ---------- 语义记忆 ---------- */
+export async function saveMemory(content: string): Promise<void> {
+  if (!db) return;
+  await db.execute("INSERT INTO memory (id, content, created_at) VALUES ($1,$2,$3)", ["m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), content, Date.now()]);
+}
+
+export async function listMemory(): Promise<{ id: string; content: string; created_at: number }[]> {
+  if (!db) return [];
+  const rows = await db.select<Row[]>("SELECT * FROM memory ORDER BY created_at DESC LIMIT 100");
+  return rows.map((r) => ({ id: String(r.id), content: String(r.content ?? ""), created_at: Number(r.created_at ?? 0) }));
+}
+
+/* ---------- 复盘报告 ---------- */
+export interface Report {
+  id: string;
+  type: "week" | "month";
+  title: string;
+  content: string;
+  created_at: number;
+}
+
+export async function saveReport(r: Omit<Report, "id">): Promise<void> {
+  if (!db) return;
+  await db.execute("INSERT INTO report (id, type, title, content, created_at) VALUES ($1,$2,$3,$4,$5)",
+    ["r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), r.type, r.title, r.content, r.created_at]);
+}
+
+export async function listReports(): Promise<Report[]> {
+  if (!db) return [];
+  const rows = await db.select<Row[]>("SELECT * FROM report ORDER BY created_at DESC");
+  return rows.map((r) => ({ id: String(r.id), type: (r.type as Report["type"]) || "week", title: String(r.title ?? ""), content: String(r.content ?? ""), created_at: Number(r.created_at ?? 0) }));
+}
+
+export async function deleteReport(id: string): Promise<void> {
+  if (!db) return;
+  await db.execute("DELETE FROM report WHERE id=$1", [id]);
+}

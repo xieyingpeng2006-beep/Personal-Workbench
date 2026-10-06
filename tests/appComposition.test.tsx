@@ -1,0 +1,86 @@
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { AppState } from "../src/lib/types";
+import { useAppDialogs } from "../src/hooks/useAppDialogs";
+
+const mocks = vi.hoisted(() => ({ createRecord: vi.fn(), updateRecord: vi.fn() }));
+const state: AppState = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => false) }));
+vi.mock("@tauri-apps/plugin-notification", () => ({ isPermissionGranted: vi.fn(async () => false), requestPermission: vi.fn(async () => "denied"), sendNotification: vi.fn() }));
+vi.mock("../src/hooks/useAppState", () => ({ useAppState: () => ({ state, toast: null, showToast: vi.fn(), createRecord: mocks.createRecord, updateRecord: mocks.updateRecord }) }));
+vi.mock("../src/components/views/TodayView", () => ({ TodayView: () => <div>今日内容</div> }));
+vi.mock("../src/components/views/TodoView", () => ({ TodoView: () => <div>待办内容</div> }));
+vi.mock("../src/components/views/FinanceView", () => ({ FinanceView: () => <div>资金内容</div> }));
+vi.mock("../src/components/views/ScheduleView", () => ({ ScheduleView: () => null }));
+vi.mock("../src/components/views/ReviewView", () => ({ ReviewView: () => null }));
+vi.mock("../src/components/views/PlanView", () => ({ PlanView: () => null }));
+vi.mock("../src/components/views/AgentView", () => ({ AgentView: () => null }));
+vi.mock("../src/components/views/SettingsView", () => ({ SettingsView: () => null }));
+
+class AudioStub extends EventTarget {
+  static instances: AudioStub[] = [];
+  src = ""; volume = 1; currentTime = 0; duration = 300; paused = true; error = null;
+  constructor() { super(); AudioStub.instances.push(this); }
+  play = vi.fn(async () => { this.paused = false; this.dispatchEvent(new Event("play")); });
+  pause = vi.fn(() => { this.paused = true; this.dispatchEvent(new Event("pause")); });
+}
+beforeEach(() => {
+  vi.resetModules(); vi.clearAllMocks(); localStorage.clear(); localStorage.setItem("wb_agent_open", "0");
+  AudioStub.instances = []; vi.stubGlobal("Audio", AudioStub);
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it.each([false, true])("keeps the singleton audio and player panel mounted across views and closing (dark=%s)", async (dark) => {
+  localStorage.setItem("wb_dark", dark ? "1" : "0");
+  const { default: App } = await import("../src/App");
+  const { player } = await import("../src/lib/player");
+  render(<App />);
+  await act(async () => {
+    player.queue = [{ id: "local", source: "local", name: "本地歌", artist: "", album: "", pic: "", durationMs: 300000, localUrl: "blob:music" }];
+    player.index = 0; await player.playSong(player.queue[0]);
+    player.audio.currentTime = 42;
+  });
+  const panel = document.querySelector(".mp-mask");
+  const audio = player.audio as unknown as AudioStub;
+  const pauseCount = audio.pause.mock.calls.length;
+  fireEvent.click(screen.getByText("音乐播放器"));
+  fireEvent.click(screen.getByText("打开播放器"));
+  expect(panel?.classList.contains("hidden")).toBe(false);
+  fireEvent.click(screen.getByText("待办"));
+  expect(screen.getByText("待办内容")).toBeTruthy();
+  fireEvent.click(screen.getByText("资金"));
+  expect(screen.getByText("资金内容")).toBeTruthy();
+  await act(async () => { fireEvent.click(document.querySelector(".mp-close")!); });
+  expect(document.querySelector(".mp-mask")).toBe(panel);
+  expect(panel?.classList.contains("hidden")).toBe(true);
+  expect(AudioStub.instances).toHaveLength(1);
+  expect(player.audio).toBe(audio); expect(audio.src).toBe("blob:music");
+  expect(audio.currentTime).toBe(42); expect(audio.paused).toBe(false);
+  expect(audio.pause).toHaveBeenCalledTimes(pauseCount);
+  expect(document.documentElement.dataset.theme).toBe(dark ? "dark" : "light");
+});
+
+it("preserves the real App dialog and inputs on failed save, then closes after retry", async () => {
+  mocks.createRecord.mockRejectedValueOnce(new Error("disk full")).mockResolvedValueOnce("new-id");
+  const { default: App } = await import("../src/App");
+  render(<App />);
+  fireEvent.click(screen.getByTitle("快速添加待办"));
+  const input = screen.getByPlaceholderText("例如：写本周周报");
+  fireEvent.change(input, { target: { value: "保留我的输入" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("disk full");
+  expect((input as HTMLInputElement).value).toBe("保留我的输入");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "保存" })); });
+  expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+});
+
+it("cleans keyboard navigation on unmount and uses the current navigation callback", () => {
+  const old = vi.fn(), next = vi.fn();
+  const { rerender, unmount } = renderHook(({ navigate }) => useAppDialogs(state, navigate), { initialProps: { navigate: old } });
+  rerender({ navigate: next });
+  act(() => { fireEvent.keyDown(window, { key: "m", ctrlKey: true, shiftKey: true }); });
+  expect(old).not.toHaveBeenCalled(); expect(next).toHaveBeenCalledWith("finance");
+  unmount(); next.mockClear();
+  fireEvent.keyDown(window, { key: "m", ctrlKey: true, shiftKey: true });
+  expect(next).not.toHaveBeenCalled();
+});

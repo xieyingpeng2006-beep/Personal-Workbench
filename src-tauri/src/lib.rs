@@ -1,0 +1,48 @@
+mod deepseek;
+mod files;
+mod launcher;
+mod migrations;
+mod music;
+mod persistence;
+mod requests;
+mod snapshot;
+mod sse;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(requests::Requests::default())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_sql::Builder::default()
+                .add_migrations("sqlite:workbench.db", migrations::migrations())
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            requests::cancel_request,
+            persistence::execute_transaction,
+            files::read_file,
+            files::write_file,
+            files::default_task_file,
+            snapshot::save_snapshot,
+            deepseek::save_api_key,
+            deepseek::has_api_key,
+            deepseek::delete_api_key,
+            deepseek::test_connection,
+            deepseek::get_balance,
+            deepseek::chat,
+            launcher::launch_app,
+            deepseek::chat_with_tools,
+            deepseek::chat_stream,
+            music::music_search,
+            music::music_play_url,
+            music::music_lyric,
+            music::set_music_cookie,
+            music::has_music_cookie,
+            music::music_my_playlists,
+            music::music_playlist_songs
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

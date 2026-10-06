@@ -1,0 +1,47 @@
+[package]
+name = "workbench-tauri"
+version = "0.1.0"
+description = "A Tauri App"
+authors = ["you"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "workbench_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+# schemars 经 tauri-build（build 依赖）引入 indexmap，resolver v2 下 build 依赖与
+# 普通依赖的 feature 分开解析，故此处也要强制 std，否则 has_std 探测失败（E0107）。
+indexmap = { version = "1", features = ["std"] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+lnk = "0.6"
+md5 = "0.7"
+tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+tauri-plugin-notification = "2"
+reqwest = { version = "0.12", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = "0.3"
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+# 约束 indexmap：schemars 0.8.x 用 IndexMap<K,V>（2 参数），但 indexmap 被某些依赖
+# 以 no_std 模式编译时 IndexMap<K,V,S> 的 S 无默认值，导致 E0107 编译失败。
+# 显式强制开启 std 特性（cargo 特性并集后 std 一定开启），规避该问题。
+indexmap = { version = "1", features = ["std"] }
+
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
