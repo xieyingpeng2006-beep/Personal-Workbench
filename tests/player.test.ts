@@ -11,6 +11,7 @@ class AudioStub extends EventTarget {
   pause() { this.paused = true; }
 }
 const song = (id: string, source = "netease"): Song => ({ id, source, name: id, artist: "artist", album: "", pic: "", durationMs: 0 });
+const localSong = (id: string): Song => ({ ...song(id, "local"), localUrl: `blob:${id}` });
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 beforeEach(() => { vi.resetModules(); vi.resetAllMocks(); vi.stubGlobal("Audio", AudioStub); });

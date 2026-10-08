@@ -3,7 +3,7 @@ import { RequestScope, RequestCancelled } from "./requests";
 import { fromSong, toSong, trackKey } from "./music/bridge";
 import { musicContext } from "./music/context";
 import { musicService } from "./music/service";
-import type { Song } from "./music/types";
+import type { Song, SourceId } from "./music/types";
 import { replacePlayerOwner, releasePlayerOwner } from "./playerOwner";
 export type { Song } from "./music/types";
 
@@ -12,8 +12,26 @@ const songKey = (song: Song) => trackKey(fromSong(song));
 
 export class PlayerEngine {
   audio = new Audio();
-  queue: Song[] = [];
-  index = -1;
+  private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], local: [] };
+  private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, local: -1 };
+  private playbackSource: SourceId = "netease";
+  get queue() { return this.queues[this.playbackSource]; }
+  set queue(songs: Song[]) {
+    if (!songs.length) { this.queues[this.playbackSource] = []; return; }
+    const groups = new Map<SourceId, Song[]>();
+    for (const song of songs) {
+      const source = fromSong(song).ref.source;
+      const group = groups.get(source) ?? [];
+      group.push(song); groups.set(source, group);
+    }
+    for (const [source, group] of groups) this.queues[source] = group;
+    this.playbackSource = fromSong(songs[0]).ref.source;
+  }
+  get index() { return this.indexes[this.playbackSource]; }
+  set index(index: number) { this.indexes[this.playbackSource] = index; }
+  get queueSource() { return this.playbackSource; }
+  queueFor(source: SourceId) { return this.queues[source]; }
+  playingIndexFor(source: SourceId) { return source === this.playbackSource ? this.index : -1; }
   playing = false;
   cur = 0;
   dur = 0;
@@ -198,23 +216,50 @@ export class PlayerEngine {
     }
   }
 
-  setQueue(q: Song[], i: number) { if (this.disposed) return Promise.resolve(); this.queue = q; this.emit(); return this.playAt(i); }
-  addToQueue(s: Song) { if (this.disposed) return; this.queue = [...this.queue, s]; this.emit(); }
-  playAt(i: number, restart = false): Promise<void> {
-    if (this.disposed || i < 0 || i >= this.queue.length) return Promise.resolve();
+  setQueue(q: Song[], i: number) {
+    if (this.disposed) return Promise.resolve();
+    if (!q.length) { this.clearQueue(); return Promise.resolve(); }
+    const selected = q[i];
+    if (!selected) return Promise.resolve();
+    const source = fromSong(selected).ref.source;
+    this.queue = q;
+    this.emit();
+    const index = q.slice(0, i).filter(song => fromSong(song).ref.source === source).length;
+    return this.playAt(index, false, source);
+  }
+  addToQueue(s: Song) {
+    if (this.disposed) return;
+    const source = fromSong(s).ref.source;
+    this.queues[source] = [...this.queues[source], s]; this.emit();
+  }
+  playAt(i: number, restart = false, source: SourceId = this.playbackSource): Promise<void> {
+    if (this.disposed || i < 0 || i >= this.queues[source].length) return Promise.resolve();
+    const switched = this.playbackSource !== source;
+    this.playbackSource = source;
     if (this.index !== i) { this.index = i; this.emit(); }
+    else if (switched) this.emit();
     return this.playSong(this.queue[i], restart);
   }
-  removeFromQueue(i: number) {
-    if (this.disposed || i < 0 || i >= this.queue.length) return;
-    const song = this.song;
-    this.queue = this.queue.filter((_, index) => index !== i);
-    this.index = song ? this.queue.indexOf(song) : -1;
+  removeFromQueue(i: number, source: SourceId = this.playbackSource) {
+    const queue = this.queues[source];
+    if (this.disposed || i < 0 || i >= queue.length) return;
+    const song = queue[this.indexes[source]];
+    this.queues[source] = queue.filter((_, index) => index !== i);
+    this.indexes[source] = song ? this.queues[source].indexOf(song) : -1;
     this.emit();
-    if (this.index < 0) {
+    if (source === this.playbackSource && song && this.index < 0) {
       if (this.queue.length) void this.playAt(Math.min(i, this.queue.length - 1));
-      else { this.cancelPending(); this.activeSong = null; this.resolvedSong = null; this.cur = 0; this.dur = 0; this.lyrics = ""; this.emit(); }
+      else this.clearQueue(source);
     }
+  }
+  clearQueue(source: SourceId = this.playbackSource) {
+    if (this.disposed) return;
+    this.queues[source] = []; this.indexes[source] = -1;
+    if (source === this.playbackSource) {
+      this.cancelPending(); this.activeSong = null; this.resolvedSong = null;
+      this.cur = 0; this.dur = 0; this.lyrics = ""; this.error = "";
+    }
+    this.emit();
   }
   next() { if (this.queue.length) this.playAt((this.index + 1) % this.queue.length, true); }
   prev() { if (this.queue.length) this.playAt((this.index - 1 + this.queue.length) % this.queue.length, true); }

@@ -5,6 +5,7 @@ import { RequestCancelled, RequestScope } from "../lib/requests";
 import { sourceId, toSong } from "../lib/music/bridge";
 import { musicContext } from "../lib/music/context";
 import { musicService } from "../lib/music/service";
+import type { SourceId } from "../lib/music/types";
 import { Icon } from "../lib/icons";
 import { usePlayerValue } from "../hooks/usePlayerValue";
 import { MusicControls, MusicError, MusicProgress, MusicQueue, MusicSong } from "./music/PlayerParts";
@@ -12,11 +13,12 @@ import { MusicControls, MusicError, MusicProgress, MusicQueue, MusicSong } from 
 const SOURCES = [
   { key: "netease", label: "网易云" },
   { key: "kugou", label: "酷狗" },
+  { key: "local", label: "本地曲库" },
 ];
 
 export function MusicPlayer(props: { open: boolean; onClose: () => void; showToast?: (message: string) => void }) {
   const song = usePlayerValue(() => player.displaySong);
-  const [source, setSource] = useState("netease");
+  const [source, setSource] = useState<SourceId>("netease");
   const [kw, setKw] = useState("");
   const [results, setResults] = useState<Song[]>([]);
   const [searching, setSearching] = useState(false);
@@ -152,7 +154,9 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
       source: "local", id: f.name, name: f.name.replace(/\.[^.]+$/, ""), artist: "本地音乐",
       album: "", pic: "", durationMs: 0, localUrl: URL.createObjectURL(f),
     }));
-    player.setQueue([...player.queue, ...songs], player.queue.length);
+    const local = player.queueFor("local");
+    player.setQueue([...local, ...songs], local.length);
+    setSource("local");
   };
 
   return createPortal(
@@ -165,9 +169,9 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
         <div className="mp-brand"><Icon name="star" size={18} />音乐</div>
         <div className="mp-tabs">
           {SOURCES.map((s) => (
-            <button key={s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => setSource(s.key)}>{s.label}</button>
+            <button key={s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => setSource(sourceId(s.key))}>{s.label}</button>
           ))}
-          <button className="mp-tab mp-lib" onClick={() => fileRef.current?.click()}>本地曲库</button>
+          {source === "local" && <button className="mp-tab mp-lib" onClick={() => fileRef.current?.click()}>添加本地音乐</button>}
           <input ref={fileRef} type="file" accept="audio/*" multiple hidden onChange={(e) => onLocalFiles(e.target.files)} />
           {cookieNetease && <button className="mp-tab" onClick={loadPls}>我的歌单</button>}
           <button className={"mp-tab" + (cookieNetease ? " cookie-on" : "")} title="账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"
@@ -197,12 +201,12 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
             </div>
           </div>
         )}
-        <div className="mp-search">
+        {source !== "local" && <div className="mp-search">
           <input value={kw} placeholder={`搜索${SOURCES.find((s) => s.key === source)?.label ?? ""}歌曲…`}
             onChange={(e) => setKw(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") doSearch(); }} />
           <button className="mp-go" onClick={doSearch} disabled={searching}>{searching ? "…" : "搜"}</button>
-        </div>
+        </div>}
         <button className={"mp-tab" + (lyricsMode ? " cookie-on" : "")} title="软件全屏（点歌词行可跳进度，Esc 退出）"
           onClick={toggleFull}>全屏</button>
         <button className="mp-close" onClick={closePlayer}><Icon name="close" size={18} /></button>
@@ -249,7 +253,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
           </div>
         </div>
       )}
-      <MusicQueue open={showList} onClose={() => setShowList(false)} />
+      <MusicQueue open={showList} onClose={() => setShowList(false)} source={source} />
     </div>,
     document.body,
   );

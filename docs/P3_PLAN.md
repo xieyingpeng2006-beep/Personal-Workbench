@@ -1,6 +1,18 @@
 # P3 音乐源适配层与本地曲库（方案已获批准）
 
-日期：2026-10-07。用户已确认播放器生命周期修复真实环境验收通过，并批准恢复阶段一。阶段一适配层及本轮契约/响应处理补齐已实施，开发窗口已启动，等待本轮人工验收；阶段二和阶段三仍须在上一阶段人工确认后开始。
+最新状态（2026-10-08）：用户已确认阶段一人工验收通过（网易云保存正常，酷狗降级符合预期），阶段一已提交为 `af96d6b`。用户批准阶段二方案，并明确要求先实施 V9 数据库迁移和 library.rs 扫描骨架；本步骤已完成自动验证并启动开发窗口，等待人工验收。后续完整标签解析、原子导入、asset 授权与曲库管理界面尚未实施。以下阶段一记录保留为历史。
+
+## 阶段二第一步：V9 与只读扫描骨架（2026-10-08）
+
+- migrations.rs 仅追加 V9 `add_music_library` 和三表/两索引，V1–V8 原 SQL、描述和顺序不变。目录/曲目 path_key 唯一，映射复合主键与外键级联；时间使用 Unix 毫秒，时长/歌词路径可空，availability 约束 available/missing/unreadable。
+- library.rs 注册 `library_scan_folder`、`library_cancel_scan`，不改变旧音乐 IPC 或 player。scan.rs 在阻塞工作线程枚举普通音频候选，支持递归/非递归、中文/空格路径、大小写扩展名、文件大小/mtime 和稳定排序。path_key 使用 OS canonicalize 最终路径，未盲目小写化；不跟随子目录链接或 Windows junction/reparse point。
+- 本步只预览，不分配曲目 UUID、不修改三表、不授权 asset。标题为文件名回退值；每个候选明确 `metadata_pending:true`，结果明确 `persisted:false`；扩展名候选不等于音频内容有效或 WebView 可解码。
+- 扫描结果在内存暂存；目录/文件访问失败、进度发送失败、取消、超过数量上限均返回错误，不返回部分成功。上限为 200000 个目录条目、50000 个音频候选、4 个并行任务；取消为协作式，正在执行的 OS 文件调用完成后检查标志，不能承诺中断阻塞系统调用。
+- tasks.rs 独立按窗口+requestId 管理协作取消、提前取消、重复 ID、任务清理与完成竞态。worker 持有 registration，避免 await 被丢弃后旧 worker 仍执行却允许复用 ID；保留原网络 Requests 的行为。正式导入的数据库提交/取消边界将另行实现，预览完成不等于事务提交。
+- IPC 参数：scan `{path:绝对目录路径, recursive:boolean, requestId:string}`，cancel `{requestId:string}`。进度通过目标窗口事件 `library_scan_progress` 发送 `{request_id, progress}`；UI 后续必须过滤 request_id、清理监听并 await 最终结果，不能把进度事件当作导入成功。
+- 保留前端 115/Rust 31 项，新增 Rust 17 项（迁移 4、扫描 8、任务管理 5）。npm test（115）、npm run build、cargo test --offline --locked（48）、严格 Clippy、cargo build --offline --locked 全通过；保留既有 MSVC linker_messages 提示。
+- npm run tauri dev 已启动，Vite 1420、个人工作台窗口响应正常。仅只读查询实际应用数据库的迁移记录/表名，确认 V9 success=1 且三表存在；不输出业务记录。原生界面兼容由用户人工验收，本步没有新增管理界面，不能验收尚未实现的完整本地导入/播放。
+- 本步未改 tauri.conf.json、Cargo features/依赖或 capabilities；受控 asset 配置、撤销/重授权与 Range/seek 按已批准方案在后续实现。未提交本轮改动或生成安装包。
 
 ## 阶段一恢复与响应处理补齐（2026-10-07）
 

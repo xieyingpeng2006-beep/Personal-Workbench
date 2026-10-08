@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef } from "react";
 import { player, parseLrc, fmtTime } from "../../lib/player";
 import { usePlayerValue } from "../../hooks/usePlayerValue";
 import { Icon } from "../../lib/icons";
+import type { SourceId } from "../../lib/music/types";
 
 export const MusicProgress = memo(function MusicProgress() {
   const cur = usePlayerValue(() => player.cur);
@@ -110,20 +111,24 @@ export const MusicError = memo(function MusicError() {
   return error ? <div className="mp-error">⚠ {error}</div> : null;
 });
 
-export const MusicQueue = memo(function MusicQueue({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const queue = usePlayerValue(() => player.queue);
-  const index = usePlayerValue(() => player.index);
+export const MusicQueue = memo(function MusicQueue({ open, onClose, source }: { open: boolean; onClose: () => void; source?: SourceId }) {
+  const queue = usePlayerValue(() => source ? player.queueFor(source) : player.queue);
+  const index = usePlayerValue(() => source ? player.playingIndexFor(source) : player.index);
+  const selected = source ?? player.queueSource;
+  const label = selected === "local" ? "本地" : selected === "netease" ? "在线 · 网易云" : "在线 · 酷狗";
   const p = { queue, index };
   return <>
       {open && (
         <div className="mp-list">
-          <div className="mp-list-head">播放队列（{p.queue.length}）<button onClick={() => onClose()}><Icon name="close" size={14} /></button></div>
+          <div className="mp-list-head"><span>{label} · 播放队列（{p.queue.length}）</span>
+            <button onClick={() => player.clearQueue(selected)} aria-label={`清空${label}队列`}>清空</button>
+            <button onClick={() => onClose()}><Icon name="close" size={14} /></button></div>
           <div className="mp-list-body">
             {p.queue.map((s, i) => (
-              <div key={i} className={"mp-list-item" + (i === p.index ? " on" : "")} onDoubleClick={() => player.playAt(i)}>
-                <span className="mp-list-name" onClick={() => player.playAt(i)}>{s.name}</span>
+              <div key={i} className={"mp-list-item" + (i === p.index ? " on" : "")} onDoubleClick={() => player.playAt(i, false, selected)}>
+                <span className="mp-list-name" onClick={() => player.playAt(i, false, selected)}>{s.name}</span>
                 <span className="mp-list-artist">{s.artist}</span>
-                <button onClick={() => { player.removeFromQueue(i); }}><Icon name="close" size={12} /></button>
+                <button aria-label={`从${label}队列移除${s.name}`} onClick={() => { player.removeFromQueue(i, selected); }}><Icon name="close" size={12} /></button>
               </div>
             ))}
             {!p.queue.length && <div className="mp-lyric-empty">队列是空的，去搜索或加本地音乐吧</div>}

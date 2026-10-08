@@ -103,6 +103,46 @@ ALTER TABLE schedule_event ADD COLUMN attachments TEXT;
 ALTER TABLE todo_item ADD COLUMN attachments TEXT;
 "#;
 
+const MIGRATION_V9: &str = r#"
+CREATE TABLE music_library_root (
+    id TEXT PRIMARY KEY NOT NULL,
+    canonical_path TEXT NOT NULL,
+    path_key TEXT NOT NULL UNIQUE,
+    recursive INTEGER NOT NULL DEFAULT 1 CHECK (recursive IN (0, 1)),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    created_at INTEGER NOT NULL,
+    last_scan_at INTEGER
+);
+
+CREATE TABLE music_local_track (
+    id TEXT PRIMARY KEY NOT NULL,
+    canonical_path TEXT NOT NULL,
+    path_key TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    artists_json TEXT NOT NULL DEFAULT '[]',
+    album TEXT,
+    duration_ms INTEGER CHECK (duration_ms IS NULL OR duration_ms >= 0),
+    file_size INTEGER NOT NULL CHECK (file_size >= 0),
+    mtime INTEGER NOT NULL,
+    availability TEXT NOT NULL DEFAULT 'available'
+        CHECK (availability IN ('available', 'missing', 'unreadable')),
+    added_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    lyric_path TEXT
+);
+
+CREATE TABLE music_library_membership (
+    root_id TEXT NOT NULL,
+    track_id TEXT NOT NULL,
+    PRIMARY KEY (root_id, track_id),
+    FOREIGN KEY (root_id) REFERENCES music_library_root(id) ON DELETE CASCADE,
+    FOREIGN KEY (track_id) REFERENCES music_local_track(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_music_library_membership_track ON music_library_membership(track_id);
+CREATE INDEX idx_music_local_track_availability ON music_local_track(availability);
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -153,5 +193,233 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             sql: MIGRATION_V8,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 9,
+            description: "add_music_library",
+            sql: MIGRATION_V9,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
+
+    async fn version_eight() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for migration in migrations().into_iter().take(8) {
+            sqlx::raw_sql(migration.sql).execute(&pool).await.unwrap();
+        }
+        sqlx::raw_sql(
+            "INSERT INTO todo_item (id,title,attachments) VALUES ('old','原待办','[]');
+            INSERT INTO schedule_event (id,title,date) VALUES ('event','原日程','2026-10-08');
+            INSERT INTO txn (id,kind,amount,date) VALUES ('money','支出',42,'2026-10-08');
+            INSERT INTO meta VALUES ('initialized','true');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+
+    async fn seed_library(pool: &SqlitePool) {
+        sqlx::raw_sql("INSERT INTO music_library_root (id,canonical_path,path_key,created_at)
+                VALUES ('r1','root1','root1',1),('r2','root2','root2',1);
+            INSERT INTO music_local_track (id,canonical_path,path_key,title,file_size,mtime,added_at,last_seen_at)
+                VALUES ('t1','track1','track1','song',1,1,1,1);
+            INSERT INTO music_library_membership VALUES ('r1','t1'),('r2','t1');")
+            .execute(pool).await.unwrap();
+    }
+
+    #[test]
+    fn migration_order_and_descriptions_are_preserved() {
+        let migrations = migrations();
+        assert_eq!(
+            migrations.iter().map(|m| m.version).collect::<Vec<_>>(),
+            (1..=9).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            migrations.iter().map(|m| m.description).collect::<Vec<_>>(),
+            vec![
+                "create_initial_tables",
+                "add_subtask_focus_account",
+                "add_schedule_remind",
+                "add_agent_action",
+                "add_llm_usage",
+                "add_memory",
+                "add_report",
+                "add_attachments",
+                "add_music_library",
+            ]
+        );
+    }
+
+    #[test]
+    fn v8_upgrade_preserves_business_rows_and_creates_only_three_tables() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            let before: Vec<(String, String)> = sqlx::query_as(
+                "SELECT name, sql FROM sqlite_master WHERE type='table' ORDER BY name",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            sqlx::raw_sql(MIGRATION_V9).execute(&pool).await.unwrap();
+            let after: Vec<(String, String)> = sqlx::query_as("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'music_%' ORDER BY name")
+                .fetch_all(&pool).await.unwrap();
+            assert_eq!(before, after);
+            let count: (i64,) = sqlx::query_as(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'music_%'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(count.0, 3);
+            assert_eq!(
+                sqlx::query_as::<_, (String, String)>(
+                    "SELECT title,attachments FROM todo_item WHERE id='old'"
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+                ("原待办".into(), "[]".into())
+            );
+            assert_eq!(
+                sqlx::query_as::<_, (String,)>("SELECT title FROM schedule_event WHERE id='event'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                    .0,
+                "原日程"
+            );
+            assert_eq!(
+                sqlx::query_as::<_, (f64,)>("SELECT amount FROM txn WHERE id='money'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                    .0,
+                42.0
+            );
+            assert_eq!(
+                sqlx::query_as::<_, (String,)>("SELECT value FROM meta WHERE key='initialized'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                    .0,
+                "true"
+            );
+        });
+    }
+
+    #[test]
+    fn library_constraints_and_overlapping_memberships_are_enforced() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            sqlx::raw_sql(MIGRATION_V9).execute(&pool).await.unwrap();
+            seed_library(&pool).await;
+            let foreign_keys: (i64,) = sqlx::query_as("PRAGMA foreign_keys")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(foreign_keys.0, 1);
+            for invalid in [
+                "INSERT INTO music_library_membership VALUES ('absent','t1')",
+                "INSERT INTO music_library_membership VALUES ('r1','absent')",
+                "INSERT INTO music_library_membership VALUES ('r1','t1')",
+                "INSERT INTO music_library_root (id,canonical_path,path_key,created_at) VALUES ('r3','other','root1',1)",
+                "INSERT INTO music_local_track (id,canonical_path,path_key,title,file_size,mtime,added_at,last_seen_at) VALUES ('t2','other','track1','x',1,1,1,1)",
+                "UPDATE music_library_root SET recursive=2",
+                "UPDATE music_library_root SET enabled=-1",
+                "UPDATE music_local_track SET availability='unknown'",
+                "UPDATE music_local_track SET file_size=-1",
+                "UPDATE music_local_track SET duration_ms=-1",
+            ] {
+                assert!(sqlx::query(invalid).execute(&pool).await.is_err(), "{invalid}");
+            }
+            sqlx::query("DELETE FROM music_library_root WHERE id='r1'")
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert_eq!(
+                sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM music_local_track")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                    .0,
+                1
+            );
+            assert_eq!(
+                sqlx::query_as::<_, (String,)>("SELECT root_id FROM music_library_membership")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                    .0,
+                "r2"
+            );
+            sqlx::query("DELETE FROM music_local_track WHERE id='t1'")
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert_eq!(
+                sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM music_library_membership")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                    .0,
+                0
+            );
+            // Standalone tracks need no membership; duration and lyric are optional.
+            sqlx::query("INSERT INTO music_local_track (id,canonical_path,path_key,title,file_size,mtime,added_at,last_seen_at) VALUES ('single','single','single','x',0,0,0,0)").execute(&pool).await.unwrap();
+            assert_eq!(
+                sqlx::query_as::<_, (String, Option<i64>, Option<String>)>(
+                    "SELECT artists_json,duration_ms,lyric_path FROM music_local_track"
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+                ("[]".into(), None, None)
+            );
+        });
+    }
+
+    #[test]
+    fn failed_migration_transaction_leaves_v8_untouched() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            let mut transaction = pool.begin().await.unwrap();
+            sqlx::raw_sql(MIGRATION_V9)
+                .execute(&mut *transaction)
+                .await
+                .unwrap();
+            assert!(sqlx::query("INSERT INTO nonexistent VALUES (1)")
+                .execute(&mut *transaction)
+                .await
+                .is_err());
+            transaction.rollback().await.unwrap();
+            assert_eq!(
+                sqlx::query_as::<_, (i64,)>(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'music_%'"
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+                .0,
+                0
+            );
+            assert_eq!(
+                sqlx::query_as::<_, (String,)>("SELECT title FROM todo_item WHERE id='old'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                    .0,
+                "原待办"
+            );
+        });
+    }
 }

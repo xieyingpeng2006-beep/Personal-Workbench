@@ -1,6 +1,7 @@
 mod deepseek;
 mod files;
 mod launcher;
+mod library;
 mod migrations;
 mod music;
 mod persistence;
@@ -12,6 +13,7 @@ mod sse;
 pub fn run() {
     tauri::Builder::default()
         .manage(requests::Requests::default())
+        .manage(library::ScanTasks::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(
@@ -22,6 +24,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             requests::cancel_request,
             persistence::execute_transaction,
+            library::library_scan_folder,
+            library::library_cancel_scan,
             files::read_file,
             files::write_file,
             files::default_task_file,

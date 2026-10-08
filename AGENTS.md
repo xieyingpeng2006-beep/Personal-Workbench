@@ -177,3 +177,12 @@ src-tauri/（Rust 后端）
 - 空白 save 返回失败，clear 为独立操作；两平台输入独立，等待保留且防重复，失败保留表单与值并显示 alert/Toast，成功只清空本平台。Toast 挂 document.body，层级高于播放器，亮暗主题均覆盖。
 - 保留 105/23（含 85/13）与原断言，新增 10/8，当前前端 115 项/Rust 31 项；完整测试、两端构建和严格 Clippy 通过，既有 MSVC 提示保留。Rust 真实本地 HTTP/文件测试不等于真实账号端到端。
 - tauri dev 保持运行；原生自动操作因检测到用户输入已停止，未记为通过，待用户人工复验。阶段二/三仍未授权进入；交接见根目录 PROJECT_SUMMARY.md 7.4。本轮未提交或生成安装包。
+
+## 十五、阶段二第一步：V9 与扫描骨架（2026-10-08）
+
+- 用户已确认阶段一验收通过，提交 `af96d6b`；已批准阶段二方案并要求先实现 V9/library.rs 扫描骨架。上文阶段一待验收/阶段二未授权描述为历史，最新范围以本节为准。
+- V9 `add_music_library` 只追加 music_library_root/music_local_track/music_library_membership 与两索引，保留 V1–V8。三表为空也属正常，不代表初始化失败；不得从现有会话 Blob 伪造持久化条目。
+- library_scan_folder / library_cancel_scan 为新增只读扫描 IPC；参数 requestId，事件 library_scan_progress 的 payload 使用 request_id。返回 persisted=false，候选 metadata_pending=true；文件名/stat 不是完整音频标签，不是导入成功。
+- 扫描后台执行，不跟随子链接/junction/reparse point，canonicalize 最终路径作 key。任何错误/取消不返回部分成功；协作取消可能等待 OS 调用结束。任务按窗口和请求隔离，4 个并行任务、200000 条目、50000 音频候选上限。
+- 本轮未实现正式导入事务、UUID 合并、完整标签解析、dialog、asset 配置/授权或管理 UI；保持网络取消、音乐 IPC、单例/HMR 与发布门禁。后续原子导入继续复用 SQL 插件 pool，不以当前只读骨架冒充已完成。
+- 保留前端 115/Rust 31 项；新增 Rust 17，当前 115/48。完整测试、两端构建、严格 Clippy 均通过，MSVC 既有提示保留。tauri dev 保持运行，实际数据库只读核验 V9 success=1/三表存在；人工 UI 验收待用户确认。本轮未提交或打包。详见 docs/P3_PLAN.md 与根目录 PROJECT_SUMMARY.md 7.5。
