@@ -50,6 +50,8 @@ it("waits for progress subscription and durable import success before refreshing
 });
 
 it("failed and cancelled imports retain the old library and never show success", async () => {
+  const { player } = await import("../src/lib/player");
+  const refreshLyrics = vi.spyOn(player, "refreshLocalLyrics");
   const calls = vi.mocked(invoke).getMockImplementation()!;
   let cancelled = false;
   vi.mocked(invoke).mockImplementation((name, args) => name === "library_import_folder" ? Promise.reject(cancelled ? "[cancelled] 导入已取消" : "[storage] 事务回滚") : calls(name, args));
@@ -64,6 +66,106 @@ it("failed and cancelled imports retain the old library and never show success",
   await act(async () => { fireEvent.click(screen.getByText("导入文件夹")); });
   expect(screen.queryByRole("alert")).toBeNull(); expect(toast).not.toHaveBeenCalled();
   expect(screen.getByText("本地测试歌")).toBeTruthy();
+  expect(refreshLyrics).not.toHaveBeenCalled();
+});
+
+it("rescan commit refreshes current local lyrics while retaining display, Audio, seek and pause", async () => {
+  const { player } = await import("../src/lib/player");
+  const { toSong } = await import("../src/lib/music/bridge");
+  const { libraryTrack } = await import("../src/lib/music/library");
+  await player.setQueue([toSong(libraryTrack(track))], 0);
+  player.toggle(); player.seek(6);
+  const audio = player.audio, source = audio.src, plays = (audio as unknown as AudioStub).play.mock.calls.length;
+  const lyrics = deferred<{ status: "available"; lrc: string }>(), commit = deferred<{ persisted: true; root_id: string; track_count: number }>();
+  const calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_list" ? Promise.resolve({ ...initial, roots: [{ id: "root", canonical_path: "C:\\音乐", recursive: true, last_scan_at: null, track_count: 1 }] })
+    : name === "library_import_folder" ? commit.promise : name === "library_lyric" ? lyrics.promise : calls(name, args));
+  const { LocalLibrary } = await import("../src/components/music/LocalLibrary");
+  const { MusicLyrics } = await import("../src/components/music/PlayerParts");
+  render(<><LocalLibrary active /><MusicLyrics /></>); await screen.findByText("本地测试歌");
+  const before = vi.mocked(invoke).mock.calls.filter(([name]) => name === "library_lyric").length;
+  await act(async () => { fireEvent.click(screen.getByText("重新扫描")); });
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "library_lyric")).toHaveLength(before);
+  await act(async () => commit.resolve({ persisted: true, root_id: "root", track_count: 1 }));
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "library_lyric")).toHaveLength(before + 1);
+  expect(screen.getByText("第二行")).toBeTruthy(); expect(player.lyrics).toContain("第一行");
+  expect(player.audio).toBe(audio); expect(audio.src).toBe(source); expect(audio.currentTime).toBe(6); expect(audio.paused).toBe(true);
+  expect((audio as unknown as AudioStub).play).toHaveBeenCalledTimes(plays);
+  await act(async () => lyrics.resolve({ status: "available", lrc: "[00:00]新歌词\n[00:05]刷新第二行" }));
+  expect(screen.getByText("刷新第二行").classList.contains("on")).toBe(true);
+  expect(screen.queryByText("第二行")).toBeNull(); expect(audio.currentTime).toBe(6); expect(audio.paused).toBe(true);
+});
+
+it("lyric refresh failures retain old text and a successful missing-file result shows the empty state", async () => {
+  const { player } = await import("../src/lib/player");
+  const { toSong } = await import("../src/lib/music/bridge");
+  const { libraryTrack } = await import("../src/lib/music/library");
+  await player.setQueue([toSong(libraryTrack(track))], 0);
+  player.toggle(); player.seek(4);
+  const old = player.lyrics, audio = player.audio;
+  const calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? Promise.reject("[permission] 歌词路径无效") : calls(name, args));
+  await player.refreshLocalLyrics();
+  expect(player.lyrics).toBe(old); expect(player.error).toContain("歌词路径无效");
+  expect(audio.paused).toBe(true); expect(audio.currentTime).toBe(4);
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? Promise.resolve({ status: "none", lrc: "" }) : calls(name, args));
+  await player.refreshLocalLyrics();
+  const { MusicLyrics } = await import("../src/components/music/PlayerParts");
+  render(<MusicLyrics />); await screen.findByText("♪ 暂无歌词");
+  expect(player.error).toBe(""); expect(player.audio).toBe(audio); expect(audio.paused).toBe(true);
+});
+
+it("late initial lyrics and superseded refreshes cannot overwrite the newest refresh", async () => {
+  const { player } = await import("../src/lib/player");
+  const { toSong } = await import("../src/lib/music/bridge");
+  const { libraryTrack } = await import("../src/lib/music/library");
+  const initialLyrics = deferred<{ status: "available"; lrc: string }>(), older = deferred<{ status: "available"; lrc: string }>();
+  const calls = vi.mocked(invoke).getMockImplementation()!;
+  let reads = 0;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? (++reads === 1 ? initialLyrics.promise : reads === 2 ? older.promise : Promise.resolve({ status: "available", lrc: "[00:00]最新歌词" })) : calls(name, args));
+  await player.setQueue([toSong(libraryTrack(track))], 0);
+  const refresh = player.refreshLocalLyrics();
+  await player.refreshLocalLyrics();
+  expect(player.lyrics).toContain("最新歌词");
+  initialLyrics.resolve({ status: "available", lrc: "[00:00]过期首播歌词" });
+  older.reject("[permission] 过期刷新错误"); await refresh; await act(async () => {});
+  expect(player.lyrics).toContain("最新歌词"); expect(player.error).toBe("");
+});
+
+it("switching songs or disposing cancels refreshes, and online playback has no local refresh IPC", async () => {
+  const { player } = await import("../src/lib/player");
+  const { toSong } = await import("../src/lib/music/bridge");
+  const { libraryTrack } = await import("../src/lib/music/library");
+  await player.setQueue([toSong(libraryTrack(track))], 0);
+  const late = deferred<{ status: "available"; lrc: string }>();
+  const calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? late.promise : calls(name, args));
+  const refresh = player.refreshLocalLyrics();
+  await player.setQueue([{ source: "netease", id: "online", name: "online", artist: "", album: "", pic: "", durationMs: 0 }], 0);
+  const count = vi.mocked(invoke).mock.calls.length; await player.refreshLocalLyrics();
+  expect(invoke).toHaveBeenCalledTimes(count);
+  late.resolve({ status: "available", lrc: "[00:00]旧本地歌词" }); await refresh;
+  expect(player.lyrics).toBe(""); expect(player.error).toBe("");
+  await player.setQueue([toSong(libraryTrack(track))], 0);
+  const disposed = deferred<{ status: "available"; lrc: string }>();
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? disposed.promise : calls(name, args));
+  const afterDispose = player.refreshLocalLyrics(); player.dispose();
+  disposed.reject("[permission] 迟到读取失败"); await afterDispose;
+  expect(player.lyrics).toBe(""); expect(player.error).toBe(""); expect(player.audio.src).toBe("");
+});
+
+it("a successful import refreshes persistent lyrics even after the library panel unmounts", async () => {
+  const { player } = await import("../src/lib/player");
+  const refreshLyrics = vi.spyOn(player, "refreshLocalLyrics");
+  const commit = deferred<{ persisted: true; root_id: string; track_count: number }>();
+  const calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_import_folder" ? commit.promise : calls(name, args));
+  const { LocalLibrary } = await import("../src/components/music/LocalLibrary");
+  const view = render(<LocalLibrary active />); await screen.findByText("本地测试歌");
+  await act(async () => { fireEvent.click(screen.getByText("导入文件夹")); }); view.unmount();
+  expect(refreshLyrics).not.toHaveBeenCalled();
+  await act(async () => commit.resolve({ persisted: true, root_id: "root", track_count: 1 }));
+  expect(refreshLyrics).toHaveBeenCalledOnce();
 });
 
 it("picker cancellation starts no import and listeners clean up when the view unmounts", async () => {

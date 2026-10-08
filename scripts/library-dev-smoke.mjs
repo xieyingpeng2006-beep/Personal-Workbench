@@ -118,6 +118,29 @@ try {
   await evaluate(`window.__wbLibrarySmoke.player.setQueue([window.__wbLibrarySmoke.toSong(window.__wbLibrarySmoke.api.libraryTrack(${JSON.stringify(noLyrics)}))],0)`);
   await waitFor("window.__wbLibrarySmoke.player.audio.readyState >= 2 && window.__wbLibrarySmoke.player.lyrics === ''");
   assert(await evaluate("document.querySelector('.mp-lyric-empty')?.textContent.includes('暂无歌词')"));
+  // Reproduce a sidecar generated after the MP3/WAV has already been imported.
+  const lateLrc = path.join(directory, "无歌词.LrC");
+  await evaluate("(() => { const p=window.__wbLibrarySmoke.player; if(!p.audio.paused)p.toggle(); p.seek(2.3); return true; })()");
+  const beforeRescan = await evaluate("(() => { const p=window.__wbLibrarySmoke.player; return {src:p.audio.src,time:p.audio.currentTime}; })()");
+  await writeFile(lateLrc, "[00:00]后加初稿\n[00:02]初稿高亮\n");
+  const lateResult = await invoke("library_lyric", {trackId:noLyrics.id,requestId:randomUUID()});
+  assert.equal(lateResult.status, "available"); assert(lateResult.lrc.includes("初稿高亮"));
+  assert.equal((await invoke("library_list")).tracks.find(t=>t.id===noLyrics.id).lyric_path, null, "Playback probing must not write the library");
+  await evaluate("window.__wbLibrarySmoke.player.refreshLocalLyrics()");
+  await waitFor("document.querySelector('.mp-line.on')?.textContent === '初稿高亮'");
+  await writeFile(lateLrc, "[00:00]重扫新歌词\n[00:02]重扫高亮\n");
+  await waitFor(`[...document.querySelectorAll('.mp-library-root')].some(row=>row.textContent.includes(${JSON.stringify(directory)}))`);
+  const pendingLyrics = await evaluate(`(() => {
+    const row=[...document.querySelectorAll('.mp-library-root')].find(row=>row.textContent.includes(${JSON.stringify(directory)}));
+    [...row.querySelectorAll('button')].find(button=>button.textContent==='重新扫描').click();
+    return window.__wbLibrarySmoke.player.lyrics;
+  })()`);
+  assert(pendingLyrics.includes("初稿高亮"), "Starting a rescan must retain existing lyrics");
+  await waitFor("document.querySelector('.mp-line.on')?.textContent === '重扫高亮'");
+  const afterRescan = await evaluate("(() => { const s=window.__wbLibrarySmoke; return {src:s.player.audio.src,time:s.player.audio.currentTime,paused:s.player.audio.paused,same:s.audio===s.player.audio}; })()");
+  assert.equal(afterRescan.src,beforeRescan.src); assert.equal(afterRescan.time,beforeRescan.time); assert(afterRescan.paused && afterRescan.same);
+  assert((await invoke("library_list")).tracks.find(t=>t.id===noLyrics.id).lyric_path.endsWith("无歌词.LrC"));
+  console.log("PASS native post-import LRC discovery and UI rescan commit refresh preserve old lyrics, Audio, seek and pause");
   await evaluate(`(() => { const p = window.__wbLibrarySmoke.player; if (!p.audio.paused) p.toggle(); p.addToQueue({id:'wb-native-test',name:'在线队列验证',artist:'测试',source:'netease'}); return true; })()`);
   await evaluate("document.querySelector('button[title=列表]')?.click()");
   await waitFor("document.querySelector('.mp-list-head')?.textContent.includes('本地 · 播放队列（1）')");

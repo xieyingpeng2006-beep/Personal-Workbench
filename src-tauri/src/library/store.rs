@@ -339,6 +339,34 @@ mod tests {
     }
 
     #[test]
+    fn rescan_commits_later_added_mixed_case_lrc_and_clears_removed_lrc_without_new_uuid() {
+        tauri::async_runtime::block_on(async {
+            let folder = Folder::new();
+            wav(&folder.0.join("中文 Track 01.wav"));
+            let pool = database().await;
+            commit(&pool, &staged(&folder.0)).await;
+            let first = list(&pool).await.unwrap();
+            assert!(first.tracks[0].lyric_path.is_none());
+            std::fs::write(folder.0.join("中文 tRACK 01.LrC"), "[00:00]后加歌词").unwrap();
+            commit(&pool, &staged(&folder.0)).await;
+            let second = list(&pool).await.unwrap();
+            assert_eq!(second.tracks[0].id, first.tracks[0].id);
+            assert!(second.tracks[0]
+                .lyric_path
+                .as_ref()
+                .unwrap()
+                .ends_with("中文 tRACK 01.LrC"));
+            std::fs::remove_file(folder.0.join("中文 tRACK 01.LrC")).unwrap();
+            commit(&pool, &staged(&folder.0)).await;
+            let third = list(&pool).await.unwrap();
+            assert_eq!(third.tracks[0].id, first.tracks[0].id);
+            assert!(third.tracks[0].lyric_path.is_none());
+            assert_eq!(third.tracks.len(), 1);
+            pool.close().await;
+        });
+    }
+
+    #[test]
     fn overlapping_directories_share_tracks_and_removals_only_delete_indexes() {
         tauri::async_runtime::block_on(async {
             let folder = Folder::new();

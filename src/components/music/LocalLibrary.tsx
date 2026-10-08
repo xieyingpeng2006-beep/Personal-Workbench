@@ -53,6 +53,9 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
       if (!mounted.current) return;
       const result = await libraryInvoke<ImportResult>("library_import_folder", { path, recursive: root?.recursive ?? recursive, requestId });
       if (!result?.persisted) throw new Error("后端未确认导入提交");
+      // A successful disk commit must refresh the persistent player's lyrics,
+      // even if this panel has since closed. Failure/cancellation never does.
+      void player.refreshLocalLyrics();
       if (mounted.current) {
         // Prevent an older list response from replacing the committed snapshot.
         readGeneration.current++;

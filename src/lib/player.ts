@@ -3,7 +3,7 @@ import { RequestScope, RequestCancelled } from "./requests";
 import { fromSong, toSong, trackKey } from "./music/bridge";
 import { musicContext } from "./music/context";
 import { musicService } from "./music/service";
-import type { Song, SourceId } from "./music/types";
+import type { Song, SourceId, Track } from "./music/types";
 import { replacePlayerOwner, releasePlayerOwner } from "./playerOwner";
 export type { Song } from "./music/types";
 
@@ -41,6 +41,7 @@ export class PlayerEngine {
   loading = false;
   error = ""; // 播放失败原因（APP8 需求2）
   private requests = new RequestScope();
+  private lyricRequests = new RequestScope();
   private playbackAttempt = 0;
   private ls = new Set<Listener>();
   private pending: { key: string; task: Promise<void> } | null = null;
@@ -107,6 +108,7 @@ export class PlayerEngine {
   }
 
   private stopMedia() {
+    this.lyricRequests.cancel();
     this.mediaGeneration++;
     this.playbackAttempt++;
     this.playIntent = false; this.canAdvance = false;
@@ -169,6 +171,33 @@ export class PlayerEngine {
     return task;
   }
 
+  private async loadLyrics(track: Track) {
+    const key = this.loadedKey, generation = this.mediaGeneration;
+    if (!key || musicService.adapter(track.ref.source).capabilities.lyrics === "unsupported") return;
+    const requestId = this.lyricRequests.start();
+    const current = () => !this.disposed && generation === this.mediaGeneration
+      && this.loadedKey === key && this.lyricRequests.isCurrent(requestId);
+    try {
+      const lyrics = await musicService.lyrics(track, musicContext(this.lyricRequests, requestId));
+      if (current()) {
+        this.lyrics = lyrics.lrc;
+        if (this.error.startsWith("歌词加载失败：")) this.error = "";
+        this.emit();
+      }
+    } catch (error) {
+      if (current() && !(error instanceof RequestCancelled)) {
+        this.error = "歌词加载失败：" + String(error); this.emit();
+      }
+    }
+  }
+
+  async refreshLocalLyrics() {
+    if (this.disposed || this.activeSong?.source !== "local" || !this.loadedKey || this.activeSong.localUrl) return;
+    // Independent scope: refreshing lyrics never cancels/restarts the media
+    // request, clears the old display, seeks, or changes the user's play intent.
+    await this.loadLyrics(fromSong(this.activeSong));
+  }
+
   private async loadSong(s: Song, key: string) {
     this.stopMedia();
     const requestId = this.requests.start();
@@ -186,12 +215,8 @@ export class PlayerEngine {
       this.bindMedia(key);
       this.playIntent = true;
       this.error = notice ?? "";
-      // Lyrics are independent of autoplay success, but share the operation ID.
-      if (musicService.adapter(resolvedTrack.ref.source).capabilities.lyrics !== "unsupported") {
-        void musicService.lyrics(resolvedTrack, ctx)
-          .then((lyrics) => { if (current()) { this.lyrics = lyrics.lrc; this.emit(); } })
-          .catch((error) => { if (current() && !(error instanceof RequestCancelled)) { this.error = "歌词加载失败：" + String(error); this.emit(); } });
-      }
+      // Lyrics settle independently of autoplay and may be refreshed in place.
+      void this.loadLyrics(resolvedTrack);
       await this.audio.play();
       if (this.disposed) { this.stopMedia(); return; }
       if (current()) {

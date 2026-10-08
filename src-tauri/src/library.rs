@@ -1,5 +1,6 @@
 //! Local library: stage first, publish once, serve only registered media.
 pub mod asset;
+mod lyrics;
 mod metadata;
 mod scan;
 mod store;
@@ -218,27 +219,40 @@ fn read_lyric(track: &store::LibraryTrack) -> Result<LocalLyric, String> {
         status: "none",
         lrc: String::new(),
     };
-    let Some(path) = &track.lyric_path else {
-        return Ok(none());
-    };
-    let resolved = match asset::readable(path) {
-        Ok(path) => path,
+    let audio = std::path::Path::new(&track.canonical_path);
+    if !audio.is_absolute() {
+        return Err("[permission] 音频路径必须是已登记的绝对路径".into());
+    }
+    if let Some(path) = track
+        .lyric_path
+        .as_ref()
+        .filter(|path| !path.trim().is_empty())
+    {
+        lyrics::validate_hint(audio, std::path::Path::new(path))?;
+    }
+    let directory = audio.parent().ok_or("[permission] 音频目录无效")?;
+    let resolved = (|| {
+        // Fresh bounded lookup discovers sidecars created after import and
+        // renamed/stale paths. It does not write the database during playback.
+        let index = lyrics::SiblingLyrics::read(directory)?;
+        index
+            .find(audio)?
+            .map(|path| asset::readable(&path))
+            .transpose()
+    })();
+    let resolved = match resolved {
+        Ok(Some(path)) => path,
+        Ok(None) => return Ok(none()),
         Err(error) if error.starts_with("[file_missing]") => return Ok(none()),
         Err(error) => return Err(error),
     };
-    let audio = std::path::Path::new(&track.canonical_path);
-    if resolved.parent() != audio.parent()
-        || resolved.file_stem() != audio.file_stem()
-        || !resolved
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("lrc"))
-    {
-        return Err("[permission] 歌词路径不是同目录同名 LRC 文件".into());
-    }
     let mut bytes = Vec::new();
-    std::fs::File::open(resolved)
-        .map_err(scan::io_error)?
-        .take(1024 * 1024 + 1)
+    let file = match std::fs::File::open(resolved) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(none()),
+        Err(error) => return Err(scan::io_error(error)),
+    };
+    file.take(1024 * 1024 + 1)
         .read_to_end(&mut bytes)
         .map_err(scan::io_error)?;
     if bytes.len() > 1024 * 1024 {
@@ -364,6 +378,42 @@ mod tests {
         assert_eq!(read_lyric(&track).unwrap().status, "none");
         track.lyric_path = None;
         assert_eq!(read_lyric(&track).unwrap().status, "none");
+    }
+
+    #[test]
+    fn null_and_empty_paths_discover_lrc_created_after_import_with_mixed_case() {
+        let folder = Folder::new();
+        wav(&folder.0.join("中文 Track 01.wav"));
+        let mut track = lyric_track(&folder);
+        track.canonical_path = scan::canonical(&folder.0.join("中文 Track 01.wav"))
+            .unwrap()
+            .1;
+        track.lyric_path = None;
+        assert_eq!(read_lyric(&track).unwrap().status, "none");
+        std::fs::write(folder.0.join("中文 tRACK 01.LrC"), "[00:00]后加歌词").unwrap();
+        let result = read_lyric(&track).unwrap();
+        assert_eq!(result.status, "available");
+        assert!(result.lrc.contains("后加歌词"));
+        track.lyric_path = Some(" ".into());
+        assert_eq!(read_lyric(&track).unwrap().lrc, result.lrc);
+    }
+
+    #[test]
+    fn stale_lyric_path_rediscovers_sibling_and_missing_directory_is_graceful() {
+        let folder = Folder::new();
+        let mut track = lyric_track(&folder);
+        std::fs::rename(folder.0.join("中文.lrc"), folder.0.join("中文.LrC")).unwrap();
+        assert_eq!(read_lyric(&track).unwrap().status, "available");
+        std::fs::remove_file(folder.0.join("中文.LrC")).unwrap();
+        assert_eq!(read_lyric(&track).unwrap().status, "none");
+        track.lyric_path = None;
+        track.canonical_path = folder.0.join("removed/song.wav").to_str().unwrap().into();
+        assert_eq!(read_lyric(&track).unwrap().status, "none");
+        track.canonical_path = "relative/song.wav".into();
+        assert!(read_lyric(&track)
+            .err()
+            .unwrap()
+            .starts_with("[permission]"));
     }
     #[test]
     fn lyric_decoder_supports_utf8_bom_utf16_and_gbk() {

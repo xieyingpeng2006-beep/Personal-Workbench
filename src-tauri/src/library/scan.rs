@@ -123,26 +123,6 @@ pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
     }
 }
 
-pub(super) fn sibling_lyric(audio: &Path) -> Result<Option<String>, String> {
-    for extension in ["lrc", "LRC"] {
-        let path = audio.with_extension(extension);
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(io_error(error)),
-        };
-        if is_link(&metadata) || !metadata.is_file() {
-            return Err("[permission] 同名歌词必须是普通文件，不能是链接".into());
-        }
-        let (path, text) = canonical(&path)?;
-        if path.parent() != audio.parent() {
-            return Err("[permission] 歌词文件超出了音频所在目录".into());
-        }
-        return Ok(Some(text));
-    }
-    Ok(None)
-}
-
 pub fn scan_folder(
     root: &Path,
     recursive: bool,
@@ -178,9 +158,12 @@ pub fn scan_folder(
             return Err("[permission] 扫描目录超出了所选目录".into());
         }
         progress.directories_visited += 1;
+        let mut directory_lyrics = super::lyrics::SiblingLyrics::default();
+        let mut directory_candidates = Vec::new();
         for entry in fs::read_dir(&directory).map_err(io_error)? {
             check_cancel(cancelled)?;
             let entry = entry.map_err(io_error)?;
+            directory_lyrics.add(entry.path());
             entries += 1;
             if entries > limits.entries {
                 return Err("[storage] 扫描条目数量超限，请选择较小的目录".into());
@@ -201,7 +184,7 @@ pub fn scan_folder(
                         return Err("[permission] 音频文件超出了所选目录".into());
                     }
                     if seen.insert(key.clone()) {
-                        if candidates.len() >= limits.candidates {
+                        if candidates.len() + directory_candidates.len() >= limits.candidates {
                             return Err("[storage] 音频数量超限，请选择较小的目录".into());
                         }
                         let file = File::open(&path).map_err(io_error)?;
@@ -210,7 +193,7 @@ pub fn scan_folder(
                             return Err("[invalid_response] 音频路径不是普通文件".into());
                         }
                         let mtime = modification_time(&metadata)?;
-                        candidates.push(ScanCandidate {
+                        directory_candidates.push(ScanCandidate {
                             canonical_path: path_text(&path)?,
                             path_key: key,
                             title: path
@@ -224,10 +207,10 @@ pub fn scan_folder(
                             artists: Vec::new(),
                             album: None,
                             duration_ms: None,
-                            lyric_path: sibling_lyric(&path)?,
+                            lyric_path: None,
                             metadata_pending: true,
                         });
-                        progress.audio_candidates = candidates.len();
+                        progress.audio_candidates = candidates.len() + directory_candidates.len();
                     }
                 }
             }
@@ -236,6 +219,11 @@ pub fn scan_folder(
                 check_cancel(cancelled)?;
             }
         }
+        for candidate in &mut directory_candidates {
+            check_cancel(cancelled)?;
+            candidate.lyric_path = directory_lyrics.find(Path::new(&candidate.canonical_path))?;
+        }
+        candidates.extend(directory_candidates);
     }
     candidates.sort_by(|a, b| a.path_key.cmp(&b.path_key));
     on_progress(progress)?;
