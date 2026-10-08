@@ -22,12 +22,12 @@ pub struct MusicItem {
 /* ---- cookie 分平台持久化（music.cookie 为 JSON {netease,kugou}，兼容旧单值） ---- */
 
 #[tauri::command]
-pub fn set_music_cookie(
+pub async fn set_music_cookie(
     app: tauri::AppHandle,
     platform: String,
     cookie: String,
 ) -> Result<(), String> {
-    account::set_music_cookie_impl(app, platform, cookie)
+    account::set_music_cookie_impl(app, platform, cookie).await
 }
 #[tauri::command]
 pub fn has_music_cookie(app: tauri::AppHandle, platform: String) -> Result<bool, String> {

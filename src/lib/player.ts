@@ -172,7 +172,7 @@ export class PlayerEngine {
       if (musicService.adapter(resolvedTrack.ref.source).capabilities.lyrics !== "unsupported") {
         void musicService.lyrics(resolvedTrack, ctx)
           .then((lyrics) => { if (current()) { this.lyrics = lyrics.lrc; this.emit(); } })
-          .catch((error) => { if (current()) { this.error = "歌词加载失败：" + String(error); this.emit(); } });
+          .catch((error) => { if (current() && !(error instanceof RequestCancelled)) { this.error = "歌词加载失败：" + String(error); this.emit(); } });
       }
       await this.audio.play();
       if (this.disposed) { this.stopMedia(); return; }

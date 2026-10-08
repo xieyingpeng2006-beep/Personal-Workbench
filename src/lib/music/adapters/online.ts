@@ -1,10 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { fromSong } from "../bridge";
-import { musicInvoke } from "../context";
+import { assertCurrent, musicInvoke } from "../context";
 import { MusicError, musicError } from "../errors";
 import type { MusicSourceAdapter, Song, SourceId, TrackRef } from "../types";
 
 export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapter {
+  const saveAccount = async (cookie: string) => {
+    try { await invoke("set_music_cookie", { platform: id, cookie: cookie.trim() }); }
+    catch (error) { throw musicError(error, "storage"); }
+  };
   const remoteId = (ref: TrackRef) => {
     if (ref.source === "local" || ref.source !== id) throw new MusicError("unsupported", "歌曲与音源不匹配");
     return ref.sourceTrackId;
@@ -28,14 +32,19 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
       const lrc = await musicInvoke<string>(ctx, "music_lyric", { source: id, id: remoteId(ref) });
       return lrc ? { status: "available", lrc } : { status: "none", lrc: "" };
     },
-    async accountStatus() {
-      try { return { status: await invoke<boolean>("has_music_cookie", { platform: id }) ? "configured" : "unconfigured" }; }
-      catch (error) { throw musicError(error, "storage"); }
+    async accountStatus(ctx) {
+      if (ctx) assertCurrent(ctx);
+      try {
+        const configured = await invoke<boolean>("has_music_cookie", { platform: id });
+        if (ctx) assertCurrent(ctx);
+        return { status: configured ? "configured" : "unconfigured" };
+      } catch (error) {
+        if (ctx) assertCurrent(ctx);
+        throw musicError(error, "storage");
+      }
     },
-    async saveAccount(cookie) {
-      try { await invoke("set_music_cookie", { platform: id, cookie }); }
-      catch (error) { throw musicError(error, "storage"); }
-    },
+    saveAccount,
+    clearAccount: () => saveAccount(""),
     playlists: id === "netease" ? {
       async list(ctx) {
         const rows = await musicInvoke<Array<{ id: number | string; name: string; trackCount: number }>>(ctx, "music_my_playlists", {});

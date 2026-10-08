@@ -2,12 +2,14 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AppState } from "../src/lib/types";
 import { useAppDialogs } from "../src/hooks/useAppDialogs";
+import { invoke } from "@tauri-apps/api/core";
+import { readFileSync } from "node:fs";
 
-const mocks = vi.hoisted(() => ({ createRecord: vi.fn(), updateRecord: vi.fn() }));
+const mocks = vi.hoisted(() => ({ createRecord: vi.fn(), updateRecord: vi.fn(), showToast: vi.fn(), toast: null as { msg: string } | null }));
 const state: AppState = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => false) }));
 vi.mock("@tauri-apps/plugin-notification", () => ({ isPermissionGranted: vi.fn(async () => false), requestPermission: vi.fn(async () => "denied"), sendNotification: vi.fn() }));
-vi.mock("../src/hooks/useAppState", () => ({ useAppState: () => ({ state, toast: null, showToast: vi.fn(), createRecord: mocks.createRecord, updateRecord: mocks.updateRecord }) }));
+vi.mock("../src/hooks/useAppState", () => ({ useAppState: () => ({ state, toast: mocks.toast, showToast: mocks.showToast, createRecord: mocks.createRecord, updateRecord: mocks.updateRecord }) }));
 vi.mock("../src/components/views/TodayView", () => ({ TodayView: () => <div>今日内容</div> }));
 vi.mock("../src/components/views/TodoView", () => ({ TodoView: () => <div>待办内容</div> }));
 vi.mock("../src/components/views/FinanceView", () => ({ FinanceView: () => <div>资金内容</div> }));
@@ -30,6 +32,7 @@ class AudioStub extends EventTarget {
 beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks(); localStorage.clear(); localStorage.setItem("wb_agent_open", "0");
   AudioStub.instances = []; vi.stubGlobal("Audio", AudioStub);
+  mocks.toast = null;
 });
 afterEach(async () => { cleanup(); (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
 
@@ -86,4 +89,25 @@ it("cleans keyboard navigation on unmount and uses the current navigation callba
   unmount(); next.mockClear();
   fireEvent.keyDown(window, { key: "m", ctrlKey: true, shiftKey: true });
   expect(next).not.toHaveBeenCalled();
+});
+
+it.each([false,true])("account errors reach the App Toast above the portalled player (dark=%s)",async dark=>{
+  localStorage.setItem("wb_dark",dark?"1":"0");
+  const { default: App } = await import("../src/App");
+  const { rerender }=render(<App />); await act(async()=>{});
+  fireEvent.click(screen.getByText("音乐播放器")); fireEvent.click(screen.getByText("打开播放器"));
+  fireEvent.click(screen.getByTitle("账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"));
+  const input=screen.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值") as HTMLInputElement;
+  fireEvent.change(input,{target:{value:"123456"}});
+  vi.mocked(invoke).mockRejectedValueOnce("[auth_required] Cookie 无效，请检查账号凭证");
+  await act(async()=>{fireEvent.click(screen.getAllByText("保存")[0]);});
+  expect(input.value).toBe("123456"); expect(mocks.showToast).toHaveBeenCalledWith("账号保存失败：Cookie 无效，请检查账号凭证");
+  mocks.toast={msg:mocks.showToast.mock.calls.at(-1)![0]}; rerender(<App />);
+  const toast=screen.getByRole("status"); expect(toast.parentElement).toBe(document.body);
+  const style=document.createElement("style"); style.textContent=readFileSync("src/App.css","utf8"); document.head.appendChild(style);
+  try {
+    expect(Number(getComputedStyle(toast).zIndex)).toBeGreaterThan(Number(getComputedStyle(document.querySelector(".mp-mask")!).zIndex));
+    expect(getComputedStyle(toast).opacity).toBe("1");
+    expect(document.documentElement.dataset.theme).toBe(dark?"dark":"light");
+  } finally {style.remove();}
 });

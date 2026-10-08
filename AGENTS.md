@@ -152,10 +152,28 @@ src-tauri/（Rust 后端）
 - 阶段一新增 lib/music 适配层及后端 music/{http,account,netease,kugou}；music.rs 保留 IPC 兼容包装。直链缓存只在 MusicService，PlayerEngine 只合并整个媒体启动任务，不创建新 Audio；显示歌曲可使用 displaySong，队列身份仍用 song。
 - 阶段一当前前端 72 项/13 文件、Rust 13 项全通过，前后端构建与严格 Clippy 通过。npm run tauri dev 已启动正常，窗口供用户人工验收。V9、asset 权限和持久化 UI 尚未实施；本地仍为会话 Blob。
 
-## 十二、播放器生命周期修复（P3 功能暂停）
+## 十二、播放器生命周期修复（已获用户真实环境验收确认）
 
-- 阶段一修复前检查点 `0c00889`；当前等待用户完整重启开发窗口并验收播放器，禁止继续 P3 阶段二/三。
+- 阶段一修复前检查点 `0c00889`，修复提交 `9e91ff2`；用户已确认真实环境验收通过并批准恢复阶段一。阶段二/三仍须逐阶段人工确认后开始。
 - playerOwner 的全局 Symbol 所有权与 HMR dispose 必须保留；新的引擎创建前销毁旧 owner，迟到旧销毁不能删除新 owner。普通面板关闭/切页不得 dispose。
 - 切歌使媒体代际失效、解绑事件、pause、移除 src、load 释放资源，再绑定当前歌曲身份/代际/src；销毁还要取消请求、账号订阅和 UI 订阅。
 - ended 必须验证真实 ended 和用户播放意图，不可仅检查 paused（自然结束也为 true）；用户暂停立即撤销续播，旧回调与销毁后的迟到 Promise 不可恢复播放。
-- 当前前端 85 项（保留全部原 72 项）、Rust 13 项及构建/严格 Clippy 通过。真实 Edge Audio 开发服务器测试三轮通过；WebView2 听感和真实音源最终验收待用户重启完成。
+- 生命周期修复时前端 85 项（保留全部原 72 项）、Rust 13 项及构建/严格 Clippy 通过，真实 Edge Audio 开发服务器测试三轮通过；用户现已确认真实环境验收通过。恢复阶段一后的最新基线见第十三节。
+
+## 十三、P3 阶段一恢复与响应处理（2026-10-07）
+
+- 本轮用户批准统一契约、网易云响应处理、前端兼容/回归与开发模式验收。已实施，等待本轮人工验收，不得直接进入阶段二 V9/asset 或阶段三。
+- MusicSourceAdapter 明确 clearAccount；accountStatus(ctx?) 过滤迟到结果，账号代际按平台区分。save/clear 是不可假取消的落盘提交，失败不失效旧缓存/状态，成功后的失效不依赖 UI mounted。
+- 网易云 response.rs 先验证 HTTP/API 状态和必要字段，再映射 DTO。正常空搜索/无歌词/空歌单与账号、权限、服务、网络/超时、格式异常严格区分；禁止缺失 ID 默认 0、异常歌词或歌单当空成功。
+- 保留 IPC 的 Result<T, String>，新增 `[kind] 文案` 分类前缀，前端显示去除前缀；新增 service/invalid_response。兼容原 endpoint、共享 Client、独立请求 ID 和取消。明确不可用的账号资源可尝试原 public outer 回退，其余错误不吞掉；拒绝错误页并保留 HTTPS 处理。
+- 搜索/歌词/歌单/直链失败均过滤账号提交前的旧结果；旧失败不启动新账号下的回退。UI 成功保存清理旧搜索与网易云歌单，取消不显示失败。player.ts 仅补歌词取消错误过滤，第十二节生命周期规则全部保持。
+- 原前端 85/Rust 13 项与断言保留，新增 20/10 项；当前前端 14 文件/105 项、Rust 23 项。npm test、npm run build、Cargo 顺序 test/clippy/build（offline/locked、严格 Clippy）全通过，既有 MSVC 提示仍存在。
+- npm run tauri dev 已启动供人工验收；启动/进程响应不等于真实账号在线出声、歌词或原生亮暗视觉已验收。详情见根目录 PROJECT_SUMMARY.md 7.3 与 docs/P3_PLAN.md。本轮未生成安装包。
+
+## 十四、账号有效性修复（2026-10-08，待人工复验）
+
+- set_music_cookie 保留 IPC 名称/参数并改为 async。网易云先格式/关键 Token 检查，再用候选凭证调用轻量账号接口，含 body 总预算 5 秒；验证成功后才 Mutex 读改写及原子替换。网络等待不持有写入锁，失败旧文件/缓存/输入保持，不记录凭证或原始响应。
+- 酷狗暂无可靠账号验证实现，新非空保存明确拒绝；不将格式或 tracking token 当成登录，不继续高级 API 逆向。已有配置保留，clear 不联网；read_cookie 不得为酷狗裸值补 MUSIC_U。
+- 空白 save 返回失败，clear 为独立操作；两平台输入独立，等待保留且防重复，失败保留表单与值并显示 alert/Toast，成功只清空本平台。Toast 挂 document.body，层级高于播放器，亮暗主题均覆盖。
+- 保留 105/23（含 85/13）与原断言，新增 10/8，当前前端 115 项/Rust 31 项；完整测试、两端构建和严格 Clippy 通过，既有 MSVC 提示保留。Rust 真实本地 HTTP/文件测试不等于真实账号端到端。
+- tauri dev 保持运行；原生自动操作因检测到用户输入已停止，未记为通过，待用户人工复验。阶段二/三仍未授权进入；交接见根目录 PROJECT_SUMMARY.md 7.4。本轮未提交或生成安装包。

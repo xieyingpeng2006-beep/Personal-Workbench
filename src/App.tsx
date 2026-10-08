@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Icon } from "./lib/icons";
 import { todayStr, fmtCn } from "./lib/types";
@@ -158,15 +159,15 @@ export default function App() {
         </aside>
       )}
 
-      <MusicPlayer open={musicPlayerOpen} onClose={() => setMusicPlayerOpen(false)} />
+      <MusicPlayer open={musicPlayerOpen} onClose={() => setMusicPlayerOpen(false)} showToast={showToast} />
 
       <AppDialogs dialogs={dialogs} applications={applications} state={state} showToast={showToast}
         onSave={async (type, id, obj) => { await (id ? updateRecord(type, id, obj) : createRecord(type, obj)); }} />
-      {toast && (
+      {toast && createPortal(
         <div className="toast show" aria-live="polite" role="status">
           {toast.msg}
           {toast.undo && <span className="undo" onClick={() => { toast.undo?.(); setToast(null); }}>撤销</span>}
-        </div>
+        </div>, document.body
       )}
     </div>
   );

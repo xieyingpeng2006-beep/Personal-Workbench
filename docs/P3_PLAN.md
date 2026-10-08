@@ -1,8 +1,32 @@
 # P3 音乐源适配层与本地曲库（方案已获批准）
 
-日期：2026-10-07。用户已批准方案并要求逐阶段人工验收：阶段一已实施，等待人工验收；阶段二和阶段三须在上一阶段人工确认后开始。
+日期：2026-10-07。用户已确认播放器生命周期修复真实环境验收通过，并批准恢复阶段一。阶段一适配层及本轮契约/响应处理补齐已实施，开发窗口已启动，等待本轮人工验收；阶段二和阶段三仍须在上一阶段人工确认后开始。
+
+## 阶段一恢复与响应处理补齐（2026-10-07）
+
+- 基于干净提交 `9e91ff2` 实施；不重复创建适配层，不改播放器所有权、HMR dispose、媒体代际与续播规则，不实施 V9/dialog/asset 或阶段三。
+- MusicSourceAdapter 明确 `clearAccount()`；保存/清除为不可假取消的落盘提交。`accountStatus(ctx?)` 可过滤取消结果；服务按平台过滤账号提交前的迟到读取，失败提交不失效旧状态。
+- 保留旧 Song/IPC；`resolvePlayback(track, ctx)` 接收 Track，以 ref 作为身份、其余字段作为显示元数据。这里明确采用阶段一现有兼容签名，而非再增加元数据查询。
+- MusicService 给搜索、歌词、歌单及直链失败路径补齐账号代际检查；旧账号直链拒绝不再启动新账号下的回退。保存成功后仍使唯一 URL 缓存失效；UI 卸载不妨碍提交与失效，已缓冲音频继续播放。
+- `music/netease/response.rs` 集中校验 HTTP 状态、服务 code、必要字段和播放 URL；保留既有 endpoint、请求取消和共享 Client。错误仍通过兼容的 `Result<T, String>` 返回，采用 `[kind] 文案`；前端解析分类并去除显示前缀，旧无前缀错误仍兼容。
+- 正常空搜索仅接受空 songs 数组或 songCount=0 且无 songs；无歌词接受空 LRC 或明确 nolyric/uncollected。真实空歌单/歌曲列表正常返回；缺字段、类型错误、服务失败不可伪装为空。账号 profile=null 与缺失/损坏 profile 分开处理。
+- 歌曲 ID 必须有效，不生成 0；兼容旧 artists/album/duration 与现代 ar/al/dt。在线播放 URL 验证 HTTP(S) 并转 HTTPS；outer 音频拒绝 HTTP 错误、HTML/JSON 错误页和未解析的原地址。账号播放仅明确不可用时尝试原 public outer 回退，网络/服务/格式/账号错误不再静默吞掉；不依据空 URL 猜测 VIP 权限。
+- 账号提交成功后清理旧搜索结果与网易云歌单请求/列表；取消不显示失败。player.ts 仅补充歌词取消不报错的判断，生命周期实现保持。
+- 原前端 85 项/Rust 13 项及断言保留；新增前端 20 项（MusicService 15、播放器 UI 5），新增 Rust 10 项（响应边界 9、真实本地 HTTP/JSON 处理 1）。当前为前端 14 文件/105 项、Rust 23 项。
+- `npm test`、`npm run build`、`cargo test --offline --locked`、`cargo clippy --offline --locked --all-targets -- -D warnings`、`cargo build --offline --locked` 均通过；既有 MSVC linker_messages 提示仍存在。
+- `npm run tauri dev` 已启动，Vite 1420 与 debug/workbench-tauri.exe 正常运行；仅确认启动与窗口进程响应，真实网易云账号/音源听感及原生亮暗视觉待用户人工验收。本轮未生成安装包，未进入阶段二。
+
+本轮人工验收重点：网易云已知歌曲搜索/播放与歌词、时长/封面/作者；无结果搜索与无歌词歌曲；账号保存/清除及我的歌单；失败文案和失败输入保留；重复点同曲、暂停恢复、切页/关面板、亮暗主题。Cookie 仅显示已配置，不等于登录/会员权限已验证。
 
 ## 阶段一实施记录
+
+### 账号凭证有效性修复（2026-10-08，待用户人工复验）
+
+- 用户批准先验证再保存。网易云支持裸 MUSIC_U/完整 Cookie，候选格式校验后调用既有轻量账号接口验证用户 ID；含 body 读取总预算 5 秒，失败不写 music.cookie、不失效旧缓存。只有成功验证后才 Mutex 读改写并原子替换；清除不联网，空白保存不等于清除。
+- 酷狗当前没有可靠账号验证实现，新非空保存明确拒绝；格式成立不等于验证通过，不继续 VIP/高级 API 逆向。已有配置保留，清除可用，酷狗裸值不再补成 MUSIC_U。
+- 两平台输入独立；验证等待不清空且防重复提交，失败保留输入/表单并显示错误与 Toast，成功只清空本平台。Toast portal 到 document.body，层级 400 高于播放器 300；账号失败不影响播放器所有权/当前有效音频。
+- 保留 105/23 项（含原 85/13）并增加 10 项前端/8 项 Rust，当前前端 14 文件/115 项、Rust 31 项全部通过；前后端构建与严格 Clippy 通过。Rust 临时文件+本地 HTTP 服务覆盖失效账号、乱码、超时、503、损坏 JSON、成功提交与旧文件不变；前端覆盖错误输入、等待期、两平台隔离、空保存及亮暗 Toast。
+- npm run tauri dev 保持运行供人工复验。原生自动点击遇到用户正在操作的检测后停止，未完成原生表单自动验收；真实账号验证与 UI 复验由用户完成。阶段二/三继续等待阶段一确认。
 
 - 前端新增 lib/music 的 types、bridge、context、errors、service 与 netease/kugou/local 适配器；网易云搜索、直链、歌词、账号及歌单均通过适配层调用原 IPC。duration_ms 正确转换为 durationMs；cookie 状态只显示已配置。
 - MusicService 接管唯一的直链缓存、解析任务合并、账号失效和准确跨源匹配。PlayerEngine 保留 Audio、媒体事件和整个播放启动任务合并（包含 audio.play）；这是媒体启动合并，不是第二份直链缓存。
@@ -26,7 +50,9 @@
 
 ## 当前事实与范围
 
-### 播放器生命周期紧急修复（功能开发暂停，待人工重启验收）
+### 播放器生命周期紧急修复（历史记录，现已获用户人工验收确认）
+
+以下为当时的修复和待验收记录；用户在恢复 P3 的本轮指令中已确认真实环境验收通过，当前状态以上方恢复记录为准。下列生命周期契约继续有效。
 
 - 修复前阶段一代码已提交为 `0c00889`，可作为回退检查点。P3 阶段二/三继续暂停。
 - 原因：模块级 player 在 HMR 重执行时创建新 Audio，旧实例缺少销毁；原 ended 只检查 loading，旧监听没有 TrackRef/代际和暂停意图隔离。
@@ -116,11 +142,11 @@ interface MusicSourceAdapter {
     playlists: Capability;
   };
   search(query: string, ctx: RequestContext): Promise<SearchPage>;
-  resolvePlayback(ref: TrackRef, ctx: RequestContext): Promise<PlaybackResource>;
+  resolvePlayback(track: Track, ctx: RequestContext): Promise<PlaybackResource>;
   lyrics(ref: TrackRef, ctx: RequestContext): Promise<LyricResult>;
-  accountStatus(ctx: RequestContext): Promise<AccountStatus>;
-  saveAccount(cookie: string, ctx: RequestContext): Promise<void>;
-  clearAccount(ctx: RequestContext): Promise<void>;
+  accountStatus(ctx?: RequestContext): Promise<AccountStatus>;
+  saveAccount(cookie: string): Promise<void>;
+  clearAccount(): Promise<void>;
 }
 ```
 
@@ -128,7 +154,7 @@ interface MusicSourceAdapter {
 - `player.ts` 保留唯一 Audio、队列、暂停/恢复、播放尝试过滤和媒体事件；移出平台分支与跨源搜索。迁移缓存/合并时只保留一份状态，避免引擎与 service 双重取消或双重缓存。
 - RequestContext 是前端上下文，AbortSignal 不直接序列化进 IPC；桥接现有 RequestScope，为每个 IPC 子请求分配独立 request_id，保持窗口隔离和先失效再取消的顺序。
 - 后端音乐模块按 netease/kugou/http/account 分职责拆分，现有 music_* IPC 保持兼容包装；本地库新增独立 library.rs 与其注册命令。后端不再重复实现一套跨源回退。
-- 统一错误分类：unsupported、unavailable、timeout、auth_required、cancelled、network、file_missing、permission、storage。适配器内部保留原因，界面显示友好文案；取消不显示失败。账号落盘属于提交操作，取消/卸载不能假装回滚已成功写入，成功后始终使缓存失效。
+- 统一错误分类：unsupported、unavailable、timeout、auth_required、cancelled、network、service、invalid_response、file_missing、permission、storage。service 和 invalid_response 是本轮新增的服务/格式分类；适配器内部保留原因，界面显示友好文案；取消不显示失败。账号落盘属于提交操作，取消/卸载不能假装回滚已成功写入，成功后始终使缓存失效。
 - 网易云支持搜索/播放/歌词/账号/歌单；酷狗播放 best_effort，歌词与歌单首版 unsupported，cookie 仅表示已有配置能力；本地支持索引搜索/播放/同名 LRC，账号及在线歌单 unsupported。
 - 酷狗回退只接受歌名、作者和版本信息足够匹配的候选。没有可靠匹配就显示原提示，不再无条件播放搜索第一条；成功时明确显示网易云实际来源。
 

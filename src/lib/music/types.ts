@@ -28,10 +28,13 @@ export interface MusicSourceAdapter {
   id: SourceId;
   capabilities: Record<"search" | "playback" | "lyrics" | "account" | "playlists", Capability>;
   search(query: string, ctx: RequestContext): Promise<SearchPage>;
+  /** Track supplies display metadata; its ref is the source identity. */
   resolvePlayback(track: Track, ctx: RequestContext): Promise<PlaybackResource>;
   lyrics(ref: TrackRef, ctx: RequestContext): Promise<LyricResult>;
-  accountStatus(): Promise<AccountStatus>;
+  /** Reads may be discarded; credential writes are commits and cannot be cancelled. */
+  accountStatus(ctx?: RequestContext): Promise<AccountStatus>;
   saveAccount(cookie: string): Promise<void>;
+  clearAccount(): Promise<void>;
   playlists?: {
     list(ctx: RequestContext): Promise<Playlist[]>;
     tracks(id: string, ctx: RequestContext): Promise<Track[]>;

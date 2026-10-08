@@ -18,6 +18,7 @@ export class MusicService {
   private pending = new Map<string, { ctx: RequestContext; task: Promise<PlaybackResource> }>();
   private epoch = 0;
   private accountListeners = new Set<() => void>();
+  private accountEpochs = new Map<SourceId, number>();
   constructor(adapters: MusicSourceAdapter[] = [netease, kugou, local]) {
     this.sources = new Map(adapters.map(adapter => [adapter.id, adapter]));
   }
@@ -26,26 +27,64 @@ export class MusicService {
     if (!adapter) throw new MusicError("unsupported", "未知音源");
     return adapter;
   }
-  search(id: SourceId, query: string, ctx: RequestContext) { return this.adapter(id).search(query, ctx); }
-  lyrics(track: Track, ctx: RequestContext) { return this.adapter(track.ref.source).lyrics(track.ref, ctx); }
-  accountStatus(id: SourceId) { return this.adapter(id).accountStatus(); }
+  private async read<T>(ctx: RequestContext, task: () => Promise<T>): Promise<T> {
+    assertCurrent(ctx);
+    const epoch = this.epoch;
+    try {
+      const value = await task();
+      assertCurrent(ctx);
+      if (epoch !== this.epoch) throw new RequestCancelled();
+      return value;
+    } catch (error) {
+      assertCurrent(ctx);
+      if (epoch !== this.epoch) throw new RequestCancelled();
+      throw error;
+    }
+  }
+  search(id: SourceId, query: string, ctx: RequestContext) {
+    return this.read(ctx, () => this.adapter(id).search(query, ctx));
+  }
+  lyrics(track: Track, ctx: RequestContext) {
+    return this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx));
+  }
+  async accountStatus(id: SourceId, ctx?: RequestContext) {
+    const epoch = this.accountEpochs.get(id);
+    let value;
+    try { value = await this.adapter(id).accountStatus(ctx); }
+    catch (error) {
+      if (ctx) assertCurrent(ctx);
+      if (epoch !== this.accountEpochs.get(id)) throw new RequestCancelled();
+      throw error;
+    }
+    if (ctx) assertCurrent(ctx);
+    if (epoch !== this.accountEpochs.get(id)) throw new RequestCancelled();
+    return value;
+  }
   async saveAccount(id: SourceId, cookie: string) {
-    await this.adapter(id).saveAccount(cookie);
+    if (!cookie.trim()) throw new MusicError("auth_required", "Cookie 不能为空，请检查账号凭证");
+    await this.adapter(id).saveAccount(cookie.trim());
+    this.accountCommitted(id);
+  }
+  private accountCommitted(id: SourceId) {
+    this.accountEpochs.set(id, (this.accountEpochs.get(id) ?? 0) + 1);
     this.invalidateUrls();
     // Successful disk commits must invalidate even after the initiating UI unmounts.
     this.accountListeners.forEach(listener => listener());
   }
-  clearAccount(id: SourceId) { return this.saveAccount(id, ""); }
+  async clearAccount(id: SourceId) {
+    await this.adapter(id).clearAccount();
+    this.accountCommitted(id);
+  }
   onAccountChanged(listener: () => void) { this.accountListeners.add(listener); return () => { this.accountListeners.delete(listener); }; }
   playlists(id: SourceId, ctx: RequestContext) {
     const api = this.adapter(id).playlists;
     if (!api) return Promise.reject(new MusicError("unsupported", "该音源暂不支持歌单"));
-    return api.list(ctx);
+    return this.read(ctx, () => api.list(ctx));
   }
   playlistTracks(id: SourceId, pid: string, ctx: RequestContext) {
     const api = this.adapter(id).playlists;
     if (!api) return Promise.reject(new MusicError("unsupported", "该音源暂不支持歌单"));
-    return api.tracks(pid, ctx);
+    return this.read(ctx, () => api.tracks(pid, ctx));
   }
   cached(track: Track) {
     const key = trackKey(track), value = this.urls.get(key);
@@ -62,7 +101,7 @@ export class MusicService {
     const key = trackKey(track), pending = this.pending.get(key);
     if (pending?.ctx.scope === ctx.scope && pending.ctx.operationId === ctx.operationId) return pending.task;
     const epoch = this.epoch;
-    const task = this.resolve(track, ctx).then(resource => {
+    const task = this.resolve(track, ctx, epoch).then(resource => {
       assertCurrent(ctx);
       if (epoch !== this.epoch) throw new RequestCancelled();
       if (track.ref.source !== "local") {
@@ -71,16 +110,21 @@ export class MusicService {
         this.urls.set(key, resource);
       }
       return resource;
+    }, error => {
+      assertCurrent(ctx);
+      if (epoch !== this.epoch) throw new RequestCancelled();
+      throw error;
     });
     this.pending.set(key, { ctx, task });
     const cleanup = () => { if (this.pending.get(key)?.task === task) this.pending.delete(key); };
     void task.then(cleanup, cleanup);
     return task;
   }
-  private async resolve(track: Track, ctx: RequestContext): Promise<PlaybackResource> {
+  private async resolve(track: Track, ctx: RequestContext, epoch: number): Promise<PlaybackResource> {
     try { return await this.adapter(track.ref.source).resolvePlayback(track, ctx); }
     catch (error) {
       assertCurrent(ctx);
+      if (epoch !== this.epoch) throw new RequestCancelled();
       if (track.ref.source !== "kugou" || error instanceof RequestCancelled) throw error;
       const candidates = await this.search("netease", `${track.title} ${track.artists.join(" ")}`.trim(), ctx);
       const hit = candidates.items.find(candidate => fallbackMatch(track, candidate));

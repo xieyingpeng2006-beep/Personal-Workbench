@@ -594,7 +594,7 @@ body.reduce-transparency .item{background:#fff}
 .modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:8px}
 
 /* Toast */
-.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);background:#1C1C1E;color:#fff;padding:12px 20px;border-radius:14px;font-size:14px;box-shadow:var(--shadow-lg);opacity:0;pointer-events:none;transition:all .18s;z-index:200;display:flex;align-items:center;gap:10px;max-width:90vw}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);background:#1C1C1E;color:#fff;padding:12px 20px;border-radius:14px;font-size:14px;box-shadow:var(--shadow-lg);opacity:0;pointer-events:none;transition:all .18s;z-index:400;display:flex;align-items:center;gap:10px;max-width:90vw}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .toast .undo{color:#8FB8FF;font-weight:700;cursor:pointer;pointer-events:auto;white-space:nowrap}
 

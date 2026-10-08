@@ -11,4 +11,5 @@ export const local: MusicSourceAdapter = {
   async lyrics() { return { status: "unsupported", lrc: "" }; },
   async accountStatus() { return { status: "unsupported" }; },
   async saveAccount() { throw new MusicError("unsupported", "本地曲库不需要账号"); },
+  async clearAccount() { throw new MusicError("unsupported", "本地曲库不需要账号"); },
 };

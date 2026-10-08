@@ -1,4 +1,57 @@
+mod response;
+
 use super::{account::read_cookie, http::mclient, MusicItem};
+use serde_json::Value;
+
+fn request_error(error: reqwest::Error) -> String {
+    let kind = if error.is_timeout() {
+        "timeout"
+    } else {
+        "network"
+    };
+    // Never include request headers, cookies or raw response bodies in errors.
+    response::error(
+        kind,
+        if error.is_timeout() {
+            "请求超时，请稍后重试"
+        } else {
+            "网络请求失败，请检查网络"
+        },
+    )
+}
+
+async fn json(request: reqwest::RequestBuilder) -> Result<Value, String> {
+    let resp = request.send().await.map_err(request_error)?;
+    response::status(resp.status())?;
+    resp.json().await.map_err(|error| {
+        if error.is_decode() {
+            response::error("invalid_response", "响应不是有效 JSON")
+        } else {
+            request_error(error)
+        }
+    })
+}
+
+pub(super) async fn validate_account_cookie(cookie: &str) -> Result<(), String> {
+    validate_account_request(
+        mclient()?
+            .post("https://music.163.com/api/nuser/account/get")
+            .header("Referer", "https://music.163.com")
+            .header("Cookie", cookie),
+    )
+    .await
+}
+
+pub(super) async fn validate_account_request(
+    request: reqwest::RequestBuilder,
+) -> Result<(), String> {
+    // Includes body decoding; credential validation never holds the file-write mutex.
+    let data = tokio::time::timeout(std::time::Duration::from_secs(5), json(request))
+        .await
+        .map_err(|_| "[timeout] 账号验证超时，请稍后重试，未保存".to_string())??;
+    response::account(&data).map(|_| ())
+}
+
 pub(super) async fn netease_search(
     app: &tauri::AppHandle,
     kw: &str,
@@ -12,169 +65,155 @@ pub(super) async fn netease_search(
             ("offset", "0".to_string()),
             ("limit", "30".to_string()),
         ]);
-    if let Some(ck) = read_cookie(app, "netease")? {
+    if let Some(ck) =
+        read_cookie(app, "netease").map_err(|message| response::error("storage", &message))?
+    {
         req = req.header("Cookie", ck);
     }
-    let data: serde_json::Value = req
-        .send()
-        .await
-        .map_err(|e| format!("网易云搜索失败: {}", e))?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-    let songs = data["result"]["songs"].as_array().ok_or("没有搜到结果")?;
-    Ok(songs
-        .iter()
-        .map(|s| MusicItem {
-            source: "netease".into(),
-            id: s["id"].as_i64().unwrap_or(0).to_string(),
-            name: s["name"].as_str().unwrap_or("").into(),
-            artist: s["artists"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x["name"].as_str())
-                        .collect::<Vec<_>>()
-                        .join("/")
-                })
-                .unwrap_or_default(),
-            album: s["album"]["name"].as_str().unwrap_or("").into(),
-            pic: s["album"]["picUrl"].as_str().unwrap_or("").into(),
-            duration_ms: s["duration"].as_i64().unwrap_or(0),
-            fee: s["fee"].as_i64().unwrap_or(-1),
-        })
-        .collect())
+    response::search(&json(req).await?)
 }
 
 pub(super) async fn netease_play_url(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
-    if let Some(ck) = read_cookie(app, "netease")? {
-        let resp = mclient()?
-            .post("https://music.163.com/api/song/enhance/player/url")
-            .header("Referer", "https://music.163.com")
-            .header("Cookie", ck)
-            .form(&[("ids", format!("[{}]", id)), ("br", "320000".to_string())])
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        if let Ok(data) = resp.json::<serde_json::Value>().await {
-            if let Some(u) = data["data"][0]["url"].as_str().filter(|s| !s.is_empty()) {
-                return Ok(u.replace("http://", "https://"));
-            }
-            let code = data["data"][0]["code"].as_i64().unwrap_or(0);
-            if code == 0 {
-                return Err("该歌曲需要 VIP，请确认账号已开通会员".into());
-            }
+    let id = response::input_id(id)?;
+    if let Some(ck) =
+        read_cookie(app, "netease").map_err(|message| response::error("storage", &message))?
+    {
+        let data = json(
+            mclient()?
+                .post("https://music.163.com/api/song/enhance/player/url")
+                .header("Referer", "https://music.163.com")
+                .header("Cookie", ck)
+                .form(&[("ids", format!("[{id}]")), ("br", "320000".to_string())]),
+        )
+        .await?;
+        if let Some(url) = response::playback(&data)? {
+            return Ok(url);
         }
     }
     let resp = mclient()?
         .get(format!(
-            "https://music.163.com/song/media/outer/url?id={}.mp3",
-            id
+            "https://music.163.com/song/media/outer/url?id={id}.mp3"
         ))
         .header("Referer", "https://music.163.com")
         .send()
         .await
-        .map_err(|e| e.to_string())?;
-    let final_url = resp.url().to_string();
-    if final_url.contains("404") {
-        return Err("该歌曲暂无免费播放（VIP），可在「账号」里登录解锁".into());
-    }
-    Ok(final_url.replace("http://", "https://"))
+        .map_err(request_error)?;
+    response::outer_url(
+        resp.status(),
+        resp.url().as_str(),
+        resp.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+    )
 }
 
 pub(super) async fn netease_lyric(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
+    let id = response::input_id(id)?;
     let mut req = mclient()?
         .get(format!(
-            "https://music.163.com/api/song/lyric?id={}&lv=1&kv=1&tv=-1",
-            id
+            "https://music.163.com/api/song/lyric?id={id}&lv=1&kv=1&tv=-1"
         ))
         .header("Referer", "https://music.163.com");
-    if let Some(ck) = read_cookie(app, "netease")? {
+    if let Some(ck) =
+        read_cookie(app, "netease").map_err(|message| response::error("storage", &message))?
+    {
         req = req.header("Cookie", ck);
     }
-    let data: serde_json::Value = req
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(data["lrc"]["lyric"].as_str().unwrap_or("").to_string())
+    response::lyric(&json(req).await?)
 }
 
-pub(super) async fn music_my_playlists_impl(
-    app: tauri::AppHandle,
-) -> Result<Vec<serde_json::Value>, String> {
-    let ck = read_cookie(&app, "netease")?.ok_or("请先在「账号」里登录网易云")?;
-    let acc: serde_json::Value = mclient()?
-        .post("https://music.163.com/api/nuser/account/get")
-        .header("Referer", "https://music.163.com")
-        .header("Cookie", ck.clone())
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-    let uid = acc["profile"]["userId"]
-        .as_i64()
-        .ok_or("cookie 无效或已过期，请重新获取")?;
-    let pl: serde_json::Value = mclient()?
-        .get(format!(
-            "https://music.163.com/api/user/playlist?uid={}&limit=40",
-            uid
-        ))
-        .header("Referer", "https://music.163.com")
-        .header("Cookie", ck)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(pl["playlist"].as_array().cloned().unwrap_or_default())
+pub(super) async fn music_my_playlists_impl(app: tauri::AppHandle) -> Result<Vec<Value>, String> {
+    let ck = read_cookie(&app, "netease")
+        .map_err(|message| response::error("storage", &message))?
+        .ok_or_else(|| response::error("auth_required", "请先在「账号」里配置 cookie"))?;
+    let acc = json(
+        mclient()?
+            .post("https://music.163.com/api/nuser/account/get")
+            .header("Referer", "https://music.163.com")
+            .header("Cookie", ck.clone()),
+    )
+    .await?;
+    let uid = response::account(&acc)?;
+    let data = json(
+        mclient()?
+            .get(format!(
+                "https://music.163.com/api/user/playlist?uid={uid}&limit=40"
+            ))
+            .header("Referer", "https://music.163.com")
+            .header("Cookie", ck),
+    )
+    .await?;
+    response::playlists(&data)
 }
 
 pub(super) async fn music_playlist_songs_impl(
     app: tauri::AppHandle,
     pid: String,
 ) -> Result<Vec<MusicItem>, String> {
-    let ck = read_cookie(&app, "netease")?.ok_or("请先在「账号」里登录网易云")?;
-    let data: serde_json::Value = mclient()?
-        .get(format!(
-            "https://music.163.com/api/playlist/detail?id={}",
-            pid
-        ))
-        .header("Referer", "https://music.163.com")
-        .header("Cookie", ck)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-    let tracks = data["result"]["tracks"]
-        .as_array()
-        .ok_or("歌单为空或拉取失败")?;
-    Ok(tracks
-        .iter()
-        .map(|s| MusicItem {
-            source: "netease".into(),
-            id: s["id"].as_i64().unwrap_or(0).to_string(),
-            name: s["name"].as_str().unwrap_or("").into(),
-            artist: s["artists"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x["name"].as_str())
-                        .collect::<Vec<_>>()
-                        .join("/")
-                })
-                .unwrap_or_default(),
-            album: s["album"]["name"].as_str().unwrap_or("").into(),
-            pic: s["album"]["picUrl"].as_str().unwrap_or("").into(),
-            duration_ms: s["duration"].as_i64().unwrap_or(0),
-            fee: s["fee"].as_i64().unwrap_or(-1),
-        })
-        .collect())
+    let pid = response::input_id(&pid)?;
+    let ck = read_cookie(&app, "netease")
+        .map_err(|message| response::error("storage", &message))?
+        .ok_or_else(|| response::error("auth_required", "请先在「账号」里配置 cookie"))?;
+    let data = json(
+        mclient()?
+            .get(format!(
+                "https://music.163.com/api/playlist/detail?id={pid}"
+            ))
+            .header("Referer", "https://music.163.com")
+            .header("Cookie", ck),
+    )
+    .await?;
+    response::playlist_tracks(&data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_and_json_failures_keep_categories_and_do_not_echo_response_bodies() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+            time::Duration,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for (status, body) in [
+                ("503 Service Unavailable", "test-only-secret"),
+                ("200 OK", "broken-test-only-secret"),
+                ("200 OK", "{\"code\":200,\"result\":{\"songs\":[]}}"),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        tauri::async_runtime::block_on(async {
+            for kind in ["service", "invalid_response"] {
+                let error = json(mclient().unwrap().get(format!("http://{address}/")))
+                    .await
+                    .unwrap_err();
+                assert!(error.starts_with(&format!("[{kind}]")));
+                assert!(!error.contains("test-only-secret"));
+            }
+            let data = json(mclient().unwrap().get(format!("http://{address}/")))
+                .await
+                .unwrap();
+            assert!(response::search(&data).unwrap().is_empty());
+        });
+        server.join().unwrap();
+    }
 }
