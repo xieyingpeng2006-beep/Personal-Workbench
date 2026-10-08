@@ -89,7 +89,7 @@ src-tauri/（Rust 后端）
 
 - 透明 WebM（VP9 + AlphaMode）素材在 `public/whale/anim/`（61 个文件，约 29MB，是打包体积主因）。
 - 音乐内嵌 iframe 需要 `csp: null`（当前已配置，勿收紧，否则网易云外链/音频会挂）。
-- 本地文件音频用 `<input type="file">` + `URL.createObjectURL`（会话内有效，不持久）。
+- 本地音频当前走 V9 曲库索引和受控 asset 协议，详见第十六节；旧会话 Blob adapter 只作兼容，不作为持久化导入。
 
 ## 六、完成改动的检查清单
 
@@ -186,3 +186,14 @@ src-tauri/（Rust 后端）
 - 扫描后台执行，不跟随子链接/junction/reparse point，canonicalize 最终路径作 key。任何错误/取消不返回部分成功；协作取消可能等待 OS 调用结束。任务按窗口和请求隔离，4 个并行任务、200000 条目、50000 音频候选上限。
 - 本轮未实现正式导入事务、UUID 合并、完整标签解析、dialog、asset 配置/授权或管理 UI；保持网络取消、音乐 IPC、单例/HMR 与发布门禁。后续原子导入继续复用 SQL 插件 pool，不以当前只读骨架冒充已完成。
 - 保留前端 115/Rust 31 项；新增 Rust 17，当前 115/48。完整测试、两端构建、严格 Clippy 均通过，MSVC 既有提示保留。tauri dev 保持运行，实际数据库只读核验 V9 success=1/三表存在；人工 UI 验收待用户确认。本轮未提交或打包。详见 docs/P3_PLAN.md 与根目录 PROJECT_SUMMARY.md 7.5。
+
+## 十六、阶段二核心：原子曲库导入、受控 asset 与 UI（2026-10-08，待人工验收）
+
+- 第一阶段已验收，V9/只读骨架已提交为 f4e1e30。用户本轮明确授权继续完整事务导入、受控 asset 播放和管理 UI/音源队列隔离；此前暂停/只读限制为历史，按本节和 docs/P3_PLAN.md 最新状态续接。
+- library_import_folder 先后台扫描/Lofty 标签解析暂存和 stat/规范路径复核，再复用 SQL 插件 pool 在一个真实 transaction 合并 V9 目录/曲目/映射和缺失状态。path_key UPSERT 保留 UUID/added_at，重叠目录共享曲目；失败/提交前取消整批回滚，不提交 UI。ScanTasks.begin_commit 串行封闭取消窗口，提交开始后拒绝假取消；保持窗口/requestId 隔离及任务上限。
+- 新增 picker/list/import/remove_track/remove_root/resolve/lyric IPC；Rust 原生 dialog chooser 不给前端新增通用 fs/dialog 权限。管理 UI 要先监听带 request_id 的进度，再 await persisted=true 后刷新/提示；busy、读代际和卸载清理保持。移除目录保留曲目，移除曲目清理本地队列，均不删除硬盘文件。
+- tauri protocol-asset + assetProtocol.enable=true/scope=[]，csp:null 保持；仅通过数据库 trackId 校验/授权单文件。自定义 asset handler 同时检查核心 scope 与窗口/曲目可撤销登记，支持 GET/HEAD/Range；不使用 forbid_file，不开全盘/目录通配。convert_file_src 会简化 Windows verbatim 路径，URL 比对仅兼容该确切表示，实际读取仍校验规范路径，删除撤销/同路径重导入可再次授权。
+- 同名 .lrc/.LRC 写 lyric_path，以受限 IPC 读取（同目录同名普通文件，最多 1 MiB，UTF-8/BOM、UTF-16 BOM、GBK）。缺失/空歌词显示暂无歌词，读取/格式错误不能伪装成无歌词。继续过滤迟到歌词，使用容器 scrollTop，点击 0 秒歌词允许 seek。
+- netease/kugou/local 独立队列按 TrackRef.source 分组，标签决定队列显示与清空/删除目标，当前歌曲标音源。保持单 Audio、全局 HMR owner、媒体代际和暂停意图；本地同曲/暂停恢复不重新解析或重置 seek。不要通过页签切换 dispose 或新增播放器。
+- 保留原 115/48 测试并增加 14/18，当前前端 15 文件/129 项、Rust 66 项，完整 npm test/build、Cargo offline/locked 顺序 test/严格 Clippy/build 通过；既有 MSVC linker_messages 保留。覆盖真实 SQL 写入后的失败/取消回滚、磁盘 DB 重开、去重/重叠/失联恢复、歌词、asset Range/撤销与 UI 队列。
+- scripts/library-dev-smoke.mjs 用临时 WAV/LRC 在真实 tauri dev WebView2 验证导入、去重、失败/提前取消保持、中文空格路径播放/seek、歌词高亮/无歌词、单 Audio 暂停恢复、真实队列标签/分侧清空、撤销/重授权。仅清理自身条目与文件，账号不改；临时 localhost CDP 用于测试，保留当前 npm run tauri dev 窗口；检测到用户播放后停止界面操作，不为移除调试参数而打断播放，调试参数不写入项目配置。用户人工验收仍待完成，未提交本轮改动或生成安装包；未增加目录监听/路径迁移/自建本地歌单。

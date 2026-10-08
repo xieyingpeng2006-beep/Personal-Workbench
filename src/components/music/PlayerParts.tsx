@@ -42,7 +42,7 @@ export const MusicControls = memo(function MusicControls({ onToggleList }: { onT
 export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: boolean }) {
   const lyrics = usePlayerValue(() => player.lyrics);
   const lyricBox = useRef<HTMLDivElement | null>(null);
-  const seekToLine = (t: number) => { if (t > 0) player.seek(t); };
+  const seekToLine = (t: number) => { if (t >= 0) player.seek(t); };
   const lines = useMemo(() => parseLrc(lyrics), [lyrics]);
   const activeLine = usePlayerValue(() => {
     let idx = -1;
@@ -76,6 +76,7 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
   const song = usePlayerValue(() => player.displaySong);
   const playing = usePlayerValue(() => player.playing);
   const p = { playing };
+  const sourceLabel = song?.source === "local" ? "本地" : song?.source === "kugou" ? "在线 · 酷狗" : "在线 · 网易云";
   return <>
       {full ? (
         <div className="mp-full">
@@ -86,6 +87,7 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
             </div>
             <div className="mp-song-name">{song ? song.name : ""}</div>
             <div className="mp-song-artist">{song ? song.artist : ""}</div>
+            {song && <span className="mp-source-label" aria-label="当前播放音源">{sourceLabel}</span>}
           </div>
           <MusicLyrics full />
         </div>
@@ -98,6 +100,7 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
             </div>
             <div className="mp-song-name">{song ? song.name : "还没有播放歌曲"}</div>
             <div className="mp-song-artist">{song ? `${song.artist}${song.album ? " · " + song.album : ""}` : "搜索或从本地曲库添加，双击列表播放"}</div>
+            {song && <span className="mp-source-label" aria-label="当前播放音源">{sourceLabel}</span>}
           </div>
           <MusicLyrics />
         </div>

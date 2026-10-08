@@ -1,6 +1,23 @@
 # P3 音乐源适配层与本地曲库（方案已获批准）
 
-最新状态（2026-10-08）：用户已确认阶段一人工验收通过（网易云保存正常，酷狗降级符合预期），阶段一已提交为 `af96d6b`。用户批准阶段二方案，并明确要求先实施 V9 数据库迁移和 library.rs 扫描骨架；本步骤已完成自动验证并启动开发窗口，等待人工验收。后续完整标签解析、原子导入、asset 授权与曲库管理界面尚未实施。以下阶段一记录保留为历史。
+最新状态（2026-10-08）：阶段一已由用户验收通过（`af96d6b`），V9/只读骨架已提交为 `f4e1e30`。用户本轮明确授权继续完整事务导入、受控 asset 播放及管理 UI/音源队列隔离；这些功能和同名 LRC 已接通，完整自动验证及原生 WebView2 验证通过，等待用户人工验收。下方“只读骨架”和阶段一限制为历史记录。
+
+## 阶段二核心接通：持久化导入、播放与管理（2026-10-08，待人工验收）
+
+- 沿用 V9 三表及现有 SQL 插件连接池，不增加迁移版本或另开业务数据库。`library_import_folder` 先后台扫描和内容识别/标签解析（Lofty），暂存标题、作者、专辑、时长、stat、同目录同名 `.lrc`/`.LRC` 路径，再校验文件未变更。
+- `store.rs` 一次 `pool.begin()` 合并目录、曲目、映射，按 `path_key` UPSERT，重复/重叠目录保留曲目 UUID/added_at，安全更新元数据与扫描时间。目录映射重建、失联状态更新也在同一事务内；任何 SQL/进度/取消错误均回滚。原有条目不会因扫描失败被误删；成功重扫可标记 missing/unreadable，恢复后沿用原 UUID。
+- `ScanTasks` 继续窗口/requestId 隔离，4 个任务及扫描数量上限保持。扫描/标签解析/合并期间取消则失败回滚；提交前在同一任务锁下封闭取消窗口，提交开始后明确提示“导入正在提交，请等待完成”，不把已提交结果伪装成取消。OS 文件调用仍为协作取消，不能承诺立即中断。
+- 新增 IPC：`library_pick_folder/list/import_folder/remove_track/remove_root/resolve_playback/lyric`；保留原预览/cancel 和在线音乐 IPC。选择目录通过 Rust dialog 插件调用，无需向前端新增通用 dialog/fs 权限。进度事件 `library_import_progress` 携带 request_id/phase/completed/total，成功只以最终 persisted=true 为准。
+- `protocol-asset` 启用，`assetProtocol={enable:true,scope:[]}`、csp:null 保留。resolve 仅接受数据库曲目 ID，核验规范路径/普通文件/可读性后对单文件 allow_file，并登记窗口+曲目授权；自定义 asset handler 同时检查核心 scope 和可撤销登记表，不开放目录/全盘通配，不使用无法重新 allow 的 forbid_file。
+- asset handler 支持 GET/HEAD、单段 Range/206/416 与 MIME，Range 单次最多 1 MiB，原生媒体读取不经过整文件 Buffer IPC。删除曲目成功后撤销登记；相同路径重新导入可获得新授权。Windows 的 convert_file_src 使用简化路径（移除 verbatim 前缀），handler 仅匹配规范路径或该确切简化表示，文件访问和 scope 校验仍使用规范路径；真实 WebView2 发现的 403 已修复并补回归。
+- 本地 adapter 对 UUID 条目调用 resolve/lyric，保留旧会话 Blob 桥接兼容。LRC 从已登记路径受限读取（最多 1 MiB，同目录同名普通文件），支持 UTF-8/BOM、UTF-16 BOM、GBK；缺少/删除/空歌词保留“暂无歌词”，读取/格式错误可见，迟到歌词受现有播放代际过滤。歌词高亮/容器滚动和点击 0 秒歌词跳转已验证。
+- `LocalLibrary` 提供文件夹导入、包含子目录、进度/取消、重扫/移除目录、移除曲目、搜索、100 条分页和播放。busy guard、先监听后导入、读请求代际、await 落盘后刷新/提示与监听清理均保留。移除目录只移除目录/映射，曲目与硬盘文件保留；移除曲目只删除索引/映射并清理其本地队列。
+- netease/kugou/local 队列按 TrackRef.source 独立维护，当前标签决定底部队列展示与清空/删除目标，标明“在线 · 网易云/酷狗”或“本地”；切标签不触发播放或清空另一侧。实际播放曲目也标示音源。保留唯一 player/Audio、HMR 所有权、媒体代际、暂停意图、旧请求过滤、暂停恢复不联网及同曲不重置 seek。
+- 保留全部前端 115/Rust 48 项，新增前端 14/Rust 18 项，当前 **前端 15 文件/129 项、Rust 66 项**。`npm test`、`npm run build`、`cargo test --offline --locked`、`cargo clippy --offline --locked --all-targets -- -D warnings`、`cargo build --offline --locked` 全通过。真实 SQLite 测试覆盖写入后的 SQL 失败/取消整库回滚、去重/更新、目录重叠、失联恢复及磁盘数据库关闭重开；保留既有 MSVC linker_messages 提示。
+- `scripts/library-dev-smoke.mjs` 在 localhost CDP 的真实 tauri dev WebView2 中，以独有临时中文/空格 WAV/LRC 验证导入、重复 UUID、损坏音频/提前取消保持原库、原生播放/seek、歌词高亮/无歌词、单 Audio 暂停恢复、真实标签队列/清空，以及删除撤销和同路径重授权。测试仅清理其自建目录/数据库条目，不修改账号；临时调试端口用于验证，调试参数仅用于本次开发进程、不写入项目配置；保留当前 `npm run tauri dev` 窗口。
+- 自动验证不等于用户听感/完整操作验收；原生目录选择器操作与更多真实音频格式仍请人工验证，候选扩展名不承诺所有编码均能解析/解码。未新增目录监听、迁移路径或自建本地歌单，也未打包或提交本轮改动。
+
+人工验收路径：侧栏“音乐播放器”→“打开播放器”→“本地曲库”→“导入文件夹”。检查重新启动后的索引、重复/重叠目录导入、播放/seek、同名 LRC 高亮、网易云/本地切换与分侧清空、取消/失败旧列表保持、移除后文件仍在，以及亮暗主题。
 
 ## 阶段二第一步：V9 与只读扫描骨架（2026-10-08）
 

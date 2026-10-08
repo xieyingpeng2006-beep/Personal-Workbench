@@ -203,3 +203,78 @@ describe("player reuse and URL cache", () => {
     expect((player.audio as unknown as AudioStub).play).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("source-isolated queues", () => {
+  beforeEach(() => {
+    vi.mocked(invoke).mockImplementation(name => Promise.resolve(name === "music_play_url" ? "online-url" : ""));
+  });
+
+  it("keeps independent queues and advances only within the playing source", async () => {
+    const { player } = await import("../src/lib/player");
+    await player.setQueue([song("same"), song("online-next")], 0);
+    const online = player.queueFor("netease");
+    const audio = player.audio;
+    await player.setQueue([localSong("same"), localSong("local-next")], 0);
+    expect(player.queueFor("netease")).toBe(online);
+    expect(player.queueFor("local").map(s => s.source)).toEqual(["local", "local"]);
+    player.next(); await flush();
+    expect(player.song?.id).toBe("local-next");
+    expect(player.audio).toBe(audio);
+    await player.playAt(1, false, "netease");
+    expect(player.song?.id).toBe("online-next");
+    expect(player.queueFor("local")).toHaveLength(2);
+  });
+
+  it("partitions legacy mixed input using TrackRef source and translates the selected index", async () => {
+    const { player } = await import("../src/lib/player");
+    await player.setQueue([localSong("first"), song("online"), localSong("second")], 2);
+    expect(player.queue.map(s => s.id)).toEqual(["first", "second"]);
+    expect(player.index).toBe(1);
+    expect(player.song?.id).toBe("second");
+    expect(player.queueFor("netease").map(s => s.id)).toEqual(["online"]);
+  });
+
+  it("adding, removing and clearing another source preserves current playback and position", async () => {
+    const { player } = await import("../src/lib/player");
+    await player.setQueue([song("online")], 0);
+    player.audio.currentTime = 29;
+    const media = player.audio.src;
+    const calls = vi.mocked(invoke).mock.calls.length;
+    player.addToQueue(localSong("a")); player.addToQueue(localSong("b"));
+    player.removeFromQueue(0, "local");
+    expect(player.queueFor("local").map(s => s.id)).toEqual(["b"]);
+    player.clearQueue("local");
+    expect(player.song?.id).toBe("online");
+    expect(player.audio.src).toBe(media);
+    expect(player.audio.currentTime).toBe(29);
+    expect(player.audio.paused).toBe(false);
+    expect(invoke).toHaveBeenCalledTimes(calls);
+  });
+
+  it("clearing the playing local queue stops only its media and retains the online queue", async () => {
+    const { player } = await import("../src/lib/player");
+    player.addToQueue(song("online"));
+    await player.setQueue([localSong("local")], 0);
+    player.clearQueue("local");
+    expect(player.song).toBeNull();
+    expect(player.audio.src).toBe("");
+    expect(player.audio.paused).toBe(true);
+    expect(player.queueFor("netease").map(s => s.id)).toEqual(["online"]);
+  });
+
+  it("keeps Kugou separate and uses requested source when playback falls back to NetEase", async () => {
+    const { player } = await import("../src/lib/player");
+    player.addToQueue(song("netease"));
+    player.addToQueue(localSong("local"));
+    vi.mocked(invoke).mockImplementation((name, args) => {
+      if (name === "music_play_url") return args?.source === "kugou" ? Promise.reject("unavailable") : Promise.resolve("fallback");
+      if (name === "music_search") return Promise.resolve([song("requested")]);
+      return Promise.resolve("");
+    });
+    await player.setQueue([song("requested", "kugou")], 0);
+    expect(player.displaySong?.source).toBe("netease");
+    expect(player.queueSource).toBe("kugou");
+    expect(player.queueFor("netease").map(s => s.id)).toEqual(["netease"]);
+    expect(player.queueFor("local").map(s => s.id)).toEqual(["local"]);
+  });
+});

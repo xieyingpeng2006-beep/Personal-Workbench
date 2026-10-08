@@ -9,6 +9,7 @@ use std::{
 
 enum Slot {
     Running(Arc<AtomicBool>),
+    Committing(Arc<AtomicBool>),
     Cancelled(Instant),
 }
 
@@ -33,7 +34,7 @@ fn validate_id(id: &str) -> Result<(), String> {
 
 fn prune(slots: &mut Slots) {
     slots.retain(|_, slot| match slot {
-        Slot::Running(_) => true,
+        Slot::Running(_) | Slot::Committing(_) => true,
         Slot::Cancelled(time) => time.elapsed() < Duration::from_secs(120),
     });
 }
@@ -45,7 +46,9 @@ impl ScanTasks {
         prune(&mut slots);
         let key = (window.to_string(), id.to_string());
         match slots.get(&key) {
-            Some(Slot::Running(_)) => return Err("[service] 扫描请求 ID 已在使用".into()),
+            Some(Slot::Running(_) | Slot::Committing(_)) => {
+                return Err("[service] 扫描请求 ID 已在使用".into())
+            }
             Some(Slot::Cancelled(_)) => {
                 slots.remove(&key);
                 return Err("[cancelled] 扫描已取消".into());
@@ -57,7 +60,7 @@ impl ScanTasks {
         }
         if slots
             .values()
-            .filter(|slot| matches!(slot, Slot::Running(_)))
+            .filter(|slot| matches!(slot, Slot::Running(_) | Slot::Committing(_)))
             .count()
             >= 4
         {
@@ -79,6 +82,7 @@ impl ScanTasks {
         let key = (window.to_string(), id.to_string());
         match slots.get(&key) {
             Some(Slot::Running(cancelled)) => cancelled.store(true, Ordering::Release),
+            Some(Slot::Committing(_)) => return Err("[storage] 导入正在提交，请等待完成".into()),
             Some(Slot::Cancelled(_)) => {}
             None => {
                 if slots.len() >= 1024 {
@@ -95,10 +99,26 @@ impl Registration {
     pub fn cancelled(&self) -> &AtomicBool {
         &self.cancelled
     }
+    pub fn flag(&self) -> Arc<AtomicBool> {
+        self.cancelled.clone()
+    }
+
+    pub fn begin_commit(&self) -> Result<(), String> {
+        let mut slots = self
+            .tasks
+            .0
+            .lock()
+            .map_err(|_| "[service] 扫描状态不可用")?;
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err("[cancelled] 导入已取消".into());
+        }
+        slots.insert(self.key.clone(), Slot::Committing(self.cancelled.clone()));
+        Ok(())
+    }
 
     pub fn finish<T>(self, result: Result<T, String>) -> Result<T, String> {
-        // Serialize completion with cancel. This is preview completion, not a
-        // database commit; the import step will need its own commit boundary.
+        // Serialize completion with cancel. Imports seal cancellation before
+        // their SQL commit; committed success cannot become a cancelled result.
         let mut slots = self
             .tasks
             .0
@@ -118,7 +138,7 @@ impl Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         if let Ok(mut slots) = self.tasks.0.lock() {
-            if matches!(slots.get(&self.key), Some(Slot::Running(flag)) if Arc::ptr_eq(flag, &self.cancelled))
+            if matches!(slots.get(&self.key), Some(Slot::Running(flag) | Slot::Committing(flag)) if Arc::ptr_eq(flag, &self.cancelled))
             {
                 slots.remove(&self.key);
             }
@@ -196,5 +216,18 @@ mod tests {
             "scan failed"
         );
         assert!(tasks.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn cancellation_is_rejected_after_commit_seal_and_success_is_not_discarded() {
+        let tasks = ScanTasks::default();
+        let registration = tasks.begin("main", "commit").unwrap();
+        registration.begin_commit().unwrap();
+        assert!(tasks.cancel("main", "commit").is_err());
+        assert_eq!(registration.finish(Ok(42)).unwrap(), 42);
+        assert!(tasks.0.lock().unwrap().is_empty());
+        let registration = tasks.begin("main", "cancel").unwrap();
+        tasks.cancel("main", "cancel").unwrap();
+        assert!(registration.begin_commit().is_err());
     }
 }

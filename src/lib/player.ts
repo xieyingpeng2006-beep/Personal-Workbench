@@ -160,7 +160,7 @@ export class PlayerEngine {
     if (this.disposed) return Promise.resolve();
     const key = songKey(s);
     if (this.loading && this.pending?.key === key) return this.pending.task;
-    if (!restart && this.loadedKey === key && !this.audio.error && (s.localUrl || musicService.cached(fromSong(s)))) {
+    if (!restart && this.loadedKey === key && !this.audio.error && (s.source === "local" || musicService.cached(fromSong(s)))) {
       return this.audio.paused ? this.resume() : Promise.resolve();
     }
     const task = this.loadSong(s, key);
@@ -260,6 +260,11 @@ export class PlayerEngine {
       this.cur = 0; this.dur = 0; this.lyrics = ""; this.error = "";
     }
     this.emit();
+  }
+  removeLocalTrack(id: string) {
+    for (let index = this.queues.local.length - 1; index >= 0; index--) {
+      if (this.queues.local[index].id === id) this.removeFromQueue(index, "local");
+    }
   }
   next() { if (this.queue.length) this.playAt((this.index + 1) % this.queue.length, true); }
   prev() { if (this.queue.length) this.playAt((this.index - 1 + this.queue.length) % this.queue.length, true); }

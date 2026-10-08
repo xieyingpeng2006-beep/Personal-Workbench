@@ -1,0 +1,127 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { RequestCancelled } from "../../lib/requests";
+import { player, fmtTime } from "../../lib/player";
+import { toSong } from "../../lib/music/bridge";
+import { libraryInvoke, libraryTrack, listLibrary, type ImportProgress, type ImportResult, type LibraryRoot, type LibrarySnapshot } from "../../lib/music/library";
+
+export function LocalLibrary({ active, showToast }: { active: boolean; showToast?: (message: string) => void }) {
+  const [snapshot, setSnapshot] = useState<LibrarySnapshot>({ roots: [], tracks: [] });
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  const [recursive, setRecursive] = useState(true);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const mounted = useRef(false), operation = useRef(false), readGeneration = useRef(0);
+  const job = useRef<string | null>(null);
+  const showError = (message: string) => { if (mounted.current) { setError(message); showToast?.(message); } };
+  const refresh = useCallback(async () => {
+    const generation = ++readGeneration.current;
+    setLoading(true);
+    try {
+      const value = await listLibrary();
+      if (mounted.current && generation === readGeneration.current) { setSnapshot(value); setError(""); }
+      return true;
+    } catch (cause) {
+      if (mounted.current && generation === readGeneration.current) setError("曲库读取失败：" + String(cause));
+      return false;
+    } finally { if (mounted.current && generation === readGeneration.current) setLoading(false); }
+  }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false; readGeneration.current++;
+      if (job.current) void libraryInvoke("library_cancel_scan", { requestId: job.current }).catch(() => {});
+    };
+  }, []);
+  useEffect(() => { if (active && !operation.current) void refresh(); }, [active, refresh]);
+  useEffect(() => { setPage(0); }, [query]);
+
+  const importFolder = async (root?: LibraryRoot) => {
+    if (operation.current) return;
+    operation.current = true; setBusy(true); setError(""); setProgress(null);
+    let unlisten: UnlistenFn | undefined;
+    try {
+      const path = root?.canonical_path ?? await libraryInvoke<string | null>("library_pick_folder");
+      if (!path || !mounted.current) return;
+      const requestId = crypto.randomUUID(); job.current = requestId;
+      unlisten = await listen<ImportProgress>("library_import_progress", event => {
+        if (mounted.current && job.current === event.payload.request_id) setProgress(event.payload);
+      });
+      if (!mounted.current) return;
+      const result = await libraryInvoke<ImportResult>("library_import_folder", { path, recursive: root?.recursive ?? recursive, requestId });
+      if (!result?.persisted) throw new Error("后端未确认导入提交");
+      if (mounted.current) {
+        // Prevent an older list response from replacing the committed snapshot.
+        readGeneration.current++;
+        const refreshed = await refresh();
+        showToast?.(`导入完成：${result.track_count} 首${refreshed ? "" : "，列表刷新失败，请重试"}`);
+      }
+    } catch (cause) {
+      if (!(cause instanceof RequestCancelled)) showError("导入失败：" + String(cause));
+    } finally {
+      unlisten?.(); job.current = null; operation.current = false;
+      if (mounted.current) { setBusy(false); setProgress(null); }
+    }
+  };
+  const remove = async (kind: "track" | "root", id: string) => {
+    if (operation.current) return;
+    operation.current = true; setBusy(true); setError("");
+    try {
+      await libraryInvoke(kind === "track" ? "library_remove_track" : "library_remove_root", kind === "track" ? { trackId: id } : { rootId: id });
+      if (kind === "track") player.removeLocalTrack(id);
+      if (mounted.current) {
+        readGeneration.current++;
+        setSnapshot(current => kind === "track" ? { ...current, tracks: current.tracks.filter(track => track.id !== id) }
+          : { ...current, roots: current.roots.filter(root => root.id !== id) });
+        await refresh();
+        showToast?.(kind === "track" ? "已从曲库移除，硬盘文件保留" : "目录已移除，曲目与硬盘文件保留");
+      }
+    } catch (cause) { showError("移除失败：" + String(cause)); }
+    finally { operation.current = false; if (mounted.current) setBusy(false); }
+  };
+  const cancel = async () => {
+    if (!job.current) return;
+    try { await libraryInvoke("library_cancel_scan", { requestId: job.current }); }
+    catch (cause) { showError(String(cause)); }
+  };
+  const filtered = useMemo(() => snapshot.tracks.filter(track => `${track.title} ${track.artists.join(" ")} ${track.album ?? ""}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())), [snapshot.tracks, query]);
+  const pages = Math.max(1, Math.ceil(filtered.length / 100));
+  const currentPage = Math.min(page, pages - 1);
+  const tracks = filtered.slice(currentPage * 100, (currentPage + 1) * 100);
+  const play = (id: string) => {
+    const songs = filtered.filter(track => track.availability === "available").map(track => toSong(libraryTrack(track)));
+    const index = songs.findIndex(song => song.id === id);
+    if (index >= 0) void player.setQueue(songs, index);
+  };
+  if (!active) return null;
+  return <section className="mp-library" aria-label="本地曲库管理">
+    <div className="mp-library-actions">
+      <strong>本地曲库 · {snapshot.tracks.length} 首</strong>
+      <button disabled={busy} onClick={() => void importFolder()}>导入文件夹</button>
+      <label><input type="checkbox" checked={recursive} disabled={busy} onChange={event => setRecursive(event.target.checked)} />包含子目录</label>
+      <button disabled={busy || loading} onClick={() => void refresh()}>刷新</button>
+      {busy && <button disabled={!job.current} onClick={() => void cancel()}>取消导入</button>}
+      <input aria-label="搜索本地曲库" placeholder="搜索本地曲库" value={query} onChange={event => setQuery(event.target.value)} />
+    </div>
+    {error && <div className="mp-error" role="alert">{error}</div>}
+    {busy && <div role="status">{progress ? `${progress.phase === "scanning" ? "扫描文件" : progress.phase === "metadata" ? "读取标签" : "合并曲库"}：${progress.completed}${progress.total ? ` / ${progress.total}` : ""}` : "准备导入…"}</div>}
+    <div className="mp-library-roots">{snapshot.roots.map(root => <div className="mp-library-root" key={root.id}>
+      <span title={root.canonical_path}>{root.canonical_path}（{root.track_count} 首）</span>
+      <button disabled={busy} onClick={() => void importFolder(root)}>重新扫描</button>
+      <button disabled={busy} onClick={() => void remove("root", root.id)}>移除目录</button>
+    </div>)}</div>
+    <div className="mp-library-tracks">{tracks.map(track => <div className="mp-library-track" key={track.id} onDoubleClick={() => play(track.id)}>
+      <button className="mp-library-title" disabled={track.availability !== "available"} onClick={() => play(track.id)} title={track.canonical_path}>{track.title}</button>
+      <span>{track.artists.join(" / ") || "未知作者"}</span>
+      <span>{track.duration_ms === null ? "—" : fmtTime(track.duration_ms / 1000)}</span>
+      <span>{track.availability === "missing" ? "文件缺失" : track.availability === "unreadable" ? "无法读取" : track.lyric_path ? "LRC" : "本地"}</span>
+      <button disabled={busy} onClick={() => void remove("track", track.id)} aria-label={`从曲库移除${track.title}`}>移除曲目</button>
+    </div>)}</div>
+    {!loading && !snapshot.tracks.length && <div className="mp-lyric-empty">导入音乐文件夹后，重启仍可使用曲库。</div>}
+    {loading && <div role="status">正在读取曲库…</div>}
+    {pages > 1 && <div className="mp-library-actions"><button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pages}</span><button disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>下一页</button></div>}
+  </section>;
+}

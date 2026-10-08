@@ -1,9 +1,295 @@
-//! Phase-two groundwork: read-only scan previews. No import or asset grant occurs here.
+//! Local library: stage first, publish once, serve only registered media.
+pub mod asset;
+mod metadata;
 mod scan;
+mod store;
 mod tasks;
+#[cfg(test)]
+mod test_support;
 
+use crate::persistence::database_pool;
 pub use tasks::ScanTasks;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
+use tauri_plugin_sql::DbInstances;
+
+#[derive(Default)]
+pub struct LibraryState {
+    mutation: tokio::sync::Mutex<()>,
+    pub grants: asset::AssetGrants,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct ImportProgress<'a> {
+    request_id: &'a str,
+    phase: &'a str,
+    completed: usize,
+    total: usize,
+}
+
+#[tauri::command]
+pub async fn library_pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择音乐文件夹")
+            .blocking_pick_folder()
+            .map(|path| {
+                path.into_path()
+                    .map_err(|_| "[unsupported] 不支持该目录地址".to_string())
+                    .and_then(|path| {
+                        path.to_str()
+                            .map(str::to_string)
+                            .ok_or("[unsupported] 目录路径不能转换为 UTF-8".into())
+                    })
+            })
+            .transpose()
+    })
+    .await
+    .map_err(store::storage)?
+}
+
+#[tauri::command]
+pub async fn library_list(
+    databases: tauri::State<'_, DbInstances>,
+) -> Result<store::LibrarySnapshot, String> {
+    store::list(&database_pool(&databases).await?).await
+}
+
+#[tauri::command]
+pub async fn library_import_folder(
+    window: tauri::Window,
+    databases: tauri::State<'_, DbInstances>,
+    tasks: tauri::State<'_, ScanTasks>,
+    state: tauri::State<'_, LibraryState>,
+    path: String,
+    recursive: bool,
+    request_id: String,
+) -> Result<store::ImportResult, String> {
+    let pool = database_pool(&databases).await?;
+    let registration = tasks.begin(window.label(), &request_id)?;
+    let scan_window = window.clone();
+    let scan_id = request_id.clone();
+    let (registration, preview) = tauri::async_runtime::spawn_blocking(move || {
+        let result = (|| {
+            let mut preview = scan::scan_folder(
+                std::path::Path::new(&path),
+                recursive,
+                registration.cancelled(),
+                scan::ScanLimits::default(),
+                |progress| {
+                    scan_window
+                        .emit(
+                            "library_import_progress",
+                            ImportProgress {
+                                request_id: &scan_id,
+                                phase: "scanning",
+                                completed: progress.files_visited,
+                                total: 0,
+                            },
+                        )
+                        .map_err(|_| "[service] 无法发送导入进度".to_string())
+                },
+            )?;
+            let total = preview.candidates.len();
+            metadata::enrich(&mut preview, registration.cancelled(), |completed| {
+                scan_window
+                    .emit(
+                        "library_import_progress",
+                        ImportProgress {
+                            request_id: &scan_id,
+                            phase: "metadata",
+                            completed,
+                            total,
+                        },
+                    )
+                    .map_err(|_| "[service] 无法发送导入进度".to_string())
+            })?;
+            Ok(preview)
+        })();
+        (registration, result)
+    })
+    .await
+    .map_err(store::storage)?;
+    let result = match preview {
+        Err(error) => Err(error),
+        Ok(preview) => {
+            let _guard = state.mutation.lock().await;
+            scan::check_cancel(registration.cancelled())?;
+            let flag = registration.flag();
+            let preview = tauri::async_runtime::spawn_blocking(move || {
+                metadata::validate_staged(&preview, &flag)?;
+                Ok::<_, String>(preview)
+            })
+            .await
+            .map_err(store::storage)??;
+            let total = preview.candidates.len();
+            store::import(&pool, &preview, &registration, |completed| {
+                if completed.is_multiple_of(32) || completed == total {
+                    window
+                        .emit(
+                            "library_import_progress",
+                            ImportProgress {
+                                request_id: &request_id,
+                                phase: "merging",
+                                completed,
+                                total,
+                            },
+                        )
+                        .map_err(|_| "[service] 无法发送导入进度".to_string())?;
+                }
+                Ok(())
+            })
+            .await
+        }
+    };
+    registration.finish(result)
+}
+
+#[tauri::command]
+pub async fn library_remove_track(
+    databases: tauri::State<'_, DbInstances>,
+    state: tauri::State<'_, LibraryState>,
+    track_id: String,
+) -> Result<(), String> {
+    let _guard = state.mutation.lock().await;
+    store::remove_track(&database_pool(&databases).await?, &track_id).await?;
+    state.grants.revoke(&track_id)
+}
+
+#[tauri::command]
+pub async fn library_remove_root(
+    databases: tauri::State<'_, DbInstances>,
+    state: tauri::State<'_, LibraryState>,
+    root_id: String,
+) -> Result<(), String> {
+    let _guard = state.mutation.lock().await;
+    store::remove_root(&database_pool(&databases).await?, &root_id).await
+}
+
+#[derive(serde::Serialize)]
+pub struct LocalPlayback {
+    pub url: String,
+    pub track: store::LibraryTrack,
+}
+
+#[tauri::command]
+pub async fn library_resolve_playback(
+    window: tauri::WebviewWindow,
+    databases: tauri::State<'_, DbInstances>,
+    state: tauri::State<'_, LibraryState>,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    track_id: String,
+    request_id: String,
+) -> Result<LocalPlayback, String> {
+    requests
+        .run(window.label(), Some(request_id), async {
+            let _guard = state.mutation.lock().await;
+            let track = store::find(&database_pool(&databases).await?, &track_id).await?;
+            if !scan::audio_extension(std::path::Path::new(&track.canonical_path)) {
+                return Err("[permission] 曲目路径不是支持的音频文件".into());
+            }
+            let text = track.canonical_path.clone();
+            let path = tauri::async_runtime::spawn_blocking(move || asset::readable(&text))
+                .await
+                .map_err(store::storage)??;
+            window
+                .asset_protocol_scope()
+                .allow_file(&path)
+                .map_err(store::storage)?;
+            let url = window
+                .convert_file_src(&path, None)
+                .map_err(store::storage)?;
+            state.grants.allow(window.label(), &track.id, path)?;
+            Ok(LocalPlayback { url, track })
+        })
+        .await
+}
+
+#[derive(serde::Serialize)]
+pub struct LocalLyric {
+    pub status: &'static str,
+    pub lrc: String,
+}
+
+fn read_lyric(track: &store::LibraryTrack) -> Result<LocalLyric, String> {
+    use std::io::Read;
+    let none = || LocalLyric {
+        status: "none",
+        lrc: String::new(),
+    };
+    let Some(path) = &track.lyric_path else {
+        return Ok(none());
+    };
+    let resolved = match asset::readable(path) {
+        Ok(path) => path,
+        Err(error) if error.starts_with("[file_missing]") => return Ok(none()),
+        Err(error) => return Err(error),
+    };
+    let audio = std::path::Path::new(&track.canonical_path);
+    if resolved.parent() != audio.parent()
+        || resolved.file_stem() != audio.file_stem()
+        || !resolved
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lrc"))
+    {
+        return Err("[permission] 歌词路径不是同目录同名 LRC 文件".into());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(resolved)
+        .map_err(scan::io_error)?
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(scan::io_error)?;
+    if bytes.len() > 1024 * 1024 {
+        return Err("[unsupported] 歌词文件超过 1 MiB".into());
+    }
+    let lrc = decode_lyric(&bytes)?;
+    if lrc.trim().is_empty() {
+        Ok(none())
+    } else {
+        Ok(LocalLyric {
+            status: "available",
+            lrc,
+        })
+    }
+}
+
+fn decode_lyric(bytes: &[u8]) -> Result<String, String> {
+    let (encoding, skip) = if bytes.starts_with(&[0xff, 0xfe]) {
+        (encoding_rs::UTF_16LE, 2)
+    } else if bytes.starts_with(&[0xfe, 0xff]) {
+        (encoding_rs::UTF_16BE, 2)
+    } else if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
+        (encoding_rs::UTF_8, 3)
+    } else if let Ok(text) = std::str::from_utf8(bytes) {
+        return Ok(text.to_string());
+    } else {
+        (encoding_rs::GBK, 0)
+    };
+    encoding
+        .decode_without_bom_handling_and_without_replacement(&bytes[skip..])
+        .map(|text| text.into_owned())
+        .ok_or("[invalid_response] 无法解析歌词文件编码".into())
+}
+
+#[tauri::command]
+pub async fn library_lyric(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    databases: tauri::State<'_, DbInstances>,
+    track_id: String,
+    request_id: String,
+) -> Result<LocalLyric, String> {
+    requests
+        .run(window.label(), Some(request_id), async {
+            let track = store::find(&database_pool(&databases).await?, &track_id).await?;
+            tauri::async_runtime::spawn_blocking(move || read_lyric(&track))
+                .await
+                .map_err(store::storage)?
+        })
+        .await
+}
 
 #[tauri::command]
 pub async fn library_scan_folder(
@@ -47,4 +333,75 @@ pub fn library_cancel_scan(
     request_id: String,
 ) -> Result<(), String> {
     tasks.cancel(window.label(), &request_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use test_support::{wav, Folder};
+    fn lyric_track(folder: &Folder) -> store::LibraryTrack {
+        wav(&folder.0.join("中文.wav"));
+        std::fs::write(folder.0.join("中文.lrc"), "[00:00]第一行\n[00:01]第二行").unwrap();
+        store::LibraryTrack {
+            id: "track".into(),
+            canonical_path: scan::canonical(&folder.0.join("中文.wav")).unwrap().1,
+            title: "中文".into(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: Some(1000),
+            availability: "available".into(),
+            lyric_path: Some(scan::canonical(&folder.0.join("中文.lrc")).unwrap().1),
+        }
+    }
+    #[test]
+    fn registered_sibling_lyrics_load_and_missing_lyrics_are_graceful() {
+        let folder = Folder::new();
+        let mut track = lyric_track(&folder);
+        let result = read_lyric(&track).unwrap();
+        assert_eq!(result.status, "available");
+        assert!(result.lrc.contains("第二行"));
+        std::fs::remove_file(track.lyric_path.as_ref().unwrap()).unwrap();
+        assert_eq!(read_lyric(&track).unwrap().status, "none");
+        track.lyric_path = None;
+        assert_eq!(read_lyric(&track).unwrap().status, "none");
+    }
+    #[test]
+    fn lyric_decoder_supports_utf8_bom_utf16_and_gbk() {
+        let text = "[00:00]中文歌词";
+        let mut utf8 = vec![0xef, 0xbb, 0xbf];
+        utf8.extend(text.as_bytes());
+        assert_eq!(decode_lyric(&utf8).unwrap(), text);
+        let mut utf16 = vec![0xff, 0xfe];
+        for unit in text.encode_utf16() {
+            utf16.extend(unit.to_le_bytes());
+        }
+        assert_eq!(decode_lyric(&utf16).unwrap(), text);
+        let (gbk, _, errors) = encoding_rs::GBK.encode(text);
+        assert!(!errors);
+        assert_eq!(decode_lyric(&gbk).unwrap(), text);
+        assert!(decode_lyric(&[0xff, 0xfe, 1]).is_err());
+    }
+    #[test]
+    fn forged_lyric_path_and_oversize_or_empty_content_are_handled() {
+        let folder = Folder::new();
+        let mut track = lyric_track(&folder);
+        std::fs::write(folder.0.join("other.lrc"), "secret").unwrap();
+        track.lyric_path = Some(scan::canonical(&folder.0.join("other.lrc")).unwrap().1);
+        assert!(read_lyric(&track)
+            .err()
+            .unwrap()
+            .starts_with("[permission]"));
+        track.lyric_path = Some(scan::canonical(&folder.0.join("中文.lrc")).unwrap().1);
+        std::fs::write(
+            track.lyric_path.as_ref().unwrap(),
+            vec![b'x'; 1024 * 1024 + 1],
+        )
+        .unwrap();
+        assert!(read_lyric(&track)
+            .err()
+            .unwrap()
+            .starts_with("[unsupported]"));
+        std::fs::write(track.lyric_path.as_ref().unwrap(), " ").unwrap();
+        assert_eq!(read_lyric(&track).unwrap().status, "none");
+    }
 }

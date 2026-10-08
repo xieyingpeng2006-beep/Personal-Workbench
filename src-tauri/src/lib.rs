@@ -11,9 +11,11 @@ mod sse;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    library::asset::register(tauri::Builder::default())
         .manage(requests::Requests::default())
         .manage(library::ScanTasks::default())
+        .manage(library::LibraryState::default())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(
@@ -26,6 +28,13 @@ pub fn run() {
             persistence::execute_transaction,
             library::library_scan_folder,
             library::library_cancel_scan,
+            library::library_pick_folder,
+            library::library_list,
+            library::library_import_folder,
+            library::library_remove_track,
+            library::library_remove_root,
+            library::library_resolve_playback,
+            library::library_lyric,
             files::read_file,
             files::write_file,
             files::default_task_file,

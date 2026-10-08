@@ -14,6 +14,10 @@ pub struct ScanCandidate {
     pub title: String,
     pub file_size: i64,
     pub mtime: i64,
+    pub artists: Vec<String>,
+    pub album: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub lyric_path: Option<String>,
     // Explicitly distinguish a filename/stat preview from parsed audio tags.
     pub metadata_pending: bool,
 }
@@ -56,7 +60,7 @@ impl Default for ScanLimits {
     }
 }
 
-fn check_cancel(cancelled: &AtomicBool) -> Result<(), String> {
+pub(super) fn check_cancel(cancelled: &AtomicBool) -> Result<(), String> {
     if cancelled.load(Ordering::Acquire) {
         Err("[cancelled] 扫描已取消".into())
     } else {
@@ -64,7 +68,7 @@ fn check_cancel(cancelled: &AtomicBool) -> Result<(), String> {
     }
 }
 
-fn io_error(error: std::io::Error) -> String {
+pub(super) fn io_error(error: std::io::Error) -> String {
     let kind = match error.kind() {
         std::io::ErrorKind::NotFound => "file_missing",
         std::io::ErrorKind::PermissionDenied => "permission",
@@ -79,7 +83,7 @@ fn path_text(path: &Path) -> Result<String, String> {
         .ok_or_else(|| "[unsupported] 文件路径不能转换为 UTF-8".into())
 }
 
-fn canonical(path: &Path) -> Result<(PathBuf, String), String> {
+pub(super) fn canonical(path: &Path) -> Result<(PathBuf, String), String> {
     let resolved = fs::canonicalize(path).map_err(io_error)?;
     // Use the OS-resolved final path (including Windows verbatim prefix), not
     // lossy strings or unconditional lowercasing of case-sensitive paths.
@@ -87,7 +91,7 @@ fn canonical(path: &Path) -> Result<(PathBuf, String), String> {
     Ok((resolved, key))
 }
 
-fn audio_extension(path: &Path) -> bool {
+pub(super) fn audio_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|value| value.to_str())
         .is_some_and(|value| {
@@ -97,7 +101,16 @@ fn audio_extension(path: &Path) -> bool {
         })
 }
 
-fn is_link(metadata: &fs::Metadata) -> bool {
+pub(super) fn modification_time(metadata: &fs::Metadata) -> Result<i64, String> {
+    let modified = metadata.modified().map_err(io_error)?;
+    match modified.duration_since(UNIX_EPOCH) {
+        Ok(time) => i64::try_from(time.as_millis()),
+        Err(error) => i64::try_from(error.duration().as_millis()).map(|n| -n),
+    }
+    .map_err(|_| "[storage] 文件修改时间超出支持范围".into())
+}
+
+pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -108,6 +121,26 @@ fn is_link(metadata: &fs::Metadata) -> bool {
     {
         metadata.file_type().is_symlink()
     }
+}
+
+pub(super) fn sibling_lyric(audio: &Path) -> Result<Option<String>, String> {
+    for extension in ["lrc", "LRC"] {
+        let path = audio.with_extension(extension);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(io_error(error)),
+        };
+        if is_link(&metadata) || !metadata.is_file() {
+            return Err("[permission] 同名歌词必须是普通文件，不能是链接".into());
+        }
+        let (path, text) = canonical(&path)?;
+        if path.parent() != audio.parent() {
+            return Err("[permission] 歌词文件超出了音频所在目录".into());
+        }
+        return Ok(Some(text));
+    }
+    Ok(None)
 }
 
 pub fn scan_folder(
@@ -176,12 +209,7 @@ pub fn scan_folder(
                         if !metadata.is_file() {
                             return Err("[invalid_response] 音频路径不是普通文件".into());
                         }
-                        let mtime = metadata.modified().map_err(io_error)?;
-                        let mtime = match mtime.duration_since(UNIX_EPOCH) {
-                            Ok(time) => i64::try_from(time.as_millis()),
-                            Err(error) => i64::try_from(error.duration().as_millis()).map(|n| -n),
-                        }
-                        .map_err(|_| "[storage] 文件修改时间超出支持范围")?;
+                        let mtime = modification_time(&metadata)?;
                         candidates.push(ScanCandidate {
                             canonical_path: path_text(&path)?,
                             path_key: key,
@@ -193,6 +221,10 @@ pub fn scan_folder(
                             file_size: i64::try_from(metadata.len())
                                 .map_err(|_| "[storage] 音频文件大小超出支持范围")?,
                             mtime,
+                            artists: Vec::new(),
+                            album: None,
+                            duration_ms: None,
+                            lyric_path: sibling_lyric(&path)?,
                             metadata_pending: true,
                         });
                         progress.audio_candidates = candidates.len();

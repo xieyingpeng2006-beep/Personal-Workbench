@@ -9,6 +9,7 @@ import type { SourceId } from "../lib/music/types";
 import { Icon } from "../lib/icons";
 import { usePlayerValue } from "../hooks/usePlayerValue";
 import { MusicControls, MusicError, MusicProgress, MusicQueue, MusicSong } from "./music/PlayerParts";
+import { LocalLibrary } from "./music/LocalLibrary";
 
 const SOURCES = [
   { key: "netease", label: "网易云" },
@@ -33,7 +34,6 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
   const [showPls, setShowPls] = useState(false);
   const [pls, setPls] = useState<{ id: string; name: string; trackCount: number }[] | null>(null);
   const [plsErr, setPlsErr] = useState("");
-  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const searchRequests = useRef(new RequestScope());
   const playlistRequests = useRef(new RequestScope());
@@ -49,6 +49,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
   useEffect(() => {
     searchRequests.current.cancel();
     setSearching(false); setResults([]); setShowResults(false);
+    playlistRequests.current.cancel(); setShowPls(false);
     if (!props.open) { playlistRequests.current.cancel(); setShowPls(false); }
   }, [source, kw, props.open]);
   const saveCookie = async (platform: "netease" | "kugou", cookie: string, clear = false) => {
@@ -148,17 +149,6 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
     props.onClose();
   };
 
-  const onLocalFiles = (files: FileList | null) => {
-    if (!files || !files.length) return;
-    const songs: Song[] = Array.from(files).map((f) => ({
-      source: "local", id: f.name, name: f.name.replace(/\.[^.]+$/, ""), artist: "本地音乐",
-      album: "", pic: "", durationMs: 0, localUrl: URL.createObjectURL(f),
-    }));
-    const local = player.queueFor("local");
-    player.setQueue([...local, ...songs], local.length);
-    setSource("local");
-  };
-
   return createPortal(
     <div className={"mp-mask" + (props.open ? "" : " hidden")}>
       {lyricsMode && song?.pic && (
@@ -171,8 +161,6 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
           {SOURCES.map((s) => (
             <button key={s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => setSource(sourceId(s.key))}>{s.label}</button>
           ))}
-          {source === "local" && <button className="mp-tab mp-lib" onClick={() => fileRef.current?.click()}>添加本地音乐</button>}
-          <input ref={fileRef} type="file" accept="audio/*" multiple hidden onChange={(e) => onLocalFiles(e.target.files)} />
           {cookieNetease && <button className="mp-tab" onClick={loadPls}>我的歌单</button>}
           <button className={"mp-tab" + (cookieNetease ? " cookie-on" : "")} title="账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"
             onClick={() => setShowCookie((v) => !v)}>
@@ -232,6 +220,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
       )}
 
       <MusicSong full={lyricsMode} />
+      <LocalLibrary active={props.open && source === "local" && !lyricsMode} showToast={props.showToast} />
       <MusicError />
       <div className="mp-bar">
         <MusicProgress />

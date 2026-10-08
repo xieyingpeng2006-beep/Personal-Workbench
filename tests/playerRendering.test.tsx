@@ -24,6 +24,48 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+it("source tabs display only their own queue and clearing an inactive local queue keeps online playback", async () => {
+  const { player } = await import("../src/lib/player");
+  const { MusicPlayer } = await import("../src/components/MusicPlayer");
+  await player.setQueue([{ id: "online", source: "netease", name: "在线测试歌", artist: "", album: "", pic: "", durationMs: 120000 }], 0);
+  player.addToQueue({ id: "local", source: "local", name: "本地测试歌", artist: "", album: "", pic: "", durationMs: 120000, localUrl: "blob:test" });
+  player.audio.currentTime = 27;
+  const audio = player.audio;
+  render(<MusicPlayer open onClose={() => {}} />);
+  await act(async () => {});
+  fireEvent.click(screen.getByTitle("列表"));
+  expect(screen.getByText("在线 · 网易云 · 播放队列（1）")).toBeTruthy();
+  expect(document.querySelector(".mp-list-body")?.textContent).not.toContain("本地测试歌");
+  fireEvent.click(screen.getByText("本地曲库"));
+  expect(screen.getByText("本地 · 播放队列（1）")).toBeTruthy();
+  expect(document.querySelector(".mp-list-body")?.textContent).toContain("本地测试歌");
+  expect(document.querySelector(".mp-list-body")?.textContent).not.toContain("在线测试歌");
+  fireEvent.click(screen.getByLabelText("清空本地队列"));
+  expect(player.queueFor("local")).toHaveLength(0);
+  fireEvent.click(screen.getByText("网易云"));
+  expect(screen.getByText("在线 · 网易云 · 播放队列（1）")).toBeTruthy();
+  expect(player.audio).toBe(audio);
+  expect(audio.currentTime).toBe(27);
+  expect(audio.paused).toBe(false);
+});
+
+it("playing an item in the displayed local queue selects local media without deleting the online queue", async () => {
+  const { player } = await import("../src/lib/player");
+  const { MusicPlayer } = await import("../src/components/MusicPlayer");
+  await player.setQueue([{ id: "online", source: "netease", name: "在线测试歌", artist: "", album: "", pic: "", durationMs: 0 }], 0);
+  player.addToQueue({ id: "local", source: "local", name: "本地测试歌", artist: "", album: "", pic: "", durationMs: 0, localUrl: "blob:test" });
+  render(<MusicPlayer open onClose={() => {}} />);
+  await act(async () => {});
+  fireEvent.click(screen.getByTitle("列表")); fireEvent.click(screen.getByText("本地曲库"));
+  await act(async () => { fireEvent.click(screen.getByText("本地测试歌")); });
+  expect(player.audio.src).toBe("blob:test");
+  expect(player.queueFor("netease")).toHaveLength(1);
+  expect(document.querySelector(".mp-list-item.on")?.textContent).toContain("本地测试歌");
+  fireEvent.click(screen.getByText("网易云"));
+  expect(document.querySelector(".mp-list-item.on")).toBeNull();
+  expect(player.audio.src).toBe("blob:test");
+});
+
 it("time updates render progress without rerendering queue, controls or unchanged lyrics", async () => {
   const { player } = await import("../src/lib/player");
   const { MusicProgress, MusicLyrics, MusicQueue, MusicControls } = await import("../src/components/music/PlayerParts");

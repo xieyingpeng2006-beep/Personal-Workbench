@@ -41,14 +41,16 @@ pub async fn execute_transaction(
     databases: tauri::State<'_, DbInstances>,
     statements: Vec<Statement>,
 ) -> Result<(), String> {
-    let pool = {
-        let instances = databases.0.read().await;
-        let Some(DbPool::Sqlite(pool)) = instances.get("sqlite:workbench.db") else {
-            return Err("数据库尚未就绪，请稍后重试".into());
-        };
-        pool.clone()
-    };
+    let pool = database_pool(&databases).await?;
     execute_batch(&pool, statements).await
+}
+
+pub async fn database_pool(databases: &DbInstances) -> Result<SqlitePool, String> {
+    let instances = databases.0.read().await;
+    let Some(DbPool::Sqlite(pool)) = instances.get("sqlite:workbench.db") else {
+        return Err("数据库尚未就绪，请稍后重试".into());
+    };
+    Ok(pool.clone())
 }
 
 #[cfg(test)]
