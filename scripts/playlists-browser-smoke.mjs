@@ -40,7 +40,7 @@ try {
   await drawer.getByText("新建歌单",{exact:true}).click();
   const modal=page.getByRole("dialog",{name:"新建歌单",exact:true});await modal.getByLabel("歌单名称",{exact:true}).fill(`新歌单-${theme}`);
   const cancelStyle=await modal.getByRole("button",{name:"取消",exact:true}).evaluate(node=>{const s=getComputedStyle(node);return {background:s.backgroundColor,color:s.color};});
-  assert.equal(cancelStyle.background,"rgba(130, 188, 229, 0.15)");assert.equal(cancelStyle.color,"rgb(234, 243, 250)");
+  assert.equal(cancelStyle.background,theme==="light"?"rgba(64, 111, 150, 0.08)":"rgba(130, 188, 229, 0.15)");assert.equal(cancelStyle.color,theme==="light"?"rgb(32, 62, 85)":"rgb(234, 243, 250)");
   if(output)await page.screenshot({path:path.join(output,`playlist-dialog-${theme}.png`)});
   await modal.getByRole("button",{name:"保存",exact:true}).click();
   await drawer.getByText(`新歌单-${theme}`,{exact:true}).waitFor();

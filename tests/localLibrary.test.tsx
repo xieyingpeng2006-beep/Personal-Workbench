@@ -270,6 +270,9 @@ it("plays registered asset media through the same Audio and scrolls LRC after se
   render(<MusicLyrics />); await screen.findByText("第二行");
   const line = screen.getByText("第二行"), box = line.parentElement!;
   Object.defineProperty(line, "offsetTop", { value: 240 }); Object.defineProperty(box, "clientHeight", { value: 100 });
+  Object.defineProperty(box, "scrollHeight", { value: 600 });
+  vi.spyOn(box,"getBoundingClientRect").mockReturnValue({top:100,height:100} as DOMRect);
+  vi.spyOn(line,"getBoundingClientRect").mockReturnValue({top:340,height:0} as DOMRect);
   act(() => player.seek(6));
   expect(line.classList.contains("on")).toBe(true); expect(box.scrollTop).toBe(190);
   act(() => { fireEvent.click(screen.getByText("第一行")); });

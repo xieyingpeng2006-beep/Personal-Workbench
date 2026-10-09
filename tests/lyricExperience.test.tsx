@@ -73,3 +73,20 @@ it("smooth scroll cancels during manual browsing, resumes after 2.5s and cleans 
   act(()=>{vi.advanceTimersByTime(1);});expect(frames.size).toBe(1);
   cleanup();expect(frames.size).toBe(0);expect(vi.getTimerCount()).toBe(0);
 });
+it.each([false,true])("centers within the lyric viewport despite a different offsetParent and follows resized containers (full=%s)",async full=>{
+  const player=await setup();cleanup();
+  const {MusicLyrics}=await import("../src/components/music/PlayerParts");render(<MusicLyrics full={full}/>);
+  vi.stubGlobal("matchMedia",()=>({matches:true}));
+  const line=screen.getByText("第二句"),box=line.parentElement!;
+  let height=100,changed!:()=>void;const disconnect=vi.fn();
+  vi.stubGlobal("ResizeObserver",class{constructor(callback:()=>void){changed=callback;}observe(){}disconnect=disconnect;});
+  Object.defineProperty(line,"offsetTop",{value:1240});
+  Object.defineProperty(box,"clientHeight",{get:()=>height});Object.defineProperty(box,"scrollHeight",{value:900});
+  vi.spyOn(box,"getBoundingClientRect").mockImplementation(()=>({top:300,height} as DOMRect));
+  vi.spyOn(line,"getBoundingClientRect").mockImplementation(()=>({top:540-box.scrollTop,height:20} as DOMRect));
+  const audio=player.audio,src=audio.src,queue=player.queue;
+  act(()=>player.seek(11));expect(box.scrollTop).toBe(200);
+  act(()=>{height=200;changed();});expect(box.scrollTop).toBe(150);expect(box.style.getPropertyValue("--lyric-viewport-height")).toBe("200px");
+  expect(player.audio).toBe(audio);expect(audio.src).toBe(src);expect(player.queue).toBe(queue);expect(audio.currentTime).toBe(11);
+  cleanup();expect(disconnect).toHaveBeenCalled();
+});

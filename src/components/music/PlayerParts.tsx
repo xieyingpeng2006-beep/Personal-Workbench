@@ -63,6 +63,7 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
 
   /* 歌词自动滚动（只滚容器自身）；用户手动滚动后暂停跟滚 2.5s，前奏不回弹 */
   const holdRef = useRef(0);
+  useEffect(() => { holdRef.current = 0; }, [identity]);
   const cancelScroll = useRef(() => {}), follow = useRef(() => {});
   const holdScroll = () => { holdRef.current = Date.now() + 2500; cancelScroll.current(); follow.current(); };
   useEffect(() => {
@@ -75,7 +76,11 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
       const box = lyricBox.current;
       const el = box?.querySelector<HTMLElement>(`[data-line="${activeLine}"]`);
       if (!box || !el || activeLine < 0) return;
-      const target = Math.max(0, el.offsetTop + el.offsetHeight / 2 - box.clientHeight / 2);
+      // offsetTop can belong to the stage's offsetParent. Compare viewport
+      // rectangles instead, then translate only the lyric container's scroll.
+      const row = el.getBoundingClientRect(), viewport = box.getBoundingClientRect();
+      const target = Math.max(0, Math.min(box.scrollHeight - box.clientHeight,
+        box.scrollTop + row.top + row.height / 2 - viewport.top - box.clientTop - box.clientHeight / 2));
       if (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { box.scrollTop = target; return; }
       const from = box.scrollTop, started = performance.now();
       const tick = (time: number) => {
@@ -85,10 +90,19 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
       };
       frame = requestAnimationFrame(tick);
     };
-    follow.current = scroll; cancelScroll.current = cancel; scroll();
+    const resize = () => {
+      const box = lyricBox.current;
+      if (box && box.clientHeight > 0) box.style.setProperty("--lyric-viewport-height", `${box.clientHeight}px`);
+      scroll();
+    };
+    follow.current = scroll; cancelScroll.current = cancel; resize();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    if (lyricBox.current) observer?.observe(lyricBox.current);
+    const current = lyricBox.current?.querySelector<HTMLElement>(`[data-line="${activeLine}"]`);
+    if (current) observer?.observe(current);
     window.addEventListener("resize", scroll);
-    return () => { cancel(); window.removeEventListener("resize", scroll); follow.current = () => {}; cancelScroll.current = () => {}; };
-  }, [activeLine, lines, full]);
+    return () => { cancel(); observer?.disconnect(); window.removeEventListener("resize", scroll); follow.current = () => {}; cancelScroll.current = () => {}; };
+  }, [activeLine, lines, full, identity]);
 
   return (
           <div className={"mp-lyric-panel" + (full ? " mp-lyric-panel-full" : "")}>

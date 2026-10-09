@@ -128,14 +128,14 @@ it("a closed playlist drawer cannot play from a late playlist-track response", a
 });
 
 it("measures wrapped control heights and disconnects the observer on unmount", async () => {
-  let changed!: () => void, height = 124; const disconnect = vi.fn();
-  vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { changed = callback; } observe() {} disconnect = disconnect; });
+  const changes: Array<() => void> = []; let height = 124; const disconnect = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { changes.push(callback); } observe() {} disconnect = disconnect; });
   const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
     return { height: this.classList.contains("mp-bar") ? height : 0 } as DOMRect;
   });
   const { MusicPlayer } = await import("../src/components/MusicPlayer"); const { unmount } = render(<MusicPlayer open onClose={vi.fn()} />);
   expect((document.querySelector(".mp-mask") as HTMLElement).style.getPropertyValue("--music-bar-height")).toBe("124px");
-  act(() => { height = 176; changed(); });
+  act(() => { height = 176; changes.forEach(changed => changed()); });
   expect((document.querySelector(".mp-mask") as HTMLElement).style.getPropertyValue("--music-bar-height")).toBe("176px");
   unmount(); expect(disconnect).toHaveBeenCalled(); measure.mockRestore();
 });

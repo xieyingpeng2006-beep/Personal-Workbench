@@ -3,7 +3,7 @@
 > 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
 > 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
 
-> **最新交接：P4.4第二步检查点3013901；用户授权继续后已修复侧栏居中并实施第三步本地歌单/M3U。前端257/Rust134及构建/严格Clippy通过，tauri dev保留供第三步验收。先阅读根PROJECT_SUMMARY.md7.20和第二十九节；本步验收后进入第四步黑胶/唱针/封面骨架屏。**
+> **2026-10-10 最新交接：第三步检查点c6e1b76；亮色Agent/白色玻璃播放器与歌词垂直居中回归修复已实施，前端259项/构建通过。Rust134为第三步已验证基线；tauri dev保留供人工复验。先阅读根PROJECT_SUMMARY.md7.21和第三十节；验收后再进入第四步。**
 
 ## 一、常用命令
 
@@ -331,3 +331,14 @@ src-tauri/（Rust 后端）
 - 保留248/125（含221/116），新增9项前端/9项Rust：当前24文件257项前端、134项Rust。完整npm test -- --maxWorkers=4、npm run build、cargo test --offline --locked、严格Clippy和cargo build通过，既有MSVC linker_messages保留。测试覆盖真实事务失败后旧/新歌单回滚、去重顺序、失效/移除、编码/路径/UNC、非法输入和导出保留旧文件、异步迟到隔离、表单失败保持、按音源播放。
 - scripts/layout-browser-smoke.mjs增加侧栏几何居中断言，沿用亮暗400–1920px、长歌词、玻璃胶囊、抽屉避让和单真实Audio验证；scripts/playlists-browser-smoke.mjs隔离模拟IPC验证亮暗抽屉/右键/创建/即时刷新/导入预览并检查截图。scripts/playlists-dev-smoke.mjs在真实tauri dev WebView2验证CRUD/去重/非法批次保持/失效跳过/原子新建及侧栏居中，仅创建清理自身UUID歌单，Audio/src和队列引用保持。原生文件对话框交互及用户真实M3U导入导出留给人工验收，解析/编码/原子文件写入有真实文件单元测试。
 - npm run tauri dev保留，临时CDP19227/独立WebView profile仅当前进程环境，不写配置。未新增依赖、迁移、lockfile或扩大asset/capabilities，未生成安装包，第三步实现尚未提交。根文档修改前备份位于.codex-checkpoints/p4-4-step3-20261009/；既有一致数据库备份见第二十八节。
+
+
+## 三十、P4.4 亮色主题与歌词定位回归修复（2026-10-10，待人工复验）
+
+- 用户报告亮色Agent历史按钮白底浅字、播放器固定深蓝与本地曲库白面板割裂，以及亮暗模式当前歌词滚出视口。本轮暂停第四步视觉功能，只修复回归；修改前第三步保存检查点c6e1b76，根文档备份在.codex-checkpoints/p4-4-theme-lyrics-20261010/。
+- 原因：Agent深色玻璃抽屉继承亮主题btn-soft浅底；播放器背景和歌词/按钮色为固定深色模式值，而曲库使用页面主题；歌词offsetTop属于舞台offsetParent却当成滚动容器内部坐标，普通模式行还可能Flex压缩。视频可见当前高亮离开列表；修复前真实浏览器垂直中心偏差约147px。
+- Agent抽屉内历史/周报/上传/语音按钮与输入框使用深色玻璃表面的文字和悬停变量，保持原抽屉主题和功能。亮色播放器普通/全屏改白色玻璃基调，文字/歌词高亮用深蓝，搜索、队列、曲库、歌单、账号及portal音乐弹窗/右键菜单同一配色；24px面板圆角、边框和柔影保留，底部胶囊760px/999px/40px及30px高斯玻璃和50px阴影保持。全屏封面背景在亮主题降至12%透明度，避免重新变暗；暗主题曲库也融入原深色玻璃。
+- 歌词改用行/容器getBoundingClientRect相对差加自身scrollTop，边界钳制，仅滚歌词容器；所有模式行flex:0 0 auto并允许长句换行。根据实际clientHeight增加上下半视口留白，使首/末句也可居中。ResizeObserver观察歌词容器和当前行，处理曲库/抽屉/工具提示/窗口尺寸及换行变化，卸载取消observer/帧/计时器；切歌清除旧手动浏览等待。保留360ms平滑过渡、用户手动滚动暂停2.5秒、间奏保持前句、点击0秒seek与reduced-motion。
+- 保留原257项前端，增加普通/全屏2项真实坐标系和容器尺寸变化回归，现24文件259项全部通过；npm run build通过。既有布局观察器测试改为模拟所有observer回调，本地LRC滚动测试补真实rect/scrollHeight几何，原高度/190px滚动/唯一Audio/seek断言保持。Rust代码、数据库、IPC、队列和player.ts无行为改动；Rust134/严格Clippy/构建为第三步已通过基线，本轮无需重跑后端。
+- scripts/layout-browser-smoke.mjs先复现约147px偏移，再增加普通首/中/末句、全屏长中文/连续英文、亮暗400–1920px、抽屉、实际曲库面板及Agent历史可读性验证；当前行中心误差不超过2px。带封面亮色背景和歌单portal亮暗验证通过，截图已查看。此前浏览器测试只断言歌词水平边界，没有发现垂直偏移；本轮补齐该缺口。scripts/layout-dev-smoke.mjs read增加无歌词正文的可见性/中心偏差测量。
+- npm run tauri dev此前已退出且无桌面进程，本轮重启并保留当前窗口；临时CDP19227/独立profile只在进程环境。只读确认用户47首本地队列正在播放、当前高亮可见，不自动切页/切歌或修改用户数据；原生视觉/听感仍由用户验收。未打包、回归修复未提交；第三步及本轮修复待验收后再推进第四步。
