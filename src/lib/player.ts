@@ -53,6 +53,7 @@ export class PlayerEngine {
   private ls = new Set<Listener>();
   private pending: { key: string; task: Promise<void> } | null = null;
   private loadedKey: string | null = null;
+  private loadedLyricTrack: Track | null = null;
   private activeSong: Song | null = null;
   private resolvedSong: { key: string; song: Song } | null = null;
   private localMetadata = new Map<string, Pick<Song, "name" | "artist" | "album">>();
@@ -138,6 +139,7 @@ export class PlayerEngine {
     this.audio.removeAttribute("src");
     this.audio.load();
     this.loadedKey = null;
+    this.loadedLyricTrack = null;
     this.syncPlaying();
   }
 
@@ -196,12 +198,14 @@ export class PlayerEngine {
   private async loadLyrics(track: Track, force = false) {
     const key = this.loadedKey, generation = this.mediaGeneration;
     if (!key || musicService.adapter(track.ref.source).capabilities.lyrics === "unsupported") return;
+    this.loadedLyricTrack = track;
     const requestId = this.lyricRequests.start();
     const current = () => !this.disposed && generation === this.mediaGeneration
       && this.loadedKey === key && this.lyricRequests.isCurrent(requestId);
     this.lyricsLoading = true; this.emit();
     try {
-      const lyrics = await musicService.lyrics(track, musicContext(this.lyricRequests, requestId), { force });
+      const lyrics = await musicService.lyrics(track, musicContext(this.lyricRequests, requestId), { force,
+        target: this.activeSong ? fromSong(this.activeSong) : track });
       if (current()) {
         if (!lyrics.notice || lyrics.status === "available") this.lyrics = lyrics.lrc;
         this.lyricNotice = lyrics.notice ?? "";
@@ -222,6 +226,12 @@ export class PlayerEngine {
     // Independent scope: refreshing lyrics never cancels/restarts the media
     // request, clears the old display, seeks, or changes the user's play intent.
     await this.loadLyrics(fromSong(this.activeSong), force);
+  }
+
+  async refreshLyrics(force = false) {
+    if (this.disposed || !this.loadedKey || !this.activeSong || this.activeSong.localUrl) return;
+    const track = this.activeSong.source === "local" ? fromSong(this.activeSong) : this.loadedLyricTrack ?? fromSong(this.activeSong);
+    await this.loadLyrics(track, force);
   }
 
   private withLocalMetadata(song: Song): Song {
@@ -416,22 +426,7 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => { player.prepareReplacement(); releasePlayerOwner(player); });
 }
 
-/** 解析 LRC 歌词为 [{time, text}] */
-export function parseLrc(lrc: string): { time: number; text: string }[] {
-  const out: { time: number; text: string }[] = [];
-  const re = /\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
-  for (const line of lrc.split("\n")) {
-    let m: RegExpExecArray | null;
-    re.lastIndex = 0;
-    let last = 0;
-    const text = line.replace(re, "").trim();
-    while ((m = re.exec(line))) {
-      const t = parseInt(m[1]) * 60 + parseInt(m[2]) + (m[3] ? parseInt(m[3].padEnd(3, "0")) / 1000 : 0);
-      if (t >= last) { out.push({ time: t, text }); last = t; }
-    }
-  }
-  return out.sort((a, b) => a.time - b.time);
-}
+export { parseLrc } from "./music/lrc";
 
 export const fmtTime = (s: number) => {
   if (!isFinite(s) || s < 0) s = 0;

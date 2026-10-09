@@ -156,6 +156,55 @@ ALTER TABLE music_local_track ADD COLUMN cover_edited INTEGER NOT NULL DEFAULT 0
     CHECK (cover_edited IN (0,1));
 "#;
 
+const MIGRATION_V12: &str = r#"
+CREATE TABLE playlists (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL CHECK(length(trim(name)) BETWEEN 1 AND 100),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE playlist_tracks (
+    id TEXT PRIMARY KEY NOT NULL,
+    playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    source TEXT NOT NULL CHECK(source IN ('local','netease','kugou')),
+    source_id TEXT NOT NULL,
+    local_track_id TEXT REFERENCES music_local_track(id) ON DELETE SET NULL,
+    snapshot_json TEXT NOT NULL,
+    local_path_snapshot TEXT,
+    position INTEGER NOT NULL CHECK(position >= 0),
+    added_at INTEGER NOT NULL,
+    UNIQUE(playlist_id,source,source_id),
+    CHECK(source='local' OR local_track_id IS NULL),
+    CHECK(source='local' OR local_path_snapshot IS NULL)
+);
+CREATE INDEX idx_playlist_tracks_order ON playlist_tracks(playlist_id,position,id);
+CREATE INDEX idx_playlist_tracks_local ON playlist_tracks(local_track_id);
+CREATE TABLE music_lyric_cache (
+    cache_key TEXT PRIMARY KEY NOT NULL,
+    target_source TEXT NOT NULL CHECK(target_source IN ('local','netease','kugou')),
+    target_id TEXT NOT NULL,
+    metadata_key TEXT NOT NULL,
+    matched_source TEXT NOT NULL CHECK(matched_source IN ('local','netease','kugou')),
+    matched_id TEXT NOT NULL,
+    lrc TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL CHECK(expires_at > fetched_at)
+);
+CREATE INDEX idx_music_lyric_cache_expiry ON music_lyric_cache(expires_at);
+CREATE TABLE music_lyric_overrides (
+    target_source TEXT NOT NULL CHECK(target_source IN ('local','netease','kugou')),
+    target_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('manual_search','imported_lrc')),
+    lrc TEXT NOT NULL,
+    selected_source TEXT CHECK(selected_source IS NULL OR selected_source='netease'),
+    selected_id TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(target_source,target_id),
+    CHECK((kind='manual_search' AND selected_source IS NOT NULL AND selected_source='netease' AND selected_id IS NOT NULL)
+       OR (kind='imported_lrc' AND selected_source IS NULL AND selected_id IS NULL))
+);
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -222,6 +271,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 11,
             description: "add_local_track_artwork",
             sql: MIGRATION_V11,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 12,
+            description: "add_playlists_and_persistent_lyrics",
+            sql: MIGRATION_V12,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]
@@ -514,7 +569,7 @@ mod tests {
             ] {
                 assert!(sqlx::query(sql).execute(&pool).await.is_err());
             }
-            assert_eq!(migrations().last().unwrap().version, 11);
+            assert_eq!(migrations()[10].version, 11);
             let memberships: i64 =
                 sqlx::query_scalar("SELECT COUNT(*) FROM music_library_membership")
                     .fetch_one(&pool)

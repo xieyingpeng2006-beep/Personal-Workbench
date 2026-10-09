@@ -27,6 +27,11 @@ export class LocalLyricCache {
     if (!entry || entry.expires <= Date.now()) { this.entries.delete(key); return undefined; }
     return entry.lrc;
   }
+  entry(key: string) { return this.get(key) ? this.entries.get(key) : undefined; }
+  remove(key: string) {
+    this.entries.delete(key);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify([...this.entries.values()])); } catch { /* retry migration next launch */ }
+  }
   set(key: string, lrc: string) {
     if (key.length >= 4096 || !lrc.trim() || lrc.length > MAX_TEXT) return "skipped";
     this.entries.delete(key);

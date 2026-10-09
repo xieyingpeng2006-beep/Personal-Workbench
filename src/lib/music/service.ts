@@ -6,6 +6,8 @@ import { netease } from "./adapters/netease";
 import { kugou } from "./adapters/kugou";
 import { local } from "./adapters/local";
 import { LocalLyricCache } from "./lyricCache";
+import { isDbReady } from "../db";
+import { lyricStore, type StoredLyrics } from "./lyricStore";
 import type { LyricResult, MusicSourceAdapter, PlaybackResource, RequestContext, SourceId, Track } from "./types";
 
 const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, "").trim();
@@ -71,17 +73,44 @@ export class MusicService {
   search(id: SourceId, query: string, ctx: RequestContext) {
     return this.read(ctx, () => this.adapter(id).search(query, ctx));
   }
-  lyrics(track: Track, ctx: RequestContext, options: { force?: boolean } = {}) {
+  previewLyrics(track: Track, ctx: RequestContext) {
+    return this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx));
+  }
+  lyrics(track: Track, ctx: RequestContext, options: { force?: boolean; target?: Track } = {}) {
     const epoch = this.epoch;
     const current = () => { assertCurrent(ctx); if (epoch !== this.epoch) throw new RequestCancelled(); };
     return this.read(ctx, async () => {
+      const target = options.target ?? track;
+      const persistent = isDbReady() && !target.sessionUrl;
+      const key = this.lyricCache.key(target);
+      const stored: StoredLyrics | null = persistent ? await lyricStore.read(target, key, ctx) : null;
+      current();
+      if (stored?.binding) return { status: "available" as const, lrc: stored.binding.lrc,
+        notice: stored.binding.kind === "imported_lrc" ? "已使用手动导入歌词" : "已使用手动匹配歌词" };
+      const saveCache = async (lrc: string, matched: Track, expires?: number) => {
+        current();
+        if (!stored) { this.lyricCache.set(key, lrc); return; }
+        try {
+          const saved = await lyricStore.put(target, key, matched.ref, lrc, stored.generation, ctx, expires);
+          current(); if (saved) this.lyricCache.remove(key);
+        } catch (error) {
+          current();
+          if (error instanceof RequestCancelled) throw error;
+          // A rebuildable cache cannot prevent successfully fetched lyrics.
+        }
+      };
       // Probe the filesystem first on every request: newly added LRC always
       // takes precedence over a cached remote lyric, including after rescan.
       const result = await this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx));
       current();
-      if (track.ref.source !== "local" || track.sessionUrl || result.status !== "none") return result;
-      const key = this.lyricCache.key(track), cached = this.lyricCache.get(key);
-      if (cached && !options.force) return { status: "available" as const, lrc: cached };
+      if (track.sessionUrl || result.status !== "none" || !["local", "netease"].includes(track.ref.source)
+        || (track.ref.source !== "local" && !persistent)) return result;
+      if (stored?.cache && !options.force) return { status: "available" as const, lrc: stored.cache.lrc };
+      const cached = this.lyricCache.entry(key);
+      if (cached && !options.force) {
+        if (persistent) await saveCache(cached.lrc, track, cached.expires);
+        return { status: "available" as const, lrc: cached.lrc };
+      }
       if (!options.force && (this.lyricMisses.get(key) ?? 0) > Date.now()) return result;
       const title = lyricIdentity(track).title.trim();
       if (!title) return result;
@@ -96,9 +125,11 @@ export class MusicService {
       try {
         const identity = lyricIdentity(track);
         const plain = searchTitle(title);
-        const queries = [...new Set([title, `${title} ${identity.artists.join(" ")}`.trim(), plain].filter(Boolean))];
+        const combined = `${title} ${identity.artists.join(" ")}`.trim();
+        const queries = [...new Set((track.ref.source === "local" ? [title, combined, plain] : [combined, title, plain]).filter(Boolean))];
         let remote: LyricResult = result;
-        const tried = new Set<string>();
+        let matched = track;
+        const tried = new Set<string>(track.ref.source === "netease" ? [trackKey(track)] : []);
         for (const [attempt, query] of queries.entries()) {
           current();
           const cooldown = blocked();
@@ -108,13 +139,14 @@ export class MusicService {
           const match = localLyricMatch(track, page.items, attempt > 0);
           if (!match || tried.has(trackKey(match))) continue;
           tried.add(trackKey(match));
+          matched = match;
           remote = await this.read(ctx, () => this.adapter("netease").lyrics(match.ref, ctx));
           current();
           if (remote.status === "available") break;
         }
         current();
         if (remote.status === "available") {
-          this.lyricCache.set(key, remote.lrc); this.lyricMisses.delete(key);
+          await saveCache(remote.lrc, matched); this.lyricMisses.delete(key);
         }
         else {
           if (this.lyricMisses.size >= 64) this.lyricMisses.delete(this.lyricMisses.keys().next().value!);
@@ -123,7 +155,7 @@ export class MusicService {
         return remote;
       } catch (error) {
         current();
-        if (error instanceof MusicError && ["upstream_rejected", "permission", "unavailable"].includes(error.kind)) {
+        if (track.ref.source === "local" && error instanceof MusicError && ["upstream_rejected", "permission", "unavailable"].includes(error.kind)) {
           this.lyricCooldownUntil = Date.now() + 60_000;
           return blocked()!;
         }
@@ -154,7 +186,10 @@ export class MusicService {
   private accountCommitted(id: SourceId) {
     this.accountEpochs.set(id, (this.accountEpochs.get(id) ?? 0) + 1);
     this.invalidateUrls();
-    if (id === "netease") { this.lyricCache.clear(); this.lyricMisses.clear(); this.lyricCooldownUntil = 0; }
+    if (id === "netease") {
+      this.lyricCache.clear(); this.lyricMisses.clear(); this.lyricCooldownUntil = 0;
+      if (isDbReady()) void lyricStore.invalidate().catch(() => { /* retry before next cache read */ });
+    }
     // Successful disk commits must invalidate even after the initiating UI unmounts.
     this.accountListeners.forEach(listener => listener());
   }

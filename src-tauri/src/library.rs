@@ -567,7 +567,7 @@ fn read_lyric(track: &store::LibraryTrack) -> Result<LocalLyric, String> {
     }
 }
 
-fn decode_lyric(bytes: &[u8]) -> Result<String, String> {
+pub(crate) fn decode_lyric(bytes: &[u8]) -> Result<String, String> {
     let (encoding, skip) = if bytes.starts_with(&[0xff, 0xfe]) {
         (encoding_rs::UTF_16LE, 2)
     } else if bytes.starts_with(&[0xfe, 0xff]) {

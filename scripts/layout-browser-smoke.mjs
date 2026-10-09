@@ -20,6 +20,8 @@ await context.addInitScript(() => {
       if (command === "plugin:event|listen") return ++sequence;
       if (command === "system_player_connect") return [];
       if (command === "library_list") return { roots:[], tracks:[] };
+      if (command === "lyric_state") return { binding:null, cache:null, generation:0 };
+      if (command === "lyric_cache_put") return true;
       if (command === "default_task_file") return "";
       if (command === "has_music_cookie" || command === "has_api_key" || command === "plugin:notification|is_permission_granted") return false;
       return null;
@@ -66,6 +68,9 @@ try {
     window.__wbBrowserLayout={player,audio:player.audio,url};
   });
   await page.getByTitle("音乐播放器", { exact:true }).click();
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),"hidden");
+  assert.equal(await page.locator(".music-stage").evaluate(node=>getComputedStyle(node).scrollbarWidth),"none");
+  assert.equal(await page.locator(".mp-lyric").evaluate(node=>getComputedStyle(node).overflowY),"auto");
   await page.waitForFunction(() => window.__wbBrowserLayout.audio.readyState === 4);
   // Seeking before loadedmetadata can be reset by a real browser; begin assertions after media settles.
   await page.evaluate(() => window.__wbBrowserLayout.player.seek(12));
@@ -95,6 +100,8 @@ try {
   await page.setViewportSize({width:1600,height:900});
   await page.getByRole("button",{name:"全屏",exact:true}).click();
   assert(await page.locator(".mp-mask.mp-pure").count()); assert.equal(await page.locator(".mp-pure .mp-tabs").isVisible(),false);
+  const exitPosition=await page.getByRole("button",{name:"退出全屏",exact:true}).boundingBox();
+  assert(exitPosition && exitPosition.x<100 && exitPosition.y<100,JSON.stringify(exitPosition));
   await assertGlass(".mp-mask>.mp-bar");
   await page.evaluate(() => {
     const {player} = window.__wbBrowserLayout;
@@ -138,6 +145,7 @@ try {
   if(output) await page.screenshot({path:path.join(output,"browser-fullscreen.png")});
   await page.getByRole("button",{name:"退出全屏",exact:true}).click();
   await page.getByLabel("收起播放器",{exact:true}).click();
+  assert.notEqual(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),"hidden");
   assert(await page.locator(".player-dock").isVisible());
   for(const [width,height] of [[1600,900],[960,640],[400,800]]) {
     await page.setViewportSize({width,height});
@@ -165,5 +173,5 @@ try {
   assert(await page.locator(".mp-mask:not(.hidden)").isVisible());
   assert.equal(await page.evaluate(()=>window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio&&window.__wbBrowserLayout.audio.currentTime===12),true);
   assert.deepEqual(errors,[]);
-  console.log("PASS: isolated real-browser IPC-mocked hierarchy/pencil/reorder; normal/fullscreen/dock clear glass, 30px blur, inset highlight and 50px soft shadow; centered 760px capsules with 40px bottom gap; light/dark 400-1920px; long Chinese/English highlight bounds; drawers and measured clearance; one real Audio, seek, close/reopen.");
+  console.log("PASS: isolated real-browser IPC-mocked hierarchy/pencil/reorder; normal/fullscreen/dock clear glass, 30px blur, inset highlight and 50px soft shadow; centered 760px capsules with 40px bottom gap; light/dark 400-1920px; long Chinese/English highlight bounds; drawers and measured clearance; top-left fullscreen exit; no outer scrollbar, inner lyric scrolling and page-scroll restoration; one real Audio, seek, close/reopen.");
 } finally { await browser.close(); }

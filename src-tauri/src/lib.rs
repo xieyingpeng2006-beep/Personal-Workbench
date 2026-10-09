@@ -2,6 +2,7 @@ mod deepseek;
 mod files;
 mod launcher;
 mod library;
+mod lyrics;
 mod migrations;
 mod music;
 mod persistence;
@@ -46,6 +47,11 @@ pub fn run() {
             system_integration::system_media_metadata,
             requests::cancel_request,
             persistence::execute_transaction,
+            lyrics::lyric_state,
+            lyrics::lyric_cache_put,
+            lyrics::lyric_cache_clear,
+            lyrics::lyric_bind,
+            lyrics::lyric_pick_lrc,
             library::library_scan_folder,
             library::library_cancel_scan,
             library::library_pick_folder,

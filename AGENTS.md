@@ -3,7 +3,7 @@
 > 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
 > 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
 
-> **2026-10-09 最新交接：P4.3已验收；P4.4第一步布局及全屏视觉修复待人工验收，修复前检查点1d266ca，前端231/Rust116，完整构建与严格Clippy通过。tauri dev保留；先阅读根PROJECT_SUMMARY.md7.17和第二十七节，未确认不推进第二步。**
+> **2026-10-09 最新交接：P4.4第一步已验收，检查点d4d8def；退出全屏已移到左上角。第二步V12/歌词升级已实施，前端248/Rust125及构建/严格Clippy通过，tauri dev保留供第二步验收。先阅读根PROJECT_SUMMARY.md7.19和第二十八节；验收后进入第三步歌单/M3U。**
 
 ## 一、常用命令
 
@@ -304,3 +304,16 @@ src-tauri/（Rust 后端）
 - 760px最大宽度、999px圆角、居中/40px底距、抽屉/播放岛测量避让与全屏长句修复保持。未修改播放引擎、歌词逻辑、数据库、IPC、依赖或权限；仍处第一步人工验收，不能进入V12/歌词增强或歌单/M3U。
 - 本轮npm test（231）及npm run build通过；浏览器验证增加三种胶囊实际透明底/无渐变、30px模糊、内高光/50px阴影及亮暗全局文字检查，沿用长句/抽屉/单Audio回归。独立Vite验证可通过WB_LAYOUT_URL指定端口1421，IPC模拟，不操作用户数据；原生开发窗口开关不影响此验证服务。
 - 修改前CSS和烟测脚本已备份到.codex-checkpoints/p4-4-step1-20261009/ui-before-glass-restore.css与layout-before-glass-restore.mjs；上一轮完整Rust116/严格Clippy/build通过，本轮后端未变化。最终材质由用户在tauri dev人工验收，不将截图相似度宣称完全一致。
+
+
+## 二十八、P4.4 第二步：V12 与歌词体验（2026-10-09，待人工验收）
+
+- 用户确认将退出全屏按钮移到左上角后继续其他任务；第一步已验收并保存检查点d4d8def。本轮仅实施已批准第二步；第三步本地歌单/M3U、第四步黑胶/唱针/封面骨架屏仍待逐步推进。第一步历史“不能进入第二步”限制已被本次授权取代。
+- V12追加playlists、playlist_tracks、music_lyric_cache、music_lyric_overrides，V1–V11 SQL不变。歌单项保留快照和本地路径，删除曲库记录SET NULL、删除歌单CASCADE；仅建表，尚无本地歌单操作界面。迁移前已用sqlite3.backup生成一致性备份并确认integrity_check=ok：工作区.codex-checkpoints/p4-4-step1-20261009/workbench-before-v12.db；不可将旧数据库直接覆盖运行中数据库。
+- 歌词优先级为手动绑定→本地同名LRC/原音源→SQLite自动缓存→网易云唯一候选。网易云原歌词明确none才按歌名+歌手补充搜索；继续校验歌手、版本、时长及歧义，网络/权限/读取错误保持分类。酷狗跨源播放的人工绑定保存到原请求TrackRef，刷新使用已解析音源，不改变音频身份。
+- 自动缓存7天、64项、单项128000字符、正文总量1000000字符；SQLite写入与淘汰在真实单事务中完成。账号成功提交清理自动缓存并递增数据库代际，旧账号结果不能重新写入；清理失败保留wb_lyric_cache_reset_pending，后续缓存读取前重试。手动绑定不随账号重置删除；空结果/错误不持久化。旧wb_local_lyric_cache_v1逐曲验证迁移，原到期时间保持，SQLite确认写入成功后才移除旧条目。
+- 在线/本地共用“重新加载歌词”和“匹配 / 导入歌词”。手动搜索→候选预览→明确使用，原生Rust对话框读取UTF-8/BOM、UTF-16 BOM、GBK普通LRC（1MiB/128000字符上限），预览后才提交；恢复自动匹配仅删除目标绑定。失败保留原歌词/预览，保存期间切歌或关闭面板不能刷新新歌；显式提交不能假取消。不新增通用文件权限或任意路径读取IPC。
+- LRC过滤空字符串和纯.../…占位，正文省略号保留，间奏沿用前句高亮。稳定字号+transform/透明度过渡避免排版跳动；容器scrollTop用360ms动画，手动滚动暂停2.5秒后恢复，切行/切歌/卸载取消旧动画，窗口变化重新定位，尊重reduced-motion。不使用scrollIntoView，不修改唯一Audio/src/seek/队列/暂停意图/HMR所有权。
+- 用户追加去掉进入播放器后的最右侧滚动条：播放器可见时用CSS :has锁定html/body外层滚动，舞台隐藏滚动条但保留窄窗口内部滚动；收起播放器自动恢复页面滚动，歌词/队列/曲库内部滚动保持。浏览器验收增加实际computed style和关闭恢复断言，未改播放逻辑。
+- 保留原231/116（含221/116），新增17项前端、9项Rust，当前23文件/248项前端、125项Rust。npm test -- --maxWorkers=4、npm run build、Cargo offline/locked完整test/严格Clippy/build通过，既有MSVC linker_messages保留。旧V11版本断言定位第11项以允许追加V12，旧业务/迁移断言保持。未新增依赖、修改lockfiles或扩大asset/capabilities。
+- scripts/layout-browser-smoke.mjs增加退出全屏左上角检查，亮暗400–1920px、歌词长句、玻璃胶囊、抽屉避让和单Audio浏览器验证通过。scripts/lyrics-dev-smoke.mjs在真实tauri dev WebView验证实际V12/FK、缓存、绑定、恢复、非法输入保留及旧代际拒绝，仅创建/清理UUID测试行，不改变播放/队列/账号/曲库。只读发现47首local队列且正在播放，停止原生界面操作；npm run tauri dev保留，第二步等待用户人工歌词体验验收，再进入第三步。原生LRC文件选择由用户验收，编码/大小边界已有真实文件单元回归。未打包或提交第二步。

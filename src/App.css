@@ -885,3 +885,19 @@ body.reduce-transparency .confirm-card{background:#fff8e6}
 .mp-library-cover-picker img { object-fit:cover; border-radius:8px; }
 .mp-library-cover-picker span { color:var(--text-3); font-size:12px; }
 @media (prefers-reduced-motion: reduce) { .mp-disc .mp-cover-ready { animation:none; } }
+
+/* P4.4 lyrics share one rendering model across local/online/fullscreen. */
+.mp-lyric .mp-line { color:#eaf0f8; opacity:.32; font-size:14.5px; font-weight:600; transform:scale(1); transform-origin:center; transition:opacity .36s ease,color .36s ease,transform .36s ease; }
+.mp-lyric .mp-line.near { opacity:.64; }
+.mp-lyric .mp-line.on { color:#FFD9A0; opacity:1; font-size:14.5px; font-weight:600; transform:scale(1.08); }
+.mp-lyric .mp-line-big,.mp-lyric .mp-line-big.on { font-size:21px; }
+.mp-lyric-actions { display:flex; justify-content:center; gap:12px; flex-wrap:wrap; }
+.mp-lyric-search { display:flex; gap:8px; flex-wrap:wrap; margin:14px 0; }
+.mp-lyric-search .input { flex:1 1 240px; min-width:0; }
+.mp-lyric-candidates { max-height:190px; overflow:auto; display:grid; gap:6px; }
+.mp-lyric-candidates button { text-align:left; border-radius:12px; padding:10px 12px; color:var(--text); background:var(--card); border:1px solid var(--line); }
+.mp-lyric-candidates button:hover,.mp-lyric-candidates button.on { border-color:var(--accent); background:var(--accent-soft); }
+.mp-lyric-candidates small { display:block; margin-top:4px; color:var(--text-2); }
+.mp-lyric-preview { max-height:200px; overflow:auto; margin-top:14px; padding:14px; border:1px solid var(--line); border-radius:14px; line-height:1.8; overflow-wrap:anywhere; }
+.mp-lyric-preview strong { display:block; margin-bottom:6px; }
+@media (prefers-reduced-motion: reduce) { .mp-lyric .mp-line { transition:none; } }

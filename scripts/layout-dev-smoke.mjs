@@ -37,7 +37,7 @@ const wait = async expression => {
 const mode = process.argv[2] || "read";
 try {
   if (mode === "read") {
-    console.log(await evaluate(`(async()=>{const {player}=await import('/src/lib/player.ts');return {viewport:[innerWidth,innerHeight],primary:[...document.querySelectorAll('.primary-rail button')].map(button=>button.getAttribute('aria-label')),queues:['local','netease','kugou'].map(source=>player.queueFor(source).length),playing:player.playing,drawer:!!document.querySelector('.music-drawer'),dock:!!document.querySelector('.player-dock')};})()`));
+    console.log(await evaluate(`(async()=>{const {player}=await import('/src/lib/player.ts');return {viewport:[innerWidth,innerHeight],primary:[...document.querySelectorAll('.primary-rail button')].map(button=>button.getAttribute('aria-label')),queues:['local','netease','kugou'].map(source=>player.queueFor(source).length),playing:player.playing,drawer:!!document.querySelector('.music-drawer'),dock:!!document.querySelector('.player-dock'),scroll:[...document.querySelectorAll('.mp-mask,.music-stage,.mp-main,.mp-full,.mp-lyric')].map(node=>({class:node.className,height:node.clientHeight,content:node.scrollHeight,overflow:getComputedStyle(node).overflowY}))};})()`));
   } else {
     await evaluate(`(async()=>{
       const {player}=await import('/src/lib/player.ts');
