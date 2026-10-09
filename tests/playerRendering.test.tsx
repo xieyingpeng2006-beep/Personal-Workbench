@@ -143,6 +143,48 @@ it("empty search displays an empty result while service errors retain their frie
   expect(document.body.textContent).not.toContain("[service]");
 });
 
+it("switching source tabs and reopening preserves each source's keyword and results", async () => {
+  const { MusicPlayer } = await import("../src/components/MusicPlayer");
+  const calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "music_search" ? Promise.resolve([{ source: args?.source, id: "result", name: `${args?.source}结果`, artist: "作者" }]) : calls(name, args));
+  const { rerender } = render(<MusicPlayer open onClose={() => {}} />); await act(async () => {});
+  fireEvent.change(screen.getByPlaceholderText("搜索网易云歌曲…"), { target: { value: "网易关键词" } });
+  await act(async () => { fireEvent.click(screen.getByText("搜")); });
+  expect(screen.getByText("netease结果")).toBeTruthy();
+  fireEvent.click(screen.getByText("酷狗"));
+  expect(screen.queryByText("netease结果")).toBeNull();
+  fireEvent.change(screen.getByPlaceholderText("搜索酷狗歌曲…"), { target: { value: "酷狗关键词" } });
+  await act(async () => { fireEvent.click(screen.getByText("搜")); });
+  expect(screen.getByText("kugou结果")).toBeTruthy();
+  fireEvent.click(screen.getByText("本地曲库")); fireEvent.click(screen.getByText("网易云"));
+  expect((screen.getByPlaceholderText("搜索网易云歌曲…") as HTMLInputElement).value).toBe("网易关键词");
+  expect(screen.getByText("netease结果")).toBeTruthy();
+  rerender(<MusicPlayer open={false} onClose={() => {}} />);
+  rerender(<MusicPlayer open onClose={() => {}} />);
+  expect(screen.getByText("netease结果")).toBeTruthy();
+  fireEvent.click(screen.getByText("酷狗"));
+  expect((screen.getByPlaceholderText("搜索酷狗歌曲…") as HTMLInputElement).value).toBe("酷狗关键词");
+  expect(screen.getByText("kugou结果")).toBeTruthy();
+});
+
+it("a rejected main search shows its real error and retains prior results and queues", async () => {
+  const { MusicPlayer } = await import("../src/components/MusicPlayer");
+  const { player } = await import("../src/lib/player");
+  player.addToQueue({ id: "queued", source: "netease", name: "队列歌", artist: "", album: "", pic: "", durationMs: 10000 });
+  render(<MusicPlayer open onClose={() => {}} />); await act(async () => {});
+  fireEvent.change(screen.getByPlaceholderText("搜索网易云歌曲…"), { target: { value: "成功词" } });
+  vi.mocked(invoke).mockResolvedValueOnce([{ source: "netease", id: "found", name: "保留结果歌", artist: "作者" }]);
+  await act(async () => { fireEvent.click(screen.getByText("搜")); });
+  const queue = player.queueFor("netease"), audio = player.audio;
+  fireEvent.change(screen.getByPlaceholderText("搜索网易云歌曲…"), { target: { value: "失败词" } });
+  vi.mocked(invoke).mockRejectedValueOnce("[upstream_rejected] 网易云服务暂时拒绝请求（code 405）");
+  await act(async () => { fireEvent.click(screen.getByText("搜")); });
+  expect(screen.getByText("网易云服务暂时拒绝请求（code 405）")).toBeTruthy();
+  expect(screen.getByText("保留结果歌")).toBeTruthy();
+  expect(screen.getByText("保留上次成功搜索：成功词")).toBeTruthy();
+  expect(player.queueFor("netease")).toBe(queue); expect(player.audio).toBe(audio);
+});
+
 it("failed credential saves retain the form and input for retry", async () => {
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
   render(<MusicPlayer open onClose={() => {}} />);

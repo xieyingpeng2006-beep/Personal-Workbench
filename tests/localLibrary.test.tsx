@@ -144,6 +144,31 @@ it("the lyric retry button bypasses an empty match and preserves Audio, seek and
   expect((audio as unknown as AudioStub).play).toHaveBeenCalledTimes(plays);
 });
 
+it("a rejected online lyric match is nonfatal and retry respects cooldown while local files still refresh", async () => {
+  const { player } = await import("../src/lib/player");
+  const { toSong } = await import("../src/lib/music/bridge");
+  const { libraryTrack } = await import("../src/lib/music/library");
+  const calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? Promise.resolve({ status: "none", lrc: "" })
+    : name === "music_search" ? Promise.resolve([{ source: "netease", id: "match", name: track.title, artist: "作者", duration_ms: 10000 }])
+    : name === "music_lyric" ? Promise.reject("[upstream_rejected] 网易云服务拒绝（code 405）") : calls(name, args));
+  await player.setQueue([toSong(libraryTrack(track))], 0); await act(async () => {});
+  player.toggle(); player.seek(6);
+  const audio = player.audio, src = audio.src, queue = player.queueFor("local");
+  const { MusicLyrics } = await import("../src/components/music/PlayerParts");
+  render(<MusicLyrics />);
+  expect(screen.getByRole("status").textContent).toContain("暂无匹配歌词");
+  expect(player.error).toBe("");
+  const searches = vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_search").length;
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "重新加载歌词" })); });
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_search")).toHaveLength(searches);
+  expect(player.audio).toBe(audio); expect(audio.src).toBe(src); expect(audio.currentTime).toBe(6); expect(audio.paused).toBe(true);
+  expect(player.queueFor("local")).toBe(queue);
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? Promise.resolve({ status: "available", lrc: "[00:00]本地优先" }) : calls(name, args));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "重新加载歌词" })); });
+  expect(screen.getByText("本地优先")).toBeTruthy(); expect(screen.queryByRole("status")).toBeNull();
+});
+
 it("late initial lyrics and superseded refreshes cannot overwrite the newest refresh", async () => {
   const { player } = await import("../src/lib/player");
   const { toSong } = await import("../src/lib/music/bridge");

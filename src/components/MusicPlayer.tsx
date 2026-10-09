@@ -17,15 +17,21 @@ const SOURCES = [
   { key: "local", label: "本地曲库" },
 ];
 
+interface SearchState { kw: string; results: Song[]; searchErr: string; showResults: boolean; resultKeyword: string }
+const emptySearch = (): SearchState => ({ kw: "", results: [], searchErr: "", showResults: false, resultKeyword: "" });
+
 export function MusicPlayer(props: { open: boolean; onClose: () => void; showToast?: (message: string) => void }) {
   const song = usePlayerValue(() => player.displaySong);
   const [source, setSource] = useState<SourceId>("netease");
-  const [kw, setKw] = useState("");
-  const [results, setResults] = useState<Song[]>([]);
+  const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), kugou: emptySearch(), local: emptySearch() }));
+  const { kw, results, searchErr, showResults, resultKeyword } = searchStates[source];
+  const updateSearch = (patch: Partial<SearchState>) => setSearchStates(states => ({ ...states, [source]: { ...states[source], ...patch } }));
+  const setKw = (kw: string) => updateSearch({ kw, searchErr: "", showResults: false });
+  const setResults = (results: Song[]) => updateSearch({ results });
+  const setSearchErr = (searchErr: string) => updateSearch({ searchErr });
+  const setShowResults = (showResults: boolean) => updateSearch({ showResults });
   const [searching, setSearching] = useState(false);
-  const [searchErr, setSearchErr] = useState("");
   const [showList, setShowList] = useState(false);
-  const [showResults, setShowResults] = useState(false);
   const [showCookie, setShowCookie] = useState(false);
   const [cookieNetease, setCookieNetease] = useState(false);
   const [cookieKugou, setCookieKugou] = useState(false);
@@ -48,7 +54,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
   }, []);
   useEffect(() => {
     searchRequests.current.cancel();
-    setSearching(false); setResults([]); setShowResults(false);
+    setSearching(false);
     playlistRequests.current.cancel(); setShowPls(false);
     if (!props.open) { playlistRequests.current.cancel(); setShowPls(false); }
   }, [source, kw, props.open]);
@@ -66,7 +72,8 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
         setCookieNetease(!!value);
         playlistRequests.current.cancel(); setPls(null); setShowPls(false); setPlsErr("");
       } else setCookieKugou(!!value);
-      searchRequests.current.cancel(); setSearching(false); setResults([]); setShowResults(false);
+      searchRequests.current.cancel(); setSearching(false);
+      setSearchStates(states => ({ ...states, [platform]: emptySearch() }));
       setCookieInputs(inputs => ({ ...inputs, [platform]: "" })); setShowCookie(false);
       props.showToast?.(clear ? "账号已清除" : "账号验证通过并已保存");
     } catch (error) {
@@ -100,9 +107,10 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
       if (!searchRequests.current.isCurrent(requestId)) return;
       playlistRequests.current.cancel();
       setResults(r); setShowResults(true); setShowPls(false); setShowList(false);
+      updateSearch({ resultKeyword: kw.trim() });
       if (!r.length) setSearchErr("没有搜到结果");
     } catch (e) {
-      if (searchRequests.current.isCurrent(requestId) && !(e instanceof RequestCancelled)) { setResults([]); setSearchErr(String(e)); setShowResults(true); }
+      if (searchRequests.current.isCurrent(requestId) && !(e instanceof RequestCancelled)) { setSearchErr(String(e)); setShowResults(true); }
     } finally {
       if (searchRequests.current.isCurrent(requestId)) setSearching(false);
     }
@@ -207,6 +215,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
             <button onClick={() => setShowResults(false)} title="收起"><Icon name="close" size={14} /></button>
           </div>
           {searchErr && <div className="mp-lyric-empty">{searchErr}</div>}
+          {searchErr && results.length > 0 && <div className="mp-lyric-hint">保留上次成功搜索：{resultKeyword}</div>}
           {results.map((s, i) => (
             <div className="mp-result" key={s.source + s.id + i} onDoubleClick={() => playResults(i)}>
               {s.pic ? <img src={s.pic} alt="" /> : <div className="mp-result-cover"><Icon name="star" size={16} /></div>}

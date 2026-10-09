@@ -5,6 +5,7 @@ import { musicContext } from "./music/context";
 import { musicService } from "./music/service";
 import type { Song, SourceId, Track } from "./music/types";
 import { replacePlayerOwner, releasePlayerOwner } from "./playerOwner";
+import { saveQueueSession, takeQueueSession } from "./playerSession";
 export type { Song } from "./music/types";
 
 type Listener = () => void;
@@ -15,6 +16,7 @@ export class PlayerEngine {
   private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], local: [] };
   private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, local: -1 };
   private playbackSource: SourceId = "netease";
+  private restoredQueue = false;
   get queue() { return this.queues[this.playbackSource]; }
   set queue(songs: Song[]) {
     if (!songs.length) { this.queues[this.playbackSource] = []; return; }
@@ -39,6 +41,7 @@ export class PlayerEngine {
   mode: "all" | "one" = "all";
   lyrics = "";
   lyricsLoading = false;
+  lyricNotice = "";
   loading = false;
   error = ""; // 播放失败原因（APP8 需求2）
   private requests = new RequestScope();
@@ -58,10 +61,19 @@ export class PlayerEngine {
   private unsubscribeAccount: () => void;
 
   private constructor() {
+    const session = takeQueueSession();
+    if (session) {
+      this.queues = session.queues; this.indexes = session.indexes;
+      this.playbackSource = session.source; this.restoredQueue = true;
+    }
     this.unsubscribeAccount = musicService.onAccountChanged(() => this.invalidateUrls());
     this.audio.volume = this.volume;
   }
   static create() { return replacePlayerOwner(() => new PlayerEngine()); }
+
+  prepareReplacement() {
+    if (!this.disposed) saveQueueSession({ queues: this.queues, indexes: this.indexes, source: this.playbackSource });
+  }
 
   private syncPlaying() { this.playing = !this.disposed && !this.audio.paused && !this.audio.ended; }
 
@@ -111,6 +123,7 @@ export class PlayerEngine {
   private stopMedia() {
     this.lyricRequests.cancel();
     this.lyricsLoading = false;
+    this.lyricNotice = "";
     this.mediaGeneration++;
     this.playbackAttempt++;
     this.playIntent = false; this.canAdvance = false;
@@ -162,6 +175,7 @@ export class PlayerEngine {
 
   playSong(s: Song, restart = false): Promise<void> {
     if (this.disposed) return Promise.resolve();
+    this.restoredQueue = false;
     const key = songKey(s);
     if (this.loading && this.pending?.key === key) return this.pending.task;
     if (!restart && this.loadedKey === key && !this.audio.error && (s.source === "local" || musicService.cached(fromSong(s)))) {
@@ -183,7 +197,8 @@ export class PlayerEngine {
     try {
       const lyrics = await musicService.lyrics(track, musicContext(this.lyricRequests, requestId), { force });
       if (current()) {
-        this.lyrics = lyrics.lrc;
+        if (!lyrics.notice || lyrics.status === "available") this.lyrics = lyrics.lrc;
+        this.lyricNotice = lyrics.notice ?? "";
         if (this.error.startsWith("歌词加载失败：")) this.error = "";
         this.emit();
       }
@@ -327,7 +342,10 @@ export class PlayerEngine {
   toggle() {
     if (this.disposed) return;
     if (this.loading) { this.cancelPending(); return; }
-    if (!this.audio.src || !this.loadedKey) return;
+    if (!this.audio.src || !this.loadedKey) {
+      if (this.restoredQueue && this.song) { this.restoredQueue = false; void this.playAt(this.index); }
+      return;
+    }
     if (!this.audio.paused) {
       this.playbackAttempt++; this.playIntent = false; this.canAdvance = false;
       this.audio.pause(); this.syncPlaying(); this.emit(); return;
@@ -342,7 +360,7 @@ export class PlayerEngine {
 
 export const player = PlayerEngine.create();
 if (import.meta.hot) {
-  import.meta.hot.dispose(() => releasePlayerOwner(player));
+  import.meta.hot.dispose(() => { player.prepareReplacement(); releasePlayerOwner(player); });
 }
 
 /** 解析 LRC 歌词为 [{time, text}] */

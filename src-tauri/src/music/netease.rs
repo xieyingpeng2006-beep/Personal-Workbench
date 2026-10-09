@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+mod diagnostics;
 mod response;
 
 use super::{account::read_cookie, http::mclient, MusicItem};
@@ -26,33 +28,46 @@ async fn json(request: reqwest::RequestBuilder) -> Result<Value, String> {
 
 async fn json_with_trace(
     request: reqwest::RequestBuilder,
-    search_keyword: Option<&str>,
+    operation: Option<&str>,
 ) -> Result<Value, String> {
     #[cfg(debug_assertions)]
-    if let Some(keyword) = search_keyword {
-        println!("[netease.search] keyword={keyword:?}");
-    }
-    let resp = request.send().await.map_err(request_error)?;
+    let trace = operation.and_then(|operation| {
+        request
+            .try_clone()?
+            .build()
+            .ok()
+            .map(|request| (operation, diagnostics::request(operation, &request)))
+    });
+    let resp = request.send().await.map_err(|error| {
+        let message = request_error(error);
+        #[cfg(debug_assertions)]
+        if let Some((operation, id)) = trace {
+            diagnostics::failure(operation, id, &message);
+        }
+        message
+    })?;
     let status = resp.status();
-    // Read rejected search responses too, so a 403 can be diagnosed. Never
-    // trace account endpoints or request headers/cookies.
-    if search_keyword.is_none() {
+    // Read rejected search responses too, so a 403 can be diagnosed. Account
+    // endpoints are never traced; diagnostic headers redact credentials.
+    if operation.is_none() {
         response::status(status)?;
     }
+    #[cfg(debug_assertions)]
+    let final_url = resp.url().clone();
     let body = match resp.bytes().await {
         Ok(body) => body,
         Err(error) => {
+            #[cfg(debug_assertions)]
+            if let Some((operation, id)) = trace {
+                diagnostics::failure(operation, id, "响应体未完整读取");
+            }
             response::status(status)?;
             return Err(request_error(error));
         }
     };
     #[cfg(debug_assertions)]
-    if search_keyword.is_some() {
-        println!(
-            "[netease.search] HTTP={} raw_body={}",
-            status.as_u16(),
-            String::from_utf8_lossy(&body)
-        );
+    if let Some((operation, id)) = trace {
+        diagnostics::response(operation, id, status, &final_url, Some(&body));
     }
     response::status(status)?;
     serde_json::from_slice(&body)
@@ -97,41 +112,60 @@ pub(super) async fn netease_search(
     {
         req = req.header("Cookie", ck);
     }
-    response::search(&json_with_trace(req, Some(kw)).await?)
+    response::search(&json_with_trace(req, Some("search")).await?)
+}
+
+fn playback_request(id: &str, cookie: &str) -> Result<reqwest::RequestBuilder, String> {
+    Ok(mclient()?
+        .post("https://music.163.com/api/song/enhance/player/url")
+        .header("Referer", "https://music.163.com")
+        .header("Cookie", cookie)
+        .form(&[("ids", format!("[{id}]")), ("br", "128000".to_string())]))
 }
 
 pub(super) async fn netease_play_url(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
     let id = response::input_id(id)?;
-    if let Some(ck) =
-        read_cookie(app, "netease").map_err(|message| response::error("storage", &message))?
-    {
-        let data = json(
-            mclient()?
-                .post("https://music.163.com/api/song/enhance/player/url")
-                .header("Referer", "https://music.163.com")
-                .header("Cookie", ck)
-                .form(&[("ids", format!("[{id}]")), ("br", "320000".to_string())]),
-        )
-        .await?;
+    let cookie =
+        read_cookie(app, "netease").map_err(|message| response::error("storage", &message))?;
+    let mut missing = None;
+    if let Some(ck) = cookie.as_deref() {
+        let data = json_with_trace(playback_request(&id, ck)?, Some("playback")).await?;
         if let Some(url) = response::playback(&data)? {
             return Ok(url);
         }
+        missing = Some(response::playback_missing(&data));
     }
-    let resp = mclient()?
+    let mut request = mclient()?
         .get(format!(
             "https://music.163.com/song/media/outer/url?id={id}.mp3"
         ))
-        .header("Referer", "https://music.163.com")
-        .send()
-        .await
-        .map_err(request_error)?;
-    response::outer_url(
+        .header("Referer", "https://music.163.com");
+    if let Some(cookie) = cookie {
+        request = request.header("Cookie", cookie);
+    }
+    let request = request.build().map_err(request_error)?;
+    #[cfg(debug_assertions)]
+    let trace = diagnostics::request("outer", &request);
+    let resp = mclient()?.execute(request).await.map_err(request_error)?;
+    #[cfg(debug_assertions)]
+    diagnostics::response("outer", trace, resp.status(), resp.url(), None);
+    let result = response::outer_url(
         resp.status(),
         resp.url().as_str(),
         resp.headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok()),
-    )
+    );
+    match (missing, result) {
+        (Some(missing), Err(error)) => {
+            let detail = error
+                .split_once("] ")
+                .map(|(_, detail)| detail)
+                .unwrap_or(&error);
+            Err(format!("{missing}；公共外链回退失败：{detail}"))
+        }
+        (_, result) => result,
+    }
 }
 
 pub(super) async fn netease_lyric(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
@@ -146,15 +180,7 @@ pub(super) async fn netease_lyric(app: &tauri::AppHandle, id: &str) -> Result<St
     {
         req = req.header("Cookie", ck);
     }
-    let data = json(req).await?;
-    let lyric = response::lyric(&data)?;
-    #[cfg(debug_assertions)]
-    println!(
-        "[netease.lyric] id={id} code={} lyric_chars={}",
-        data["code"],
-        lyric.chars().count()
-    );
-    Ok(lyric)
+    response::lyric(&json_with_trace(req, Some("lyric")).await?)
 }
 
 pub(super) async fn music_my_playlists_impl(app: tauri::AppHandle) -> Result<Vec<Value>, String> {
@@ -204,6 +230,28 @@ pub(super) async fn music_playlist_songs_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_request_uses_standard_bitrate_and_candidate_credentials() {
+        let request = playback_request("3398250080", "MUSIC_U=test-only; __csrf=test-only")
+            .unwrap()
+            .build()
+            .unwrap();
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(
+            request.url().as_str(),
+            "https://music.163.com/api/song/enhance/player/url"
+        );
+        assert_eq!(
+            request.headers()["cookie"],
+            "MUSIC_U=test-only; __csrf=test-only"
+        );
+        assert_eq!(request.headers()["referer"], "https://music.163.com");
+        let body = std::str::from_utf8(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert!(body.contains("ids=%5B3398250080%5D"));
+        assert!(body.contains("br=128000"));
+        assert!(!body.contains("320000"));
+    }
 
     #[test]
     fn traced_search_preserves_http_rejection_and_invalid_json_without_leaking_body_into_errors() {

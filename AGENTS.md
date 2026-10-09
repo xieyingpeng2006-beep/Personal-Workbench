@@ -219,3 +219,11 @@ src-tauri/（Rust 后端）
 - Rust仅debug打印搜索关键词、HTTP状态/原始响应体与歌词ID/code/字符数；不记录Cookie、请求头或账号响应。前端开发控制台记录候选/选择/元数据、缓存命中及persisted/memory/skipped结果。保持共享Client、User-Agent、Referer、配置Cookie与分类错误。
 - 自动匹配最多3个去重关键词：标题→标题＋歌手→清理标点/描述括号标题；保留Live/版本/翻唱等标记，仍要求歌手/时长/唯一候选，同一ID不重复读歌词。手动重新加载歌词绕过正向/60秒空缓存，本地LRC仍优先；UI加载期禁用/提示，无结果明确暂无匹配。歌词独立RequestScope/代际、旧文本保留、唯一Audio/seek/暂停/队列保持；迟到finally不能修改新歌曲加载状态。
 - 保留142/73新增5/1，当前16文件/147项前端、74项Rust，完整npm test/build、Cargo offline/locked顺序test/严格Clippy/build通过，既有MSVC提示保留。实测原生MusicService强制重试成功并有HTTP原始日志，npm run tauri dev重新启动保留，等待UI人工复验；未提交/打包，不扩大asset scope或新增迁移。交接见PROJECT_SUMMARY.md7.9/docs/P3_PLAN.md最新节。
+
+## 二十、网易云服务诊断与搜索/HMR 稳定性（2026-10-09，待人工复验）
+
+- 本轮用户批准六点修复，已先保存检查点82babb3；当前修复未提交。此前147/74保留，新增8/4，最新前端16文件/155项、Rust78项、npm test/build及Cargo offline/locked顺序test/严格Clippy/build通过，既有MSVC提示保留。最新交接以PROJECT_SUMMARY.md7.10和docs/P3_PLAN.md本节为准。
+- 搜索POST、歌词GET和共享Client/超时保持；直链POST br=128000携带保存Cookie。debug关联日志打印方法/URL/参数/脱敏Header和分类前的原始响应，凭证/CSRF不得明文，账号响应不记录，outer不读取音频体。HTTP状态和JSON业务码区分；405/429新增upstream_rejected，账号过期、空地址和歌曲404分别提示，空地址不成功。指定Live ID3398250080仍HTTP200/顶层200/歌曲404/null，不能保证无VIP标签可播放。
+- 仅本地无LRC后的在线匹配将远端拒绝/权限/不可用降级，后台匹配冷却60秒且最多一个有效任务；手动重试不绕过服务冷却，始终先检查LRC。网络/账号/格式和本地读取错误仍显式失败；主搜索、在线歌词、音频解析独立。账号成功提交清理冷却，取消/旧账号不能缓存或污染新冷却；刷新降级保留旧歌词，不动Audio/seek/暂停/队列。
+- 各平台独立保存搜索词/结果；切标签和面板开关不清结果，失败保留上次成功结果并标明关键词。HMR全局Symbol只移交纯队列/各源索引/当前源，旧Audio仍释放，新实例不加载或续播；用户明确点击再播放。禁止保留旧Audio/监听/Promise/播放意图，队列不跨应用重启持久化，普通面板关闭不dispose。
+- npm run tauri dev保留。原生临时文件验证本地播放/seek/LRC/重扫刷新/队列隔离/失败取消回滚/授权撤销重建通过并清理自身条目；只读请求确认搜索30条、Good Things歌词4098字符、128000请求与脱敏日志。检测用户操作后停止界面/原生HMR试验，只读观察在线播放readyState4/70行歌词/无媒体错误，HMR单元回归通过，原生完整HMR因使用中保护跳过。临时CDP只在本次进程，不改配置、V9或asset权限，待用户听感/UI复验。

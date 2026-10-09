@@ -19,7 +19,8 @@ export interface PlaybackResource {
   requestedRef: TrackRef; resolvedTrack: Track; url: string; expiresAt?: number; notice?: string;
 }
 export interface SearchPage { items: Track[]; nextCursor?: string }
-export type LyricResult = { status: "available"; lrc: string } | { status: "none" | "unsupported"; lrc: "" };
+export type LyricResult = ({ status: "available"; lrc: string } | { status: "none" | "unsupported"; lrc: "" })
+  & { notice?: string; retryAt?: number };
 export interface AccountStatus { status: "unconfigured" | "configured" | "verified" | "expired" | "unsupported" }
 export type Capability = "supported" | "best_effort" | "unsupported";
 export interface RequestContext { operationId: string; signal: AbortSignal; scope: RequestScope }

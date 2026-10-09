@@ -1,6 +1,19 @@
 # P3 音乐源适配层与本地曲库（方案已获批准）
 
-最新状态（2026-10-08）：阶段二核心及本地歌词已获用户确认；在线歌词已补 Good Things 诊断、备用关键词与手动重试。当前前端 147/Rust 74、构建与严格 Clippy 通过，tauri dev 已重新启动并保留供人工复验。下方各阶段记录保留历史状态，当前续接以本节为准。
+最新状态（2026-10-09）：网易云诊断/服务拒绝降级、搜索状态保留与HMR队列移交已实施，当前前端155/Rust78、构建与严格Clippy通过，真实WebView2本地播放/歌词/seek/队列和回滚验证通过；npm run tauri dev保留供人工复验。下方各阶段记录保留历史状态，当前续接以本节为准。
+
+
+## 网易云诊断、歌词降级与搜索/HMR 队列稳定性（2026-10-09，待人工复验）
+
+- 用户批准后先提交工作区检查点 `82babb3`；仓库外 PROJECT_SUMMARY.md 和根 AGENTS.md 已备份到 `workbench-tauri/.git/codex-checkpoints/20261009-music-stability/`。本轮修复尚未提交，不生成安装包。
+- 修改前真实请求：保存的网易云凭证已通过账号接口验证；选中 Live 版本实际 ID 3398250080（郁可唯/穆祉丞），直链 HTTP200、顶层 code200、歌曲 code404、url=null，降低码率或 GET/POST 均未改变。历史歌词 code405 未复现；不能把业务码当作 HTTP405，也不能承诺无 VIP 标签必可播放。
+- 搜索/歌词/直链增加仅 debug 启用的关联编号日志：请求方法、URL、参数、有效 User-Agent/Referer 和脱敏 Header，响应 HTTP 状态、最终 URL 和原始 JSON；在响应分类前打印失败体。Cookie、Authorization、CSRF 值脱敏，不记录账号接口响应；outer 音频只记录响应元数据，不读取/输出完整音频。共享 Client、超时、搜索 POST 与歌词 GET 保持，未改变代理设置。
+- 直链默认 br=128000，继续传递已保存 Cookie；401/301/302 为账号失效，405/429 为 upstream_rejected，空音频与歌曲404分别解释。仅明确无资源时保留原 public outer 回退，回退失败仍保留原始空地址/版本缺失原因，空地址不会进入播放器或 URL 缓存。
+- 仅本地无 LRC 后的在线匹配将服务拒绝/权限/不可用降级为“暂无匹配歌词”，附友好提示并对后台匹配冷却60秒。手动按钮保留，绕过正向/空结果缓存但不绕过服务冷却；冷却期间仍先读本地 LRC。后台最多一个有效匹配任务，主搜索/在线歌词/播放请求独立；网络/超时/账号/格式/本地读取错误保留分类，失败/取消不缓存。成功网易云账号提交清理冷却，旧账号结果不得安装新冷却。刷新降级保留原歌词，不改 Audio、seek、暂停或队列。
+- 网易云/酷狗分别保留搜索词、上次结果和错误，切标签/关开面板只取消在途请求，不清空已有结果；真实搜索失败显示错误并标明保留的上次关键词。成功账号提交仅清理对应平台搜索状态。HMR 通过全局 Symbol 交接纯队列数组、各源索引和当前源；旧 Audio/监听/请求仍销毁，新 Audio 暂停且无 src，必须用户点击才播放。仅 HMR 会话保留，不包含跨应用重启持久化或播放意图。
+- 保留147/74基线，新增前端8/Rust4，当前前端16文件/155项、Rust78项；npm test、npm run build、cargo test --offline --locked、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked 全通过。既有 MSVC linker_messages 提示保留。覆盖405降级/冷却/手动重试、本地优先、独立主搜索、并发取消/账号旧拒绝、切标签/开关面板/失败结果保留、HMR三源队列及单 Audio/不续播、码率/凭证传递、日志脱敏与服务错误分类。
+- npm run tauri dev 已启动并保留。真实 WebView2 临时 WAV/LRC 验证导入/去重、失败与取消保持原库、asset Range/seek、本地歌词高亮、后加 LRC/UI重扫原位刷新、单 Audio 暂停恢复、队列标签/分侧清空、撤销/重新授权全部通过；只清理自建临时文件及索引。烟测无歌词断言等待在线匹配完成，避免把加载中误判为失败。
+- 新后端实测搜索 Good Things 返回30条、歌词4098字符，日志确认 POST/GET、Cookie脱敏、br128000；指定Live曲目仍返回404/null并显示明确原因。随后用户开始操作播放器，只读确认在线队列30项、readyState=4、正在播放、70行歌词且无媒体错误；不再触发原生HMR或操作用户队列。HMR由单元回归验证，完整原生HMR场景因使用中保护跳过；听感和UI复验由用户完成。临时 localhost CDP 参数仅本次进程使用，未写入配置。V9、asset scope、账号文件保持原边界。
 
 ## 在线歌词匹配诊断与重试（2026-10-08）
 
@@ -213,7 +226,7 @@ interface MusicSourceAdapter {
 - `player.ts` 保留唯一 Audio、队列、暂停/恢复、播放尝试过滤和媒体事件；移出平台分支与跨源搜索。迁移缓存/合并时只保留一份状态，避免引擎与 service 双重取消或双重缓存。
 - RequestContext 是前端上下文，AbortSignal 不直接序列化进 IPC；桥接现有 RequestScope，为每个 IPC 子请求分配独立 request_id，保持窗口隔离和先失效再取消的顺序。
 - 后端音乐模块按 netease/kugou/http/account 分职责拆分，现有 music_* IPC 保持兼容包装；本地库新增独立 library.rs 与其注册命令。后端不再重复实现一套跨源回退。
-- 统一错误分类：unsupported、unavailable、timeout、auth_required、cancelled、network、service、invalid_response、file_missing、permission、storage。service 和 invalid_response 是本轮新增的服务/格式分类；适配器内部保留原因，界面显示友好文案；取消不显示失败。账号落盘属于提交操作，取消/卸载不能假装回滚已成功写入，成功后始终使缓存失效。
+- 统一错误分类：upstream_rejected（远端拒绝/限流）、unsupported、unavailable、timeout、auth_required、cancelled、network、service、invalid_response、file_missing、permission、storage。service 和 invalid_response 是本轮新增的服务/格式分类；适配器内部保留原因，界面显示友好文案；取消不显示失败。账号落盘属于提交操作，取消/卸载不能假装回滚已成功写入，成功后始终使缓存失效。
 - 网易云支持搜索/播放/歌词/账号/歌单；酷狗播放 best_effort，歌词与歌单首版 unsupported，cookie 仅表示已有配置能力；本地支持索引搜索/播放/同名 LRC，账号及在线歌单 unsupported。
 - 酷狗回退只接受歌名、作者和版本信息足够匹配的候选。没有可靠匹配就显示原提示，不再无条件播放搜索第一条；成功时明确显示网易云实际来源。
 

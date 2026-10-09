@@ -42,6 +42,7 @@ export const MusicControls = memo(function MusicControls({ onToggleList }: { onT
 export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: boolean }) {
   const lyrics = usePlayerValue(() => player.lyrics);
   const loading = usePlayerValue(() => player.lyricsLoading);
+  const notice = usePlayerValue(() => player.lyricNotice);
   const local = usePlayerValue(() => player.song?.source === "local" && !player.song.localUrl);
   const lyricBox = useRef<HTMLDivElement | null>(null);
   const seekToLine = (t: number) => { if (t >= 0) player.seek(t); };
@@ -66,6 +67,7 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
           <div className={"mp-lyric-panel" + (full ? " mp-lyric-panel-full" : "")}>
           {local && <div className="mp-lyric-actions"><button disabled={loading} aria-busy={loading}
             onClick={() => { void player.refreshLocalLyrics(true); }}>{loading ? "匹配歌词中…" : "重新加载歌词"}</button></div>}
+          {local && notice && <div className="mp-lyric-hint" role="status">{notice}</div>}
           <div className={"mp-lyric" + (full ? " mp-lyric-full" : "")} ref={lyricBox} onWheel={holdScroll} onPointerDown={holdScroll}>
             {lines.length === 0 ? (
               <div className="mp-lyric-empty">{local && loading ? "♪ 正在匹配歌词" : "♪ 暂无歌词"}{local && <div className="mp-lyric-hint">{loading ? "正在查找在线歌词…" : "暂无匹配歌词，可点击重新加载重试"}</div>}</div>

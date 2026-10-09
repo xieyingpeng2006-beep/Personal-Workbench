@@ -45,6 +45,8 @@ export class MusicService {
   private epoch = 0;
   private lyricCache = new LocalLyricCache();
   private lyricMisses = new Map<string, number>();
+  private lyricCooldownUntil = 0;
+  private lyricLookup: RequestContext | null = null;
   private accountListeners = new Set<() => void>();
   private accountEpochs = new Map<SourceId, number>();
   constructor(adapters: MusicSourceAdapter[] = [netease, kugou, local]) {
@@ -86,33 +88,56 @@ export class MusicService {
       if (!options.force && (this.lyricMisses.get(key) ?? 0) > Date.now()) { lyricTrace("empty-cache-hit", { title: track.title }); return result; }
       const title = lyricIdentity(track).title.trim();
       if (!title) return result;
-      const identity = lyricIdentity(track);
-      const plain = searchTitle(title);
-      const queries = [...new Set([title, `${title} ${identity.artists.join(" ")}`.trim(), plain].filter(Boolean))];
-      let remote: LyricResult = result;
-      const tried = new Set<string>();
-      for (const [attempt, query] of queries.entries()) {
-        const page = await this.search("netease", query, ctx);
+      const blocked = (): LyricResult | undefined => Date.now() < this.lyricCooldownUntil
+        ? { status: "none", lrc: "", notice: "暂无匹配歌词，网易云暂时拒绝请求，请稍后重新加载", retryAt: this.lyricCooldownUntil } : undefined;
+      const cooldown = blocked();
+      if (cooldown) return cooldown;
+      if (this.lyricLookup && !this.lyricLookup.signal.aborted && this.lyricLookup.scope.isCurrent(this.lyricLookup.operationId)) {
+        return { status: "none", lrc: "", notice: "正在匹配歌词，请稍后重新加载" };
+      }
+      this.lyricLookup = ctx;
+      try {
+        const identity = lyricIdentity(track);
+        const plain = searchTitle(title);
+        const queries = [...new Set([title, `${title} ${identity.artists.join(" ")}`.trim(), plain].filter(Boolean))];
+        let remote: LyricResult = result;
+        const tried = new Set<string>();
+        for (const [attempt, query] of queries.entries()) {
+          current();
+          const cooldown = blocked();
+          if (cooldown) return cooldown;
+          const page = await this.search("netease", query, ctx);
+          current();
+          const match = localLyricMatch(track, page.items, attempt > 0);
+          lyricTrace("match", { title, artists: identity.artists, durationMs: track.durationMs,
+            query, candidates: page.items.map(item => ({ title: item.title, artists: item.artists, durationMs: item.durationMs, ref: item.ref })), selected: match?.ref });
+          if (!match || tried.has(trackKey(match))) continue;
+          tried.add(trackKey(match));
+          remote = await this.read(ctx, () => this.adapter("netease").lyrics(match.ref, ctx));
+          current();
+          if (remote.status === "available") break;
+        }
         current();
-        const match = localLyricMatch(track, page.items, attempt > 0);
-        lyricTrace("match", { title, artists: identity.artists, durationMs: track.durationMs,
-          query, candidates: page.items.map(item => ({ title: item.title, artists: item.artists, durationMs: item.durationMs, ref: item.ref })), selected: match?.ref });
-        if (!match || tried.has(trackKey(match))) continue;
-        tried.add(trackKey(match));
-        remote = await this.read(ctx, () => this.adapter("netease").lyrics(match.ref, ctx));
+        if (remote.status === "available") {
+          const cache = this.lyricCache.set(key, remote.lrc); this.lyricMisses.delete(key);
+          lyricTrace("available", { characters: remote.lrc.length, cache });
+        }
+        else {
+          if (this.lyricMisses.size >= 64) this.lyricMisses.delete(this.lyricMisses.keys().next().value!);
+          this.lyricMisses.set(key, Date.now() + 60_000);
+        }
+        return remote;
+      } catch (error) {
         current();
-        if (remote.status === "available") break;
+        if (error instanceof MusicError && ["upstream_rejected", "permission", "unavailable"].includes(error.kind)) {
+          this.lyricCooldownUntil = Date.now() + 60_000;
+          lyricTrace("cooldown", { kind: error.kind, retryAt: this.lyricCooldownUntil });
+          return blocked()!;
+        }
+        throw error;
+      } finally {
+        if (this.lyricLookup === ctx) this.lyricLookup = null;
       }
-      current();
-      if (remote.status === "available") {
-        const cache = this.lyricCache.set(key, remote.lrc); this.lyricMisses.delete(key);
-        lyricTrace("available", { characters: remote.lrc.length, cache });
-      }
-      else {
-        if (this.lyricMisses.size >= 64) this.lyricMisses.delete(this.lyricMisses.keys().next().value!);
-        this.lyricMisses.set(key, Date.now() + 60_000);
-      }
-      return remote;
     });
   }
   async accountStatus(id: SourceId, ctx?: RequestContext) {
@@ -136,7 +161,7 @@ export class MusicService {
   private accountCommitted(id: SourceId) {
     this.accountEpochs.set(id, (this.accountEpochs.get(id) ?? 0) + 1);
     this.invalidateUrls();
-    if (id === "netease") { this.lyricCache.clear(); this.lyricMisses.clear(); }
+    if (id === "netease") { this.lyricCache.clear(); this.lyricMisses.clear(); this.lyricCooldownUntil = 0; }
     // Successful disk commits must invalidate even after the initiating UI unmounts.
     this.accountListeners.forEach(listener => listener());
   }

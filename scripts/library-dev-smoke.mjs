@@ -33,8 +33,9 @@ const evaluate = async expression => {
   return result.result.value;
 };
 const invoke = (command, args = {}) => evaluate(`window.__wbLibrarySmoke.api.libraryInvoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`);
-const waitFor = async expression => {
-  for (let i = 0; i < 100; i++) {
+const waitFor = async (expression, timeout = 10000) => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
     if (await evaluate(expression)) return;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
@@ -116,7 +117,7 @@ try {
   assert.equal(await evaluate("window.__wbLibrarySmoke.audio === window.__wbLibrarySmoke.player.audio"), true);
   const noLyrics = tracks.find(t => !t.lyric_path);
   await evaluate(`window.__wbLibrarySmoke.player.setQueue([window.__wbLibrarySmoke.toSong(window.__wbLibrarySmoke.api.libraryTrack(${JSON.stringify(noLyrics)}))],0)`);
-  await waitFor("window.__wbLibrarySmoke.player.audio.readyState >= 2 && window.__wbLibrarySmoke.player.lyrics === ''");
+  await waitFor("window.__wbLibrarySmoke.player.audio.readyState >= 2 && !window.__wbLibrarySmoke.player.lyricsLoading && window.__wbLibrarySmoke.player.lyrics === ''", 60000);
   assert(await evaluate("document.querySelector('.mp-lyric-empty')?.textContent.includes('暂无歌词')"));
   // Reproduce a sidecar generated after the MP3/WAV has already been imported.
   const lateLrc = path.join(directory, "无歌词.LrC");

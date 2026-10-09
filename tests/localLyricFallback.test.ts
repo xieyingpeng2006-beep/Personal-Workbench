@@ -10,7 +10,7 @@ const wanted: Track = { ref: { source: "local", libraryTrackId: "library-uuid" }
 const remote: Track = { ...wanted, ref: { source: "netease", sourceTrackId: "remote" }, artists: ["甲", "乙"] };
 const ctx = () => { const scope = new RequestScope(); return musicContext(scope, scope.start()); };
 const lyric = "[00:00]网易云歌词\n[00:02]第二行";
-function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(yes => { resolve = yes; }); return { promise, resolve }; }
+function deferred<T>() { let resolve!: (value: T) => void, reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 beforeEach(() => {
   vi.restoreAllMocks(); localStorage.removeItem("wb_local_lyric_cache_v1");
   vi.mocked(invoke).mockReset();
@@ -157,4 +157,59 @@ it("manual retry bypasses both empty and positive caches while still preferring 
   vi.mocked(invoke).mockClear();
   expect((await service.lyrics(wanted, ctx(), { force: true })).lrc).toContain("本地优先");
   expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual(["library_lyric"]);
+});
+
+it("405 degrades only local matching, enforces cooldown even for manual retry, and leaves search/playback available", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1000), service = new MusicService();
+  const calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "music_lyric" ? Promise.reject("[upstream_rejected] 网易云服务拒绝（code 405）")
+    : name === "music_play_url" ? Promise.resolve("https://audio") : calls(name, args));
+  expect(await service.lyrics(wanted, ctx())).toMatchObject({ status: "none", lrc: "", notice: expect.stringContaining("暂无匹配歌词"), retryAt: 61000 });
+  const searchCount = vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_search").length;
+  expect((await service.lyrics({ ...wanted, ref: { source: "local", libraryTrackId: "another" } }, ctx(), { force: true })).retryAt).toBe(61000);
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_search")).toHaveLength(searchCount);
+  expect((await service.search("netease", wanted.title, ctx())).items).toHaveLength(1);
+  expect((await service.resolvePlayback(remote, ctx())).url).toBe("https://audio");
+  await expect(service.lyrics(remote, ctx())).rejects.toMatchObject({ kind: "upstream_rejected" });
+  expect(localStorage.getItem("wb_local_lyric_cache_v1")).toBeNull();
+  clock.mockReturnValue(61001); vi.mocked(invoke).mockImplementation(calls);
+  expect((await service.lyrics(wanted, ctx(), { force: true })).lrc).toBe(lyric);
+});
+
+it("local files and successful account commits take precedence over remote cooldown", async () => {
+  const service = new MusicService(), calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "music_search" ? Promise.reject("[permission] 请求拒绝") : calls(name, args));
+  expect((await service.lyrics(wanted, ctx())).status).toBe("none");
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? Promise.resolve({ status: "available", lrc: "[00:00]本地歌词" }) : calls(name, args));
+  expect((await service.lyrics(wanted, ctx(), { force: true })).lrc).toContain("本地歌词");
+  vi.mocked(invoke).mockImplementation(calls);
+  await service.clearAccount("netease");
+  expect((await service.lyrics(wanted, ctx(), { force: true })).lrc).toBe(lyric);
+});
+
+it("bounds concurrent background matching without cancelling the independent main search", async () => {
+  const service = new MusicService(), first = deferred<string>(), firstContext = ctx();
+  const calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "music_lyric" ? first.promise : calls(name, args));
+  const task = service.lyrics(wanted, firstContext);
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+  expect((await service.lyrics(wanted, ctx(), { force: true })).notice).toContain("正在匹配");
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_lyric")).toHaveLength(1);
+  expect((await service.search("netease", wanted.title, ctx())).items).toHaveLength(1);
+  firstContext.scope.cancel(); first.resolve(lyric);
+  await expect(task).rejects.toBeInstanceOf(RequestCancelled);
+  vi.mocked(invoke).mockImplementation(calls);
+  expect((await service.lyrics(wanted, ctx())).lrc).toBe(lyric);
+});
+
+it("an old-account rejection cannot install a cooldown for the new account", async () => {
+  const service = new MusicService(), late = deferred<string>(), calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "music_lyric" ? late.promise : calls(name, args));
+  const task = service.lyrics(wanted, ctx());
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+  await service.clearAccount("netease");
+  late.reject("[upstream_rejected] 网易云服务拒绝（code 405）");
+  await expect(task).rejects.toBeInstanceOf(RequestCancelled);
+  vi.mocked(invoke).mockImplementation(calls);
+  expect((await service.lyrics(wanted, ctx(), { force: true })).lrc).toBe(lyric);
 });

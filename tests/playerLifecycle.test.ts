@@ -175,3 +175,30 @@ it("module re-evaluation (HMR replacement) disposes old audio before constructin
   expect(audio.paused).toBe(false);
   releasePlayerOwner(nextModule.player); expect(audio.paused).toBe(true); expect(audio.src).toBe("");
 });
+
+it("HMR preserves each source queue and index while releasing the old Audio and requiring explicit play", async () => {
+  const old = (await import("../src/lib/player")).player;
+  await old.setQueue([song("a"), song("b")], 1);
+  old.addToQueue({ ...song("local"), source: "local", localUrl: "blob:local" });
+  old.addToQueue({ ...song("kugou"), source: "kugou" });
+  old.toggle();
+  const audio = old.audio as unknown as AudioStub;
+  // Exercise the real dispose-then-import handoff, including late old disposal.
+  old.prepareReplacement();
+  const { releasePlayerOwner } = await import("../src/lib/playerOwner");
+  releasePlayerOwner(old);
+  vi.resetModules();
+  const fresh = (await import("../src/lib/player")).player;
+  expect(fresh.queueFor("netease").map(s => s.id)).toEqual(["a", "b"]);
+  expect(fresh.queueFor("local").map(s => s.id)).toEqual(["local"]);
+  expect(fresh.queueFor("kugou").map(s => s.id)).toEqual(["kugou"]);
+  expect(fresh.index).toBe(1); expect(fresh.queueSource).toBe("netease");
+  expect(fresh.audio.paused).toBe(true); expect(fresh.audio.src).toBe("");
+  expect((fresh.audio as unknown as AudioStub).play).not.toHaveBeenCalled();
+  expect(audio.src).toBe(""); expect(audio.listenerCount).toBe(0);
+  old.prepareReplacement(); releasePlayerOwner(old); audio.finish(); await flush();
+  expect(fresh.queueFor("netease")).toHaveLength(2); expect(fresh.audio.paused).toBe(true);
+  fresh.toggle(); await flush();
+  expect(fresh.audio.src).toBe("https://audio/b"); expect(fresh.playing).toBe(true);
+  expect(AudioStub.instances.filter(a => !a.paused)).toHaveLength(1);
+});

@@ -13,6 +13,7 @@ pub(super) fn status(status: reqwest::StatusCode) -> Result<(), String> {
         401 => "auth_required",
         403 => "permission",
         404 => "unavailable",
+        405 | 429 => "upstream_rejected",
         _ => "service",
     };
     Err(error(
@@ -33,6 +34,10 @@ pub(super) fn success(data: &Value) -> Result<(), String> {
         )),
         403 => Err(error("permission", "拒绝访问，请检查账号权限")),
         404 => Err(error("unavailable", "内容不可用")),
+        405 | 429 => Err(error(
+            "upstream_rejected",
+            &format!("服务暂时拒绝请求（code {code}），请稍后重试"),
+        )),
         _ => Err(error("service", &format!("服务返回错误（code {code}）"))),
     }
 }
@@ -183,11 +188,28 @@ pub(super) fn playback(data: &Value) -> Result<Option<String>, String> {
             "账号未登录或已过期，请重新配置 cookie",
         )),
         403 => Err(error("permission", "账号没有该歌曲的播放权限")),
+        405 | 429 => Err(error(
+            "upstream_rejected",
+            &format!("歌曲服务暂时拒绝请求（code {code}）"),
+        )),
         _ => Err(error(
             "service",
             &format!("歌曲服务返回错误（code {code}）"),
         )),
     }
+}
+
+// Called only after playback() has validated the response and returned None.
+pub(super) fn playback_missing(data: &Value) -> String {
+    let code = data["data"][0]["code"].as_i64().unwrap_or_default();
+    error(
+        "unavailable",
+        &if code == 404 {
+            "服务端未提供该版本音频（歌曲 code 404，url=null）".to_string()
+        } else {
+            format!("服务返回空音频地址（歌曲 code {code}）")
+        },
+    )
 }
 
 pub(super) fn outer_url(
@@ -218,6 +240,43 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn service_rejection_is_distinct_from_account_expiry_and_does_not_succeed() {
+        for code in [405, 429] {
+            assert!(success(&json!({"code":code}))
+                .unwrap_err()
+                .starts_with("[upstream_rejected]"));
+            assert!(status(reqwest::StatusCode::from_u16(code).unwrap())
+                .unwrap_err()
+                .starts_with("[upstream_rejected]"));
+            assert!(
+                playback(&json!({"code":200,"data":[{"code":code,"url":null}]}))
+                    .unwrap_err()
+                    .starts_with("[upstream_rejected]")
+            );
+        }
+        assert!(
+            playback(&json!({"code":200,"data":[{"code":401,"url":null}]}))
+                .unwrap_err()
+                .starts_with("[auth_required]")
+        );
+    }
+
+    #[test]
+    fn empty_address_and_explicit_missing_version_have_distinct_reasons() {
+        let empty = json!({"code":200,"data":[{"code":200,"url":null}]});
+        let absent = json!({"code":200,"data":[{"code":404,"url":null}]});
+        assert_eq!(playback(&empty).unwrap(), None);
+        assert_eq!(playback(&absent).unwrap(), None);
+        assert!(playback_missing(&empty).contains("空音频地址"));
+        assert!(playback_missing(&absent).contains("歌曲 code 404"));
+        assert_ne!(playback_missing(&empty), playback_missing(&absent));
+        assert_eq!(
+            playback(&json!({"code":200,"data":[{"code":200,"url":"   "}]})).unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn empty_search_requires_an_explicit_valid_empty_result() {
         assert!(search(&json!({"code":200,"result":{"songs":[]}}))
             .unwrap()
@@ -244,7 +303,7 @@ mod tests {
             (401, "auth_required"),
             (403, "permission"),
             (404, "unavailable"),
-            (429, "service"),
+            (429, "upstream_rejected"),
             (500, "service"),
         ] {
             let data = json!({"code":code,"result":{"songs":[]},"playlist":[],"nolyric":true});
