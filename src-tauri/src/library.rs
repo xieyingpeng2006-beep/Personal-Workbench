@@ -1,5 +1,6 @@
 //! Local library: stage first, publish once, serve only registered media.
 pub mod asset;
+mod dedup;
 #[cfg(test)]
 mod experience_tests;
 mod lyrics;

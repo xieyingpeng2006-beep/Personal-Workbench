@@ -227,6 +227,7 @@ async fn merge(
     after_write: &mut impl FnMut(usize) -> Result<(), String>,
 ) -> Result<(String, ImportCounts), String> {
     let mut counts = ImportCounts::default();
+    let mut fingerprints = super::dedup::Index::load(transaction, preview).await?;
     let root_id: (String,) = sqlx::query_as("INSERT INTO music_library_root (id,canonical_path,path_key,recursive,enabled,created_at,last_scan_at) VALUES (?,?,?,?,1,?,?) ON CONFLICT(path_key) DO UPDATE SET canonical_path=excluded.canonical_path,recursive=excluded.recursive,enabled=1,last_scan_at=excluded.last_scan_at RETURNING id")
         .bind(uuid::Uuid::new_v4().to_string()).bind(&preview.canonical_path).bind(&preview.path_key)
         .bind(preview.recursive).bind(stamp).bind(stamp).fetch_one(&mut **transaction).await.map_err(storage)?;
@@ -251,6 +252,13 @@ async fn merge(
                 .await
                 .map_err(storage)?;
         match existing {
+            None if fingerprints.contains(candidate).await? => {
+                counts.duplicate += 1;
+                // Skipped copies have no row or directory association. Keep
+                // progress and cancellation observable even for all-duplicate batches.
+                after_write(index + 1)?;
+                continue;
+            }
             None => counts.added += 1,
             Some((size, mtime)) if size == candidate.file_size && mtime == candidate.mtime => {
                 counts.duplicate += 1;
@@ -263,6 +271,9 @@ async fn merge(
             .bind(&candidate.album).bind(candidate.duration_ms).bind(candidate.file_size).bind(candidate.mtime)
             .bind(stamp).bind(stamp).bind(&candidate.lyric_path)
             .fetch_one(&mut **transaction).await.map_err(storage)?;
+        if existing.is_none() {
+            fingerprints.insert(candidate);
+        }
         sqlx::query("INSERT INTO music_library_membership (root_id,track_id) VALUES (?,?) ON CONFLICT DO NOTHING")
             .bind(&root_id.0).bind(id.0).execute(&mut **transaction).await.map_err(storage)?;
         after_write(index + 1)?;

@@ -226,6 +226,18 @@ it("duplicate notice appears only after durable success and can be dismissed", a
   fireEvent.click(screen.getByRole("button", { name: "知道了" })); expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("a renamed-copy rescan reports skips while retaining only the canonical library row", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_import_folder"
+    ? Promise.resolve({ ...result, track_count: 2, added_count: 0, duplicate_count: 2 }) : base(name, args));
+  const { toast } = await library();
+  await act(async () => fireEvent.click(screen.getByText("导入文件夹")));
+  expect(screen.getByRole("dialog").textContent).toContain("检测到 2 首重复歌曲，已自动跳过");
+  expect(screen.getAllByRole("button", { name: "原标题" })).toHaveLength(1);
+  expect(screen.getByText("本地曲库 · 1 首")).toBeTruthy();
+  expect(toast).toHaveBeenCalledWith("导入完成：新增 0 首，更新 0 首，跳过重复 2 首");
+});
+
 it.each(["[storage] 事务失败", "[cancelled] 已取消", "uncommitted"])("failed import %s shows no duplicate success notice", async failure => {
   const base = vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation((name, args) => name === "library_import_folder"

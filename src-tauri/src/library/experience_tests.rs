@@ -12,6 +12,201 @@ async fn import(pool: &SqlitePool, folder: &std::path::Path) -> store::ImportRes
     registration.finish(result).unwrap()
 }
 
+fn tagged_audio(path: &std::path::Path, album: &str, seconds: usize) {
+    use lofty::{
+        config::WriteOptions,
+        tag::{Accessor, Tag, TagExt, TagType},
+    };
+    wav(path);
+    if seconds > 1 {
+        let mut bytes = std::fs::read(path).unwrap();
+        bytes.resize(44 + 16000 * seconds, 0);
+        bytes[4..8].copy_from_slice(&(36 + 16000 * seconds as u32).to_le_bytes());
+        bytes[40..44].copy_from_slice(&(16000 * seconds as u32).to_le_bytes());
+        std::fs::write(path, bytes).unwrap();
+    }
+    let mut tag = Tag::new(TagType::RiffInfo);
+    tag.set_title("同一首歌".into());
+    tag.set_artist("同一歌手".into());
+    tag.set_album(album.into());
+    tag.save_to_path(path, WriteOptions::default()).unwrap();
+}
+
+#[test]
+fn renamed_tagged_copy_is_skipped_in_same_root_and_another_root() {
+    tauri::async_runtime::block_on(async {
+        let folder = Folder::new();
+        let original = folder.0.join("XXX.wav");
+        tagged_audio(&original, "录音室", 1);
+        let pool = database().await;
+        import(&pool, &folder.0).await;
+        let before = store::list(&pool).await.unwrap();
+        let copy = folder.0.join("XXX (1).wav");
+        std::fs::copy(&original, &copy).unwrap();
+        let scan = import(&pool, &folder.0).await;
+        assert_eq!(
+            (scan.added_count, scan.updated_count, scan.duplicate_count),
+            (0, 0, 2)
+        );
+        let after = store::list(&pool).await.unwrap();
+        assert_eq!(after.tracks.len(), 1);
+        assert_eq!(after.tracks[0].id, before.tracks[0].id);
+        assert_eq!(
+            after.tracks[0].canonical_path,
+            before.tracks[0].canonical_path
+        );
+        assert_eq!(after.roots[0].track_count, 1);
+        assert_eq!(
+            std::fs::read(&original).unwrap(),
+            std::fs::read(&copy).unwrap()
+        );
+        let other = Folder::new();
+        std::fs::copy(&original, other.0.join("elsewhere.wav")).unwrap();
+        let outside = import(&pool, &other.0).await;
+        assert_eq!((outside.added_count, outside.duplicate_count), (0, 1));
+        assert_eq!(store::list(&pool).await.unwrap().tracks.len(), 1);
+        let links: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM music_library_membership")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(links.0, 1);
+    });
+}
+
+#[test]
+fn first_import_deduplicates_same_batch_and_preserves_distinct_albums_and_exact_durations() {
+    tauri::async_runtime::block_on(async {
+        let folder = Folder::new();
+        tagged_audio(&folder.0.join("original.wav"), "录音室", 1);
+        std::fs::copy(
+            folder.0.join("original.wav"),
+            folder.0.join("original (1).wav"),
+        )
+        .unwrap();
+        tagged_audio(&folder.0.join("live-album.wav"), "Live 专辑", 1);
+        tagged_audio(&folder.0.join("long-version.wav"), "录音室", 2);
+        let pool = database().await;
+        let result = import(&pool, &folder.0).await;
+        assert_eq!(
+            (
+                result.track_count,
+                result.added_count,
+                result.duplicate_count
+            ),
+            (4, 3, 1)
+        );
+        let snapshot = store::list(&pool).await.unwrap();
+        assert_eq!(snapshot.tracks.len(), 3);
+        assert!(snapshot
+            .tracks
+            .iter()
+            .any(|track| track.album.as_deref() == Some("Live 专辑")));
+        assert!(snapshot
+            .tracks
+            .iter()
+            .any(|track| track.duration_ms == Some(2000)));
+        // Even a 1 ms difference must coexist under the exact-match rule.
+        tagged_audio(&folder.0.join("one-ms.wav"), "录音室", 1);
+        let mut preview = staged(&folder.0);
+        preview
+            .candidates
+            .iter_mut()
+            .find(|candidate| candidate.canonical_path.ends_with("one-ms.wav"))
+            .unwrap()
+            .duration_ms = Some(1001);
+        let tasks = ScanTasks::default();
+        let registration = tasks.begin("main", "exact").unwrap();
+        let result = store::import(&pool, &preview, &registration, |_| Ok(())).await;
+        assert_eq!(registration.finish(result).unwrap().added_count, 1);
+        assert_eq!(store::list(&pool).await.unwrap().tracks.len(), 4);
+    });
+}
+
+#[test]
+fn renamed_copy_of_manually_edited_original_uses_scanned_tags_without_overwriting_edit() {
+    tauri::async_runtime::block_on(async {
+        let folder = Folder::new();
+        let original = folder.0.join("XXX.wav");
+        tagged_audio(&original, "录音室", 1);
+        let pool = database().await;
+        import(&pool, &folder.0).await;
+        let id = store::list(&pool).await.unwrap().tracks.remove(0).id;
+        store::update_metadata(&pool, &id, edited()).await.unwrap();
+        std::fs::copy(&original, folder.0.join("XXX (1).wav")).unwrap();
+        let result = import(&pool, &folder.0).await;
+        assert_eq!((result.added_count, result.duplicate_count), (0, 2));
+        let tracks = store::list(&pool).await.unwrap().tracks;
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].id, id);
+        assert_eq!(tracks[0].title, "人工标题");
+        assert_eq!(tracks[0].artists, ["歌手 A", "歌手 B"]);
+        assert_eq!(tracks[0].album.as_deref(), Some("新专辑"));
+    });
+}
+
+#[test]
+fn missing_original_does_not_block_importing_its_only_surviving_copy() {
+    tauri::async_runtime::block_on(async {
+        let folder = Folder::new();
+        let original = folder.0.join("XXX.wav");
+        tagged_audio(&original, "录音室", 1);
+        let pool = database().await;
+        import(&pool, &folder.0).await;
+        std::fs::rename(&original, folder.0.join("XXX (1).wav")).unwrap();
+        let result = import(&pool, &folder.0).await;
+        assert_eq!((result.added_count, result.duplicate_count), (1, 0));
+        let tracks = store::list(&pool).await.unwrap().tracks;
+        assert_eq!(
+            tracks
+                .iter()
+                .filter(|track| track.availability == "available")
+                .count(),
+            1
+        );
+        assert_eq!(
+            tracks
+                .iter()
+                .filter(|track| track.availability == "missing")
+                .count(),
+            1
+        );
+    });
+}
+
+#[test]
+fn metadata_dedup_keeps_progress_cancel_and_failure_atomic() {
+    tauri::async_runtime::block_on(async {
+        let folder = Folder::new();
+        let original = folder.0.join("XXX.wav");
+        tagged_audio(&original, "录音室", 1);
+        let pool = database().await;
+        import(&pool, &folder.0).await;
+        std::fs::copy(&original, folder.0.join("XXX (1).wav")).unwrap();
+        let before = serde_json::to_string(&store::list(&pool).await.unwrap()).unwrap();
+        for cancel in [false, true] {
+            let tasks = ScanTasks::default();
+            let registration = tasks.begin("main", "skip-cancel").unwrap();
+            let mut calls = 0;
+            let result = store::import(&pool, &staged(&folder.0), &registration, |_| {
+                calls += 1;
+                if cancel {
+                    tasks.cancel("main", "skip-cancel")?;
+                    Ok(())
+                } else {
+                    Err("[storage] injected skipped-copy failure".into())
+                }
+            })
+            .await;
+            assert!(registration.finish(result).is_err());
+            assert_eq!(calls, 1);
+            assert_eq!(
+                serde_json::to_string(&store::list(&pool).await.unwrap()).unwrap(),
+                before
+            );
+        }
+    });
+}
+
 fn edited() -> store::MetadataInput {
     store::MetadataInput {
         title: "  人工标题  ".into(),
