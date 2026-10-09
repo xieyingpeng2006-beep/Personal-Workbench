@@ -74,7 +74,7 @@ try {
         await wait("document.querySelector('.music-drawer')?.getAnimations().every(animation=>animation.playState==='finished')");
         const geometry = await evaluate(`(()=>{const s=window.__wbLayoutSmoke;s.guard();const drawer=document.querySelector('.music-drawer'),bar=document.querySelector('.mp-bar'),rail=document.querySelector('.primary-rail'),d=drawer.getBoundingClientRect(),b=bar.getBoundingClientRect();return {clearance:b.top-d.bottom,drawerRadius:getComputedStyle(drawer).borderRadius,railRadius:getComputedStyle(rail).borderRadius,barRadius:getComputedStyle(bar).borderRadius,barHeight:b.height,measured:Number.parseInt(document.querySelector('.mp-mask').style.getPropertyValue('--music-bar-height')),same:s.audio===s.player.audio,position:s.audio.currentTime,paused:s.audio.paused,overflow:document.documentElement.scrollWidth>innerWidth};})()`);
         assert(geometry.clearance >= 9, JSON.stringify({width,height,theme,...geometry}));
-        assert.equal(geometry.drawerRadius, geometry.railRadius); assert.equal(geometry.drawerRadius, geometry.barRadius);
+        assert.equal(geometry.drawerRadius, geometry.railRadius); assert.equal(geometry.barRadius, "999px");
         assert.equal(geometry.measured, Math.ceil(geometry.barHeight)); assert.equal(geometry.same, true); assert.equal(geometry.position, 12); assert.equal(geometry.paused, true);
         assert.equal(geometry.overflow, false);
         if (output) { const screenshot = await send("Page.captureScreenshot", { format:"png" }); await writeFile(path.join(output,`layout-${width}-${theme}.png`),Buffer.from(screenshot.data,"base64")); }
@@ -91,7 +91,7 @@ try {
     await evaluate("window.__wbLayoutSmoke.guard();document.querySelector('.mp-close').click();true");
     await wait("!!document.querySelector('.player-dock')");
     assert.equal(await evaluate("window.__wbLayoutSmoke.audio===window.__wbLayoutSmoke.player.audio&&window.__wbLayoutSmoke.audio.currentTime===12&&window.__wbLayoutSmoke.audio.paused"),true);
-    console.log("PASS: native six-entry hierarchy, pencil, 24px surfaces, measured drawer clearance at 960/1280/1600, light/dark, pure fullscreen, one Audio, paused seek and global dock.");
+    console.log("PASS: native six-entry hierarchy, pencil, 24px drawers and capsule controls, measured drawer clearance at 960/1280/1600, light/dark, pure fullscreen, one Audio, paused seek and global dock.");
   }
 } finally {
   if (mode !== "read") {

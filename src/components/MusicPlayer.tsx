@@ -57,7 +57,8 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
   const dockHeight = useMeasuredHeight(dock, !props.open && !!song);
   useEffect(() => {
     if (props.open || !song) return;
-    document.documentElement.style.setProperty("--wb-player-dock-height", `${dockHeight + 32}px`);
+    // Reserve the measured capsule plus its 40px bottom gap and 16px content clearance.
+    document.documentElement.style.setProperty("--wb-player-dock-height", `${dockHeight + 56}px`);
     return () => { document.documentElement.style.removeProperty("--wb-player-dock-height"); };
   }, [props.open, !!song, dockHeight]);
 
@@ -241,7 +242,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
             onKeyDown={(e) => { if (e.key === "Enter") doSearch(); }} />
           <button className="mp-go" onClick={doSearch} disabled={searching}>{searching ? "…" : "搜"}</button>
         </div>}
-        <button className={"mp-tab" + (lyricsMode ? " cookie-on" : "")} title="软件全屏（点歌词行可跳进度，Esc 退出）"
+        <button className={"mp-tab mp-full-toggle" + (lyricsMode ? " cookie-on" : "")} title="软件全屏（点歌词行可跳进度，Esc 退出）"
           onClick={toggleFull}>{lyricsMode ? "退出全屏" : "全屏"}</button>
         <button className="mp-close" aria-label="收起播放器" onClick={closePlayer}><Icon name="close" size={18} /></button>
       </div>

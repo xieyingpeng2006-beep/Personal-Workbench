@@ -31,8 +31,17 @@ const page = await context.newPage(), errors = [];
 page.on("pageerror", error => errors.push(error.message));
 const output = process.env.WB_LAYOUT_OUTPUT_DIR;
 if (output) await mkdir(output, { recursive:true });
+const assertGlass = async selector => {
+  const surface = await page.locator(selector).evaluate(node => {
+    const style=getComputedStyle(node);
+    return {background:style.backgroundColor,image:style.backgroundImage,filter:style.backdropFilter,shadow:style.boxShadow};
+  });
+  assert.equal(surface.background,"rgba(255, 255, 255, 0.07)"); assert.equal(surface.image,"none");
+  assert(surface.filter.includes("blur(30px)")&&surface.filter.includes("saturate(1.8)"),JSON.stringify(surface));
+  assert(surface.shadow.includes("inset")&&surface.shadow.includes("50px"),JSON.stringify(surface));
+};
 try {
-  await page.goto("http://localhost:1420");
+  await page.goto(process.env.WB_LAYOUT_URL || "http://localhost:1420");
   const rail = page.getByRole("navigation", { name:"主入口" });
   await rail.waitFor();
   assert.deepEqual(await rail.locator("button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label"))), ["工作台","常用应用","应用","Agent","设置","音乐播放器"]);
@@ -60,6 +69,7 @@ try {
   await page.waitForFunction(() => window.__wbBrowserLayout.audio.readyState === 4);
   // Seeking before loadedmetadata can be reset by a real browser; begin assertions after media settles.
   await page.evaluate(() => window.__wbBrowserLayout.player.seek(12));
+  await assertGlass(".mp-mask>.mp-bar");
   for (const [width,height] of [[1280,840],[960,640],[1600,900],[650,740],[400,800]]) {
     await page.setViewportSize({width,height});
     for (const theme of ["light","dark"]) {
@@ -68,10 +78,11 @@ try {
       const geometry = await page.evaluate(() => {
         const drawer=document.querySelector(".music-drawer"), bar=document.querySelector(".mp-bar"), rail=document.querySelector(".primary-rail");
         const d=drawer.getBoundingClientRect(), b=bar.getBoundingClientRect();
-        return {clearance:b.top-d.bottom,drawerBottom:d.bottom,barTop:b.top,drawerRadius:getComputedStyle(drawer).borderRadius,railRadius:getComputedStyle(rail).borderRadius,barRadius:getComputedStyle(bar).borderRadius,barHeight:b.height,measured:parseInt(document.querySelector(".mp-mask").style.getPropertyValue("--music-bar-height")),same:window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio,position:window.__wbBrowserLayout.audio.currentTime,paused:window.__wbBrowserLayout.audio.paused,overflow:document.documentElement.scrollWidth>innerWidth};
+        return {clearance:b.top-d.bottom,drawerBottom:d.bottom,barTop:b.top,barWidth:b.width,barCenter:(b.left+b.right)/2,bottom:innerHeight-b.bottom,drawerRadius:getComputedStyle(drawer).borderRadius,railRadius:getComputedStyle(rail).borderRadius,barRadius:getComputedStyle(bar).borderRadius,barHeight:b.height,measured:parseInt(document.querySelector(".mp-mask").style.getPropertyValue("--music-bar-height")),same:window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio,position:window.__wbBrowserLayout.audio.currentTime,paused:window.__wbBrowserLayout.audio.paused,overflow:document.documentElement.scrollWidth>innerWidth};
       });
       assert(geometry.clearance>=9, JSON.stringify({width,height,theme,...geometry}));
-      assert.equal(geometry.drawerRadius,"24px"); assert.equal(geometry.drawerRadius,geometry.railRadius); assert.equal(geometry.drawerRadius,geometry.barRadius);
+      assert.equal(geometry.drawerRadius,"24px"); assert.equal(geometry.drawerRadius,geometry.railRadius); assert.equal(geometry.barRadius,"999px");
+      assert(geometry.barWidth<=760); assert(Math.abs(geometry.barCenter-width/2)<=1); assert(Math.abs(geometry.bottom-40)<=1);
       assert.equal(geometry.measured,Math.ceil(geometry.barHeight)); assert.equal(geometry.same,true); assert.equal(geometry.position,12); assert.equal(geometry.paused,true);
       if (geometry.overflow) console.log(await page.evaluate(() => [...document.querySelectorAll('body *')].filter(node=>node.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(node=>({tag:node.tagName,cls:node.className,right:node.getBoundingClientRect().right}))));
       assert.equal(geometry.overflow,false,JSON.stringify({width,height,theme,...geometry}));
@@ -84,14 +95,75 @@ try {
   await page.setViewportSize({width:1600,height:900});
   await page.getByRole("button",{name:"全屏",exact:true}).click();
   assert(await page.locator(".mp-mask.mp-pure").count()); assert.equal(await page.locator(".mp-pure .mp-tabs").isVisible(),false);
+  await assertGlass(".mp-mask>.mp-bar");
+  await page.evaluate(() => {
+    const {player} = window.__wbBrowserLayout;
+    player.lyrics = "[00:00]远处的灯亮起来\n[00:06]脚步落在晚风里\n[00:10]我们沿着漫长的海岸走过四季把那些未曾说出口的思念交给晚风直到远方的灯火再次亮起\n[00:20]AnUnbrokenEnglishLyricWithNoSpaces".concat("AndAnotherLongWord".repeat(8));
+    player.emit();
+  });
+  for (const [width,height] of [[960,640],[1280,840],[1707,890],[1920,1080],[650,740],[400,800]]) {
+    await page.setViewportSize({width,height});
+    for (const theme of ["light","dark"]) {
+      await page.evaluate(value => { document.documentElement.dataset.theme=value; },theme);
+      for (const withDrawer of (width >= 960 ? [false,true] : [false])) {
+        if(withDrawer) await page.getByTitle("列表",{exact:true}).click();
+        // Include both enlarged Chinese lines and unbroken English text in clipping checks.
+        for(const position of [12,22]) {
+          await page.evaluate(value => window.__wbBrowserLayout.player.seek(value), position);
+          await page.waitForTimeout(350);
+          const geometry = await page.evaluate(() => {
+            const stage=document.querySelector(".music-stage"), copy=document.querySelector(".mp-full-copy"), box=copy.querySelector(".mp-lyric"), line=box.querySelector(".mp-line.on"), bar=document.querySelector(".mp-bar"), drawer=document.querySelector(".music-drawer");
+            const s=stage.getBoundingClientRect(), c=copy.getBoundingClientRect(), b=bar.getBoundingClientRect(), l=box.getBoundingClientRect(), d=drawer?.getBoundingClientRect();
+            const range=document.createRange(); range.selectNodeContents(line);
+            const rects=[...range.getClientRects()];
+            return {barWidth:b.width,barCenter:(b.left+b.right)/2,bottom:innerHeight-b.bottom,radius:getComputedStyle(bar).borderRadius,shadow:getComputedStyle(bar).boxShadow,copyWidth:c.width,copyInside:c.left>=s.left&&c.right<=s.right+1,textCentered:getComputedStyle(box).textAlign==="center",textFits:rects.every(r=>r.left>=l.left&&r.right<=l.right),wrapped:rects.length>1,lineHeight:line.getBoundingClientRect().height,textHeight:Math.max(...rects.map(r=>r.bottom))-Math.min(...rects.map(r=>r.top)),horizontalOverflow:box.scrollWidth>box.clientWidth+1,stageOverflow:stage.scrollWidth>stage.clientWidth+1,drawerClearance:d?b.top-d.bottom:null,drawerOverlap:d?s.right>d.left:null,same:window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio,position:window.__wbBrowserLayout.audio.currentTime,paused:window.__wbBrowserLayout.audio.paused};
+          });
+          const evidence=JSON.stringify({width,height,theme,withDrawer,position,...geometry});
+          assert(geometry.barWidth<=760&&geometry.barWidth<width-31,evidence);
+          assert(Math.abs(geometry.barCenter-width/2)<=1,evidence); assert(Math.abs(geometry.bottom-40)<=1,evidence);
+          assert.equal(geometry.radius,"999px",evidence); assert.notEqual(geometry.shadow,"none",evidence);
+          assert(geometry.copyWidth<=720&&geometry.copyInside,evidence); assert(geometry.textCentered&&geometry.textFits,evidence);
+          assert(geometry.wrapped&&geometry.lineHeight>=geometry.textHeight,evidence);
+          assert(!geometry.horizontalOverflow&&!geometry.stageOverflow,evidence);
+          if(withDrawer) assert(geometry.drawerClearance>=10&&!geometry.drawerOverlap,evidence);
+          assert(geometry.same&&geometry.position===position&&geometry.paused,evidence);
+        }
+        if(output&&theme==="dark") await page.screenshot({path:path.join(output,`fullscreen-${width}-${withDrawer?"drawer":"closed"}.png`)});
+        if(withDrawer) await page.getByLabel("关闭抽屉",{exact:true}).click();
+      }
+    }
+  }
+  await page.evaluate(() => window.__wbBrowserLayout.player.seek(12));
+  await page.setViewportSize({width:1600,height:900});
   if(output) await page.screenshot({path:path.join(output,"browser-fullscreen.png")});
   await page.getByRole("button",{name:"退出全屏",exact:true}).click();
   await page.getByLabel("收起播放器",{exact:true}).click();
   assert(await page.locator(".player-dock").isVisible());
+  for(const [width,height] of [[1600,900],[960,640],[400,800]]) {
+    await page.setViewportSize({width,height});
+    await page.waitForTimeout(50);
+    const geometry=await page.evaluate(() => {
+      const dock=document.querySelector(".player-dock"), d=dock.getBoundingClientRect(), sidebar=document.querySelector(".sidebar-shell").getBoundingClientRect();
+      return {width:d.width,center:(d.left+d.right)/2,bottom:innerHeight-d.bottom,radius:getComputedStyle(dock).borderRadius,clearance:d.top-sidebar.bottom,reserved:parseInt(document.documentElement.style.getPropertyValue("--wb-player-dock-height")),height:d.height,overflow:document.documentElement.scrollWidth>innerWidth};
+    });
+    assert(geometry.width<=760&&Math.abs(geometry.center-width/2)<=1&&Math.abs(geometry.bottom-40)<=1,JSON.stringify(geometry));
+    assert.equal(geometry.radius,"999px"); assert(geometry.clearance>=15); assert.equal(geometry.reserved,Math.ceil(geometry.height)+56); assert.equal(geometry.overflow,false);
+  }
+  await page.setViewportSize({width:1600,height:900});
+  for(const theme of ["light","dark"]) {
+    await page.evaluate(value => { document.documentElement.dataset.theme=value; },theme);
+    await assertGlass(".player-dock");
+    const timeColor=await page.locator(".player-dock .mp-time").first().evaluate(node => getComputedStyle(node).color);
+    if(theme==="light") {
+      const channels=timeColor.match(/[\d.]+/g).slice(0,3).map(Number);
+      assert(channels.length===3&&channels.every(channel=>channel<100),`Light glass needs dark readable text: ${timeColor}`);
+    }
+    if(output) await page.screenshot({path:path.join(output,`browser-dock-${theme}.png`)});
+  }
   if(output) await page.screenshot({path:path.join(output,"browser-dock.png")});
   await page.getByTitle("打开正在播放").click();
   assert(await page.locator(".mp-mask:not(.hidden)").isVisible());
   assert.equal(await page.evaluate(()=>window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio&&window.__wbBrowserLayout.audio.currentTime===12),true);
   assert.deepEqual(errors,[]);
-  console.log("PASS: isolated real-browser IPC-mocked layout, hierarchy/pencil/reorder, 400/650/960/1280/1600px light/dark drawers and measured clearance, fullscreen, one real Audio, seek, close/reopen dock.");
+  console.log("PASS: isolated real-browser IPC-mocked hierarchy/pencil/reorder; normal/fullscreen/dock clear glass, 30px blur, inset highlight and 50px soft shadow; centered 760px capsules with 40px bottom gap; light/dark 400-1920px; long Chinese/English highlight bounds; drawers and measured clearance; one real Audio, seek, close/reopen.");
 } finally { await browser.close(); }
