@@ -13,10 +13,10 @@ export function AppsManagerDialog({ open, applications, showToast, onClose }: {
   return <>
       {open && (
         <div className="modal-mask show" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-          <div className="modal">
+          <div className="modal" role="dialog" aria-modal="true" aria-label="管理应用">
             <h3>管理应用</h3>
             <div className="apps-manage-list">
-              {apps.map((a) => (
+              {apps.map((a, index) => (
                 <div className="item" key={a.id}>
                   {editApp && editApp.id === a.id ? (
                     <div className="item-main" style={{ width: "100%" }}>
@@ -41,7 +41,9 @@ export function AppsManagerDialog({ open, applications, showToast, onClose }: {
                         <div className="item-sub"><Tag cls="tag-soft">{a.category}</Tag><span style={{ opacity: 0.7 }}>{a.target}</span></div>
                       </div>
                       <button className={"icon-btn" + (a.star ? " starred" : "")} onClick={() => { applications.toggleStar(a.id); }} title={a.star ? "取消常用" : "设为常用（侧边栏常用应用）"}><Icon name="star" size={17} /></button>
-                      <button className="icon-btn" onClick={() => setEditApp({ id: a.id, name: a.name, category: a.category, target: a.target, note: a.note || "" })} title="编辑"><Icon name="edit" size={18} /></button>
+                      <button className="icon-btn" disabled={index === 0} aria-label={`上移${a.name}`} title="上移" onClick={() => applications.move(a.id, -1)}><span aria-hidden="true">↑</span></button>
+                      <button className="icon-btn" disabled={index === apps.length - 1} aria-label={`下移${a.name}`} title="下移" onClick={() => applications.move(a.id, 1)}><span aria-hidden="true">↓</span></button>
+                      <button className="icon-btn" onClick={() => setEditApp({ ...a, note: a.note || "" })} title="编辑"><Icon name="edit" size={18} /></button>
                       <button className="icon-btn danger" onClick={() => { applications.remove(a.id); }}><Icon name="trash" size={18} /></button>
                     </>
                   )}

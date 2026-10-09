@@ -15,9 +15,16 @@ export function useApps(showToast: (message: string) => void) {
   const update = useCallback((app: AppEntry) => change((list) => list.map((item) => item.id === app.id ? app : item)), [change]);
   const remove = useCallback((id: string) => change((list) => list.filter((item) => item.id !== id)), [change]);
   const toggleStar = useCallback((id: string) => change((list) => list.map((item) => item.id === id ? { ...item, star: !item.star } : item)), [change]);
+  const move = useCallback((id: string, direction: -1 | 1) => change(list => {
+    const index = list.findIndex(item => item.id === id), nextIndex = index + direction;
+    if (index < 0 || nextIndex < 0 || nextIndex >= list.length) return list;
+    const next = [...list];
+    [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
+    return next;
+  }), [change]);
   const launch = useCallback((app: AppEntry) => {
     void invoke("launch_app", { target: app.target, localName: app.name }).catch((error) => showToast("启动失败：" + String(error)));
   }, [showToast]);
-  return { apps, add, update, remove, toggleStar, launch };
+  return { apps, add, update, remove, toggleStar, move, launch };
 }
 export type AppsController = ReturnType<typeof useApps>;

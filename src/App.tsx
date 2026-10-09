@@ -24,7 +24,10 @@ import { useAppDialogs } from "./hooks/useAppDialogs";
 import { Sidebar } from "./components/navigation/Sidebar";
 import { AppDialogs } from "./components/AppDialogs";
 import { useSystemControls } from "./hooks/useSystemControls";
+import { usePlayerValue } from "./hooks/usePlayerValue";
+import { player } from "./lib/player";
 import "./App.css";
+import "./styles/ui.css";
 
 export default function App() {
   const {
@@ -42,6 +45,7 @@ export default function App() {
   const dialogs = useAppDialogs(state, setView);
   const { openModal } = dialogs;
   const [musicPlayerOpen, setMusicPlayerOpen] = useState(false);
+  const hasDock = usePlayerValue(() => !!player.song) && !musicPlayerOpen;
   useReminders(state);
   const [locked, setLocked] = useState<boolean>(() => {
     const c = getLockConfig();
@@ -104,7 +108,7 @@ export default function App() {
   if (locked) return <LockScreen onUnlock={() => setLocked(false)} />;
 
   return (
-    <div className={"app-shell" + (agentOpen && view !== "agent" ? " agent-open" : "")}>
+    <div className={"app-shell" + (navigation.auxiliaryOpen ? " auxiliary-open" : "") + (hasDock ? " player-docked" : "") + (agentOpen && view !== "agent" ? " agent-open" : "")}>
       <Sidebar navigation={navigation} applications={applications} onManageApps={() => dialogs.setAppsManage(true)} onOpenPlayer={() => setMusicPlayerOpen(true)} />
 
       <main className="main">
@@ -161,7 +165,7 @@ export default function App() {
         </aside>
       )}
 
-      <MusicPlayer open={musicPlayerOpen} onClose={() => setMusicPlayerOpen(false)} showToast={showToast} />
+      <MusicPlayer open={musicPlayerOpen} onClose={() => setMusicPlayerOpen(false)} onOpen={() => setMusicPlayerOpen(true)} showToast={showToast} />
 
       <AppDialogs dialogs={dialogs} applications={applications} state={state} showToast={showToast}
         onSave={async (type, id, obj) => { await (id ? updateRecord(type, id, obj) : createRecord(type, obj)); }} />

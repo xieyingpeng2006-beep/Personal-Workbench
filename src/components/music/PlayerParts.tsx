@@ -17,7 +17,7 @@ export const MusicProgress = memo(function MusicProgress() {
   </>;
 });
 
-export const MusicControls = memo(function MusicControls({ onToggleList }: { onToggleList: () => void }) {
+export const MusicControls = memo(function MusicControls({ onToggleList }: { onToggleList: (trigger?: HTMLButtonElement) => void }) {
   const playing = usePlayerValue(() => player.playing);
   const mode = usePlayerValue(() => player.mode);
   const volume = usePlayerValue(() => player.volume);
@@ -25,7 +25,7 @@ export const MusicControls = memo(function MusicControls({ onToggleList }: { onT
   const p = { playing, mode, volume };
   return (
         <div className="mp-ctrl">
-          <button title="列表" onClick={onToggleList}><Icon name="plan" size={17} /></button>
+          <button title="列表" onClick={event => onToggleList(event.currentTarget)}><Icon name="plan" size={17} /></button>
           <button title="上一首" onClick={() => player.prev()}><Icon name="arrow-l" size={18} /></button>
           <button className="mp-play" title="播放/暂停" aria-busy={loading} onClick={() => player.toggle()}>
             <Icon name={p.playing ? "pause" : "play"} size={22} />
@@ -95,11 +95,13 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
               <CoverImage url={coverUrl} identity={`${song?.source}:${song?.id}`} />
               <div className="mp-disc-center" />
             </div>
-            <div className="mp-song-name">{song ? song.name : ""}</div>
-            <div className="mp-song-artist">{song ? song.artist : ""}</div>
-            {song && <span className="mp-source-label" aria-label="当前播放音源">{sourceLabel}</span>}
           </div>
-          <MusicLyrics full />
+          <div className="mp-full-copy">
+            <div className="mp-song-name">{song ? song.name : "还没有播放歌曲"}</div>
+            <div className="mp-song-artist">{song ? `${song.artist}${song.album ? " · " + song.album : ""}` : ""}</div>
+            {song && <span className="mp-source-label" aria-label="当前播放音源">{sourceLabel}</span>}
+            <MusicLyrics full />
+          </div>
         </div>
       ) : (
         <div className="mp-main">
@@ -125,7 +127,7 @@ export const MusicError = memo(function MusicError() {
   return <>{error && <div className="mp-error">⚠ {error}</div>}{coverError && <div className="mp-lyric-hint">{coverError}</div>}</>;
 });
 
-export const MusicQueue = memo(function MusicQueue({ open, onClose, source }: { open: boolean; onClose: () => void; source?: SourceId }) {
+export const MusicQueue = memo(function MusicQueue({ open, onClose, source, embedded = false }: { open: boolean; onClose: () => void; source?: SourceId; embedded?: boolean }) {
   const queue = usePlayerValue(() => source ? player.queueFor(source) : player.queue);
   const index = usePlayerValue(() => source ? player.playingIndexFor(source) : player.index);
   const selected = source ?? player.queueSource;
@@ -133,10 +135,10 @@ export const MusicQueue = memo(function MusicQueue({ open, onClose, source }: { 
   const p = { queue, index };
   return <>
       {open && (
-        <div className="mp-list">
+        <div className={"mp-list" + (embedded ? " mp-list-embedded" : "")}>
           <div className="mp-list-head"><span>{label} · 播放队列（{p.queue.length}）</span>
             <button onClick={() => player.clearQueue(selected)} aria-label={`清空${label}队列`}>清空</button>
-            <button onClick={() => onClose()}><Icon name="close" size={14} /></button></div>
+            {!embedded && <button onClick={() => onClose()}><Icon name="close" size={14} /></button>}</div>
           <div className="mp-list-body">
             {p.queue.map((s, i) => (
               <div key={i} className={"mp-list-item" + (i === p.index ? " on" : "")} onDoubleClick={() => player.playAt(i, false, selected)}>

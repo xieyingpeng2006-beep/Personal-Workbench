@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { player, Song } from "../lib/player";
 import { RequestCancelled, RequestScope } from "../lib/requests";
@@ -11,6 +11,8 @@ import { usePlayerValue } from "../hooks/usePlayerValue";
 import { usePlayerKeyboard } from "../hooks/usePlayerKeyboard";
 import { MusicControls, MusicError, MusicProgress, MusicQueue, MusicSong } from "./music/PlayerParts";
 import { LocalLibrary } from "./music/LocalLibrary";
+import { MusicDrawer } from "./music/MusicDrawer";
+import { useMeasuredHeight } from "../hooks/useMeasuredHeight";
 
 const SOURCES = [
   { key: "netease", label: "网易云" },
@@ -21,8 +23,9 @@ const SOURCES = [
 interface SearchState { kw: string; results: Song[]; searchErr: string; showResults: boolean; resultKeyword: string }
 const emptySearch = (): SearchState => ({ kw: "", results: [], searchErr: "", showResults: false, resultKeyword: "" });
 
-export function MusicPlayer(props: { open: boolean; onClose: () => void; showToast?: (message: string) => void }) {
+export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?: () => void; showToast?: (message: string) => void }) {
   const root = useRef<HTMLDivElement | null>(null);
+  const bar = useRef<HTMLDivElement | null>(null), dock = useRef<HTMLDivElement | null>(null);
   usePlayerKeyboard(props.open, root);
   const song = usePlayerValue(() => player.displaySong);
   const [source, setSource] = useState<SourceId>("netease");
@@ -34,15 +37,29 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
   const setSearchErr = (searchErr: string) => updateSearch({ searchErr });
   const setShowResults = (showResults: boolean) => updateSearch({ showResults });
   const [searching, setSearching] = useState(false);
-  const [showList, setShowList] = useState(false);
+  const [drawer, setDrawer] = useState<"queue" | "playlists" | null>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const showList = drawer === "queue", showPls = drawer === "playlists";
+  const setShowList = (open: boolean) => setDrawer(previous => open ? "queue" : previous === "queue" ? null : previous);
+  const setShowPls = (open: boolean) => setDrawer(previous => open ? "playlists" : previous === "playlists" ? null : previous);
+  const openDrawer = (kind: "queue" | "playlists", trigger?: HTMLElement) => {
+    returnFocus.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setDrawer(previous => previous === kind ? null : kind);
+  };
   const [showCookie, setShowCookie] = useState(false);
   const [cookieNetease, setCookieNetease] = useState(false);
   const [cookieKugou, setCookieKugou] = useState(false);
   const [cookieInputs, setCookieInputs] = useState({ netease: "", kugou: "" });
   const [lyricsMode, setLyricsMode] = useState(false);
-  const [showPls, setShowPls] = useState(false);
   const [pls, setPls] = useState<{ id: string; name: string; trackCount: number }[] | null>(null);
   const [plsErr, setPlsErr] = useState("");
+  const barHeight = useMeasuredHeight(bar, props.open);
+  const dockHeight = useMeasuredHeight(dock, !props.open && !!song);
+  useEffect(() => {
+    if (props.open || !song) return;
+    document.documentElement.style.setProperty("--wb-player-dock-height", `${dockHeight + 32}px`);
+    return () => { document.documentElement.style.removeProperty("--wb-player-dock-height"); };
+  }, [props.open, !!song, dockHeight]);
 
   const searchRequests = useRef(new RequestScope());
   const playlistRequests = useRef(new RequestScope());
@@ -121,7 +138,8 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
 
   const playResults = (i: number) => { player.setQueue(results, i); setShowResults(false); };
 
-  const loadPls = async () => {
+  const loadPls = async (trigger?: HTMLElement) => {
+    if (drawer !== "playlists") returnFocus.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     searchRequests.current.cancel(); setSearching(false);
     const requestId = playlistRequests.current.start();
     setShowPls(true); setShowResults(false); setShowList(false); setPlsErr(""); setPls(null);
@@ -151,17 +169,34 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
       if (!next && document.fullscreenElement) await document.exitFullscreen();
     } catch { /* 用户拒绝或环境不支持时仅切布局 */ }
   };
+  useEffect(() => {
+    const sync = () => { if (!document.fullscreenElement) setLyricsMode(false); };
+    document.addEventListener("fullscreenchange", sync);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented && !drawer
+        && !document.querySelector('[aria-modal="true"]')) setLyricsMode(false);
+    };
+    window.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("fullscreenchange", sync); window.removeEventListener("keydown", escape); };
+  }, [drawer]);
   const closePlayer = async () => {
     if (lyricsMode) {
       setLyricsMode(false);
       try { if (document.fullscreenElement) await document.exitFullscreen(); } catch { /* ignore */ }
     }
     searchRequests.current.cancel(); playlistRequests.current.cancel();
+    setDrawer(null); setShowCookie(false);
     props.onClose();
   };
 
-  return createPortal(
-    <div ref={root} className={"mp-mask" + (props.open ? "" : " hidden")}>
+  return createPortal(<>
+    {!props.open && song && <div ref={dock} className="player-dock island-surface" aria-label="全局播放控制">
+      <button className="player-dock-song" onClick={props.onOpen} title="打开正在播放"><strong>{song.name}</strong><span>{song.artist}</span></button>
+      <div className="player-dock-progress"><MusicProgress /></div>
+      <MusicControls onToggleList={trigger => { props.onOpen?.(); openDrawer("queue", trigger); }} />
+    </div>}
+    <div ref={root} className={"mp-mask" + (lyricsMode ? " mp-pure" : "") + (drawer ? " mp-with-drawer" : "") + (props.open ? "" : " hidden")}
+      style={{ "--music-bar-height": `${barHeight}px` } as CSSProperties}>
       {lyricsMode && song?.pic && (
         <div className="mp-bg" style={{ backgroundImage: `url(${song.pic})` }} />
       )}
@@ -172,7 +207,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
           {SOURCES.map((s) => (
             <button key={s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => setSource(sourceId(s.key))}>{s.label}</button>
           ))}
-          {cookieNetease && <button className="mp-tab" onClick={loadPls}>我的歌单</button>}
+          <button className="mp-tab" onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else { if (cookieNetease) void loadPls(event.currentTarget); else openDrawer("playlists", event.currentTarget); } }}>我的歌单</button>
           <button className={"mp-tab" + (cookieNetease ? " cookie-on" : "")} title="账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"
             onClick={() => setShowCookie((v) => !v)}>
             账号
@@ -207,11 +242,11 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
           <button className="mp-go" onClick={doSearch} disabled={searching}>{searching ? "…" : "搜"}</button>
         </div>}
         <button className={"mp-tab" + (lyricsMode ? " cookie-on" : "")} title="软件全屏（点歌词行可跳进度，Esc 退出）"
-          onClick={toggleFull}>全屏</button>
-        <button className="mp-close" onClick={closePlayer}><Icon name="close" size={18} /></button>
+          onClick={toggleFull}>{lyricsMode ? "退出全屏" : "全屏"}</button>
+        <button className="mp-close" aria-label="收起播放器" onClick={closePlayer}><Icon name="close" size={18} /></button>
       </div>
 
-      {showResults && (
+      {showResults && !lyricsMode && (
         <div className="mp-results">
           <div className="mp-results-head">
             <span>搜索结果{results.length ? `（${results.length}）` : ""}</span>
@@ -231,18 +266,23 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
         </div>
       )}
 
-      <MusicSong full={lyricsMode} />
+      <div className="music-stage"><MusicSong full={lyricsMode} /></div>
       <LocalLibrary active={props.open && source === "local" && !lyricsMode} showToast={props.showToast} />
       <MusicError />
-      <div className="mp-bar">
+      <div ref={bar} className="mp-bar island-surface">
         <MusicProgress />
-        <MusicControls onToggleList={() => { setShowList((v) => { const nv = !v; if (nv) { setShowPls(false); setShowResults(false); } return nv; }); }} />
+        <MusicControls onToggleList={trigger => { playlistRequests.current.cancel(); setShowResults(false); openDrawer("queue", trigger); }} />
+        <button className="mp-bar-playlists" onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else if (cookieNetease) void loadPls(event.currentTarget); else openDrawer("playlists", event.currentTarget); }}>歌单</button>
       </div>
 
-      {showPls && (
-        <div className="mp-results mp-pls-sheet">
-          <div className="mp-list-head">我的歌单<span className="mp-list-tools"><button onClick={loadPls} title="刷新歌单"><Icon name="refresh" size={13} /></button><button onClick={() => { playlistRequests.current.cancel(); setShowPls(false); }}><Icon name="close" size={14} /></button></span></div>
+      {drawer && <MusicDrawer title={showList ? "播放队列" : "我的歌单"} returnFocus={returnFocus.current}
+        onClose={() => { playlistRequests.current.cancel(); setDrawer(null); }}>
+      {showPls ? (
+        <div className="mp-pls-sheet">
+          <div className="mp-list-head">网易云歌单<span className="mp-list-tools">{cookieNetease && <button onClick={() => void loadPls()} title="刷新歌单"><Icon name="refresh" size={13} /></button>}</span></div>
           <div className="mp-list-body">
+            {!cookieNetease && <div className="mp-lyric-empty">配置网易云账号后可查看歌单</div>}
+            {cookieNetease && !pls && !plsErr && <div className="mp-lyric-empty">正在加载歌单…</div>}
             {plsErr && <div className="mp-lyric-empty">{plsErr}</div>}
             {pls && pls.map((x) => (
               <div className="mp-list-item" key={x.id} onClick={() => openPl(x.id)}>
@@ -253,9 +293,9 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
             {pls && !pls.length && <div className="mp-lyric-empty">账号下没有歌单</div>}
           </div>
         </div>
-      )}
-      <MusicQueue open={showList} onClose={() => setShowList(false)} source={source} />
-    </div>,
+      ) : <MusicQueue open={showList} onClose={() => setShowList(false)} source={source} embedded />}
+      </MusicDrawer>}
+    </div></>,
     document.body,
   );
 }
