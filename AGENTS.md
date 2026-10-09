@@ -187,7 +187,7 @@ src-tauri/（Rust 后端）
 - 本轮未实现正式导入事务、UUID 合并、完整标签解析、dialog、asset 配置/授权或管理 UI；保持网络取消、音乐 IPC、单例/HMR 与发布门禁。后续原子导入继续复用 SQL 插件 pool，不以当前只读骨架冒充已完成。
 - 保留前端 115/Rust 31 项；新增 Rust 17，当前 115/48。完整测试、两端构建、严格 Clippy 均通过，MSVC 既有提示保留。tauri dev 保持运行，实际数据库只读核验 V9 success=1/三表存在；人工 UI 验收待用户确认。本轮未提交或打包。详见 docs/P3_PLAN.md 与根目录 PROJECT_SUMMARY.md 7.5。
 
-## 十六、阶段二核心：原子曲库导入、受控 asset 与 UI（2026-10-08，待人工验收）
+## 十六、阶段二核心：原子曲库导入、受控 asset 与 UI（2026-10-08，核心已由用户确认，歌词续接见第十七节）
 
 - 第一阶段已验收，V9/只读骨架已提交为 f4e1e30。用户本轮明确授权继续完整事务导入、受控 asset 播放和管理 UI/音源队列隔离；此前暂停/只读限制为历史，按本节和 docs/P3_PLAN.md 最新状态续接。
 - library_import_folder 先后台扫描/Lofty 标签解析暂存和 stat/规范路径复核，再复用 SQL 插件 pool 在一个真实 transaction 合并 V9 目录/曲目/映射和缺失状态。path_key UPSERT 保留 UUID/added_at，重叠目录共享曲目；失败/提交前取消整批回滚，不提交 UI。ScanTasks.begin_commit 串行封闭取消窗口，提交开始后拒绝假取消；保持窗口/requestId 隔离及任务上限。
@@ -197,3 +197,25 @@ src-tauri/（Rust 后端）
 - netease/kugou/local 独立队列按 TrackRef.source 分组，标签决定队列显示与清空/删除目标，当前歌曲标音源。保持单 Audio、全局 HMR owner、媒体代际和暂停意图；本地同曲/暂停恢复不重新解析或重置 seek。不要通过页签切换 dispose 或新增播放器。
 - 保留原 115/48 测试并增加 14/18，当前前端 15 文件/129 项、Rust 66 项，完整 npm test/build、Cargo offline/locked 顺序 test/严格 Clippy/build 通过；既有 MSVC linker_messages 保留。覆盖真实 SQL 写入后的失败/取消回滚、磁盘 DB 重开、去重/重叠/失联恢复、歌词、asset Range/撤销与 UI 队列。
 - scripts/library-dev-smoke.mjs 用临时 WAV/LRC 在真实 tauri dev WebView2 验证导入、去重、失败/提前取消保持、中文空格路径播放/seek、歌词高亮/无歌词、单 Audio 暂停恢复、真实队列标签/分侧清空、撤销/重授权。仅清理自身条目与文件，账号不改；临时 localhost CDP 用于测试，保留当前 npm run tauri dev 窗口；检测到用户播放后停止界面操作，不为移除调试参数而打断播放，调试参数不写入项目配置。用户人工验收仍待完成，未提交本轮改动或生成安装包；未增加目录监听/路径迁移/自建本地歌单。
+
+## 十七、本地歌词后加文件与刷新修复（2026-10-08，待重新扫描人工验收）
+
+- 用户确认阶段二核心正常并提交0e03d03；LRC在导入后生成导致lyric_path为空，批准本轮修复。保留原library_lyric IPC/Rust直接读取，不新增迁移或扩大asset权限。
+- library/lyrics.rs统一扫描/读取匹配：同目录同名LRC，扩展名/主体ASCII大小写兼容，中文/空格保持；目录规范路径不折叠，拒绝多候选、跨目录、错误类型/文件名、链接/junction。扫描每目录一次建索引，原事务写lyric_path；读取NULL/空白/失效路径可发现后加文件，不在读取时落盘。缺失/空LRC正常none，权限/编码/超限等错误保留。
+- player歌词使用独立RequestScope、媒体+歌词代际过滤；切歌/停止/dispose取消。importFolder最终persisted=true后调用refreshLocalLyrics，即使面板卸载仍更新；失败/取消不触发。刷新等待/失败保留旧文本，成功替换，清理旧歌词错误；不动Audio/src、进度、队列或暂停意图，不对在线/会话Blob触发本地刷新。
+- 保留129/66并新增5/7，当前前端15文件/134项、Rust73项，完整npm test/build、Cargo offline/locked顺序test/严格Clippy/build通过，既有MSVC提示保留。补测NULL/后加/混合大小写/中文空格/缺失目录/路径错误/junction/歧义、重扫稳定UUID与歌词增删、等待/失败/迟到结果/切歌/销毁/暂停seek及提交后的卸载刷新。
+- 本轮tauri dev已启动；临时文件原生自动测试因检测到用户正在操作（空闲保护）中止。只读原生确认当前local音乐已解析3行歌词并高亮1行，readyState=4，数据库lyric_path尚为空，读取兜底已生效。保留用户窗口/播放，用户下一步点击“重新扫描”验证落盘与原位刷新；临时localhost CDP仅本次进程参数，不写配置。实现结束时已被用户提交为20f41f8，最新交接文档未提交，未生成安装包，交接见PROJECT_SUMMARY.md 7.7及docs/P3_PLAN.md最新节。
+## 十八、P3 阶段二最终交接与在线歌词补充（2026-10-08）
+
+- 用户已确认阶段二核心播放/seek/队列及本地歌词已通（0e03d03、20f41f8）。此前暂停/待验收为历史；当前完成 V9 三表、扫描标签提取、单事务导入/去重/回滚、管理 UI、受控 asset 播放、音源队列隔离及后加 LRC/重扫原位刷新，详见 PROJECT_SUMMARY.md 7.8 和 docs/P3_PLAN.md 最新节。
+- 本地歌词每次先读受限 library_lyric，明确 none 后才按标题搜索网易云；标题严格规范化匹配、已知歌手交集、时长容差 max(3秒,2%)，只用唯一候选。无标签支持“标题 - 歌手”文件名；缺失/歧义继续暂无歌词，权限/编码/网络/账号错误保留分类。在线歌词匹配不改变本地 TrackRef、音频 URL、队列或暂停状态，沿用现有歌词解析、高亮/滚动和 RequestScope 取消过滤。
+- 可重建歌词缓存 wb_local_lyric_cache_v1 使用 localStorage，按 TrackRef/标题/歌手/时长区分，7天 TTL、最多64项、单项128000字符、序列化总量1000000字符。空结果仅内存60秒、错误不缓存，存储损坏/满额不阻塞音乐；本地 LRC 总优先，成功网易云账号提交清理缓存，旧账号/取消结果不可写缓存。业务持久化仍为 SQLite，不新增迁移或扩大 asset scope。
+- 保留原134/73并新增8项前端边界回归，当前16文件/142项前端、73项Rust。npm test/build、cargo test --offline --locked、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked 全通过，既有 MSVC linker_messages 保留。单 Audio/HMR owner/媒体代际/暂停不续播契约继续保持。
+- npm run tauri dev 已重新启动并保留，真实 WebView2 只读调用验证登记曲目在线歌词（85行）、缓存落盘和新服务实例复用，不操作用户播放/队列或修改曲库；新增在线补充 UI 由用户人工复验。本轮不生成安装包。
+- 系统 TEMP 未发现 wb-library-native-/core-/scan-目录残留；wb-library-capture.mjs、wb-library-light.png、wb-library-dark.png 三个临时文件删除被自动安全策略拒绝（blocked by policy），仍保留。项目测试和用户文件未删除；本轮在线歌词与交接改动尚未提交。
+## 十九、在线歌词匹配日志与重试（2026-10-08）
+
+- Good Things/NINE PERCENT实际本地时长299389ms、无LRC；网易云HTTP200/code200返回正确候选2106744532/299349ms，歌词code200/4098字符/134个时间标记。修改前播放器已显示并缓存歌词，先前失败未复现；勿将猜测当成403/签名/存储失败结论。
+- Rust仅debug打印搜索关键词、HTTP状态/原始响应体与歌词ID/code/字符数；不记录Cookie、请求头或账号响应。前端开发控制台记录候选/选择/元数据、缓存命中及persisted/memory/skipped结果。保持共享Client、User-Agent、Referer、配置Cookie与分类错误。
+- 自动匹配最多3个去重关键词：标题→标题＋歌手→清理标点/描述括号标题；保留Live/版本/翻唱等标记，仍要求歌手/时长/唯一候选，同一ID不重复读歌词。手动重新加载歌词绕过正向/60秒空缓存，本地LRC仍优先；UI加载期禁用/提示，无结果明确暂无匹配。歌词独立RequestScope/代际、旧文本保留、唯一Audio/seek/暂停/队列保持；迟到finally不能修改新歌曲加载状态。
+- 保留142/73新增5/1，当前16文件/147项前端、74项Rust，完整npm test/build、Cargo offline/locked顺序test/严格Clippy/build通过，既有MSVC提示保留。实测原生MusicService强制重试成功并有HTTP原始日志，npm run tauri dev重新启动保留，等待UI人工复验；未提交/打包，不扩大asset scope或新增迁移。交接见PROJECT_SUMMARY.md7.9/docs/P3_PLAN.md最新节。

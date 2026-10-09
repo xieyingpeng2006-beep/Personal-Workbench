@@ -21,15 +21,42 @@ fn request_error(error: reqwest::Error) -> String {
 }
 
 async fn json(request: reqwest::RequestBuilder) -> Result<Value, String> {
+    json_with_trace(request, None).await
+}
+
+async fn json_with_trace(
+    request: reqwest::RequestBuilder,
+    search_keyword: Option<&str>,
+) -> Result<Value, String> {
+    #[cfg(debug_assertions)]
+    if let Some(keyword) = search_keyword {
+        println!("[netease.search] keyword={keyword:?}");
+    }
     let resp = request.send().await.map_err(request_error)?;
-    response::status(resp.status())?;
-    resp.json().await.map_err(|error| {
-        if error.is_decode() {
-            response::error("invalid_response", "响应不是有效 JSON")
-        } else {
-            request_error(error)
+    let status = resp.status();
+    // Read rejected search responses too, so a 403 can be diagnosed. Never
+    // trace account endpoints or request headers/cookies.
+    if search_keyword.is_none() {
+        response::status(status)?;
+    }
+    let body = match resp.bytes().await {
+        Ok(body) => body,
+        Err(error) => {
+            response::status(status)?;
+            return Err(request_error(error));
         }
-    })
+    };
+    #[cfg(debug_assertions)]
+    if search_keyword.is_some() {
+        println!(
+            "[netease.search] HTTP={} raw_body={}",
+            status.as_u16(),
+            String::from_utf8_lossy(&body)
+        );
+    }
+    response::status(status)?;
+    serde_json::from_slice(&body)
+        .map_err(|_| response::error("invalid_response", "响应不是有效 JSON"))
 }
 
 pub(super) async fn validate_account_cookie(cookie: &str) -> Result<(), String> {
@@ -70,7 +97,7 @@ pub(super) async fn netease_search(
     {
         req = req.header("Cookie", ck);
     }
-    response::search(&json(req).await?)
+    response::search(&json_with_trace(req, Some(kw)).await?)
 }
 
 pub(super) async fn netease_play_url(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
@@ -119,7 +146,15 @@ pub(super) async fn netease_lyric(app: &tauri::AppHandle, id: &str) -> Result<St
     {
         req = req.header("Cookie", ck);
     }
-    response::lyric(&json(req).await?)
+    let data = json(req).await?;
+    let lyric = response::lyric(&data)?;
+    #[cfg(debug_assertions)]
+    println!(
+        "[netease.lyric] id={id} code={} lyric_chars={}",
+        data["code"],
+        lyric.chars().count()
+    );
+    Ok(lyric)
 }
 
 pub(super) async fn music_my_playlists_impl(app: tauri::AppHandle) -> Result<Vec<Value>, String> {
@@ -169,6 +204,52 @@ pub(super) async fn music_playlist_songs_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traced_search_preserves_http_rejection_and_invalid_json_without_leaking_body_into_errors() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for status in ["403 Forbidden", "200 OK"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let body = "diagnostic-test-body";
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        tauri::async_runtime::block_on(async {
+            for kind in ["permission", "invalid_response"] {
+                let error = json_with_trace(
+                    mclient().unwrap().get(format!("http://{address}/")),
+                    Some("Good Things NINE PERCENT"),
+                )
+                .await
+                .unwrap_err();
+                assert!(error.starts_with(&format!("[{kind}]")));
+                assert!(!error.contains("diagnostic-test-body"));
+            }
+        });
+        server.join().unwrap();
+    }
 
     #[test]
     fn http_and_json_failures_keep_categories_and_do_not_echo_response_bodies() {

@@ -38,6 +38,7 @@ export class PlayerEngine {
   volume = 0.8;
   mode: "all" | "one" = "all";
   lyrics = "";
+  lyricsLoading = false;
   loading = false;
   error = ""; // 播放失败原因（APP8 需求2）
   private requests = new RequestScope();
@@ -109,6 +110,7 @@ export class PlayerEngine {
 
   private stopMedia() {
     this.lyricRequests.cancel();
+    this.lyricsLoading = false;
     this.mediaGeneration++;
     this.playbackAttempt++;
     this.playIntent = false; this.canAdvance = false;
@@ -171,14 +173,15 @@ export class PlayerEngine {
     return task;
   }
 
-  private async loadLyrics(track: Track) {
+  private async loadLyrics(track: Track, force = false) {
     const key = this.loadedKey, generation = this.mediaGeneration;
     if (!key || musicService.adapter(track.ref.source).capabilities.lyrics === "unsupported") return;
     const requestId = this.lyricRequests.start();
     const current = () => !this.disposed && generation === this.mediaGeneration
       && this.loadedKey === key && this.lyricRequests.isCurrent(requestId);
+    this.lyricsLoading = true; this.emit();
     try {
-      const lyrics = await musicService.lyrics(track, musicContext(this.lyricRequests, requestId));
+      const lyrics = await musicService.lyrics(track, musicContext(this.lyricRequests, requestId), { force });
       if (current()) {
         this.lyrics = lyrics.lrc;
         if (this.error.startsWith("歌词加载失败：")) this.error = "";
@@ -188,14 +191,16 @@ export class PlayerEngine {
       if (current() && !(error instanceof RequestCancelled)) {
         this.error = "歌词加载失败：" + String(error); this.emit();
       }
+    } finally {
+      if (current()) { this.lyricsLoading = false; this.emit(); }
     }
   }
 
-  async refreshLocalLyrics() {
+  async refreshLocalLyrics(force = false) {
     if (this.disposed || this.activeSong?.source !== "local" || !this.loadedKey || this.activeSong.localUrl) return;
     // Independent scope: refreshing lyrics never cancels/restarts the media
     // request, clears the old display, seeks, or changes the user's play intent.
-    await this.loadLyrics(fromSong(this.activeSong));
+    await this.loadLyrics(fromSong(this.activeSong), force);
   }
 
   private async loadSong(s: Song, key: string) {

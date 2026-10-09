@@ -5,18 +5,46 @@ import { MusicError } from "./errors";
 import { netease } from "./adapters/netease";
 import { kugou } from "./adapters/kugou";
 import { local } from "./adapters/local";
-import type { MusicSourceAdapter, PlaybackResource, RequestContext, SourceId, Track } from "./types";
+import { LocalLyricCache } from "./lyricCache";
+import type { LyricResult, MusicSourceAdapter, PlaybackResource, RequestContext, SourceId, Track } from "./types";
 
 const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, "").trim();
 export function fallbackMatch(wanted: Track, candidate: Track): boolean {
   return !!normalize(wanted.title) && normalize(wanted.title) === normalize(candidate.title)
     && wanted.artists.some(a => candidate.artists.some(b => normalize(a) === normalize(b)));
 }
+const lyricArtists = (artists: string[]) => artists.flatMap(artist => artist.split(/[\/、,，;；&]/)).map(normalize).filter(Boolean);
+function lyricIdentity(track: Track) {
+  const filename = !track.artists.length && /^(.*?)\s+-\s+(.+)$/.exec(track.title);
+  return filename ? { title: filename[1], artists: [filename[2]] } : track;
+}
+const searchTitle = (title: string) => title.replace(/[（(]([^）)]*)[）)]/g, (whole, inside: string) =>
+  /live|remix|version|\bver\b|acoustic|instrumental|伴奏|现场|翻唱|片段|版/i.test(inside) ? whole : "")
+  .replace(/[\p{P}\p{S}]/gu, " ").replace(/\s+/g, " ").trim();
+const simplifiedTitle = (title: string) => normalize(searchTitle(title));
+const lyricTrace = (event: string, details: unknown) => {
+  if (import.meta.env.DEV && import.meta.env.MODE !== "test") console.debug(`[local.lyric] ${event}`, details);
+};
+export function localLyricMatch(track: Track, candidates: Track[], relaxed = false): Track | undefined {
+  const wanted = lyricIdentity(track), artists = lyricArtists(wanted.artists);
+  if (!normalize(wanted.title)) return undefined;
+  const matches = candidates.filter(candidate => candidate.ref.source === "netease"
+    && (normalize(candidate.title) === normalize(wanted.title) || (relaxed && !!simplifiedTitle(wanted.title)
+      && simplifiedTitle(candidate.title) === simplifiedTitle(wanted.title)))
+    && (!artists.length || lyricArtists(candidate.artists).some(artist => artists.includes(artist)))
+    && (!track.durationMs || !candidate.durationMs || Math.abs(candidate.durationMs - track.durationMs) <= Math.max(3000, track.durationMs * .02)));
+  const timed = track.durationMs ? matches.filter(candidate => candidate.durationMs
+    && Math.abs(candidate.durationMs - track.durationMs!) <= Math.max(3000, track.durationMs! * .02)) : [];
+  const unique = new Map((timed.length ? timed : matches).map(candidate => [trackKey(candidate), candidate]));
+  return unique.size === 1 ? [...unique.values()][0] : undefined;
+}
 export class MusicService {
   private sources: Map<SourceId, MusicSourceAdapter>;
   private urls = new Map<string, PlaybackResource>();
   private pending = new Map<string, { ctx: RequestContext; task: Promise<PlaybackResource> }>();
   private epoch = 0;
+  private lyricCache = new LocalLyricCache();
+  private lyricMisses = new Map<string, number>();
   private accountListeners = new Set<() => void>();
   private accountEpochs = new Map<SourceId, number>();
   constructor(adapters: MusicSourceAdapter[] = [netease, kugou, local]) {
@@ -44,8 +72,48 @@ export class MusicService {
   search(id: SourceId, query: string, ctx: RequestContext) {
     return this.read(ctx, () => this.adapter(id).search(query, ctx));
   }
-  lyrics(track: Track, ctx: RequestContext) {
-    return this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx));
+  lyrics(track: Track, ctx: RequestContext, options: { force?: boolean } = {}) {
+    const epoch = this.epoch;
+    const current = () => { assertCurrent(ctx); if (epoch !== this.epoch) throw new RequestCancelled(); };
+    return this.read(ctx, async () => {
+      // Probe the filesystem first on every request: newly added LRC always
+      // takes precedence over a cached remote lyric, including after rescan.
+      const result = await this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx));
+      current();
+      if (track.ref.source !== "local" || track.sessionUrl || result.status !== "none") return result;
+      const key = this.lyricCache.key(track), cached = this.lyricCache.get(key);
+      if (cached && !options.force) { lyricTrace("cache-hit", { title: track.title }); return { status: "available" as const, lrc: cached }; }
+      if (!options.force && (this.lyricMisses.get(key) ?? 0) > Date.now()) { lyricTrace("empty-cache-hit", { title: track.title }); return result; }
+      const title = lyricIdentity(track).title.trim();
+      if (!title) return result;
+      const identity = lyricIdentity(track);
+      const plain = searchTitle(title);
+      const queries = [...new Set([title, `${title} ${identity.artists.join(" ")}`.trim(), plain].filter(Boolean))];
+      let remote: LyricResult = result;
+      const tried = new Set<string>();
+      for (const [attempt, query] of queries.entries()) {
+        const page = await this.search("netease", query, ctx);
+        current();
+        const match = localLyricMatch(track, page.items, attempt > 0);
+        lyricTrace("match", { title, artists: identity.artists, durationMs: track.durationMs,
+          query, candidates: page.items.map(item => ({ title: item.title, artists: item.artists, durationMs: item.durationMs, ref: item.ref })), selected: match?.ref });
+        if (!match || tried.has(trackKey(match))) continue;
+        tried.add(trackKey(match));
+        remote = await this.read(ctx, () => this.adapter("netease").lyrics(match.ref, ctx));
+        current();
+        if (remote.status === "available") break;
+      }
+      current();
+      if (remote.status === "available") {
+        const cache = this.lyricCache.set(key, remote.lrc); this.lyricMisses.delete(key);
+        lyricTrace("available", { characters: remote.lrc.length, cache });
+      }
+      else {
+        if (this.lyricMisses.size >= 64) this.lyricMisses.delete(this.lyricMisses.keys().next().value!);
+        this.lyricMisses.set(key, Date.now() + 60_000);
+      }
+      return remote;
+    });
   }
   async accountStatus(id: SourceId, ctx?: RequestContext) {
     const epoch = this.accountEpochs.get(id);
@@ -68,6 +136,7 @@ export class MusicService {
   private accountCommitted(id: SourceId) {
     this.accountEpochs.set(id, (this.accountEpochs.get(id) ?? 0) + 1);
     this.invalidateUrls();
+    if (id === "netease") { this.lyricCache.clear(); this.lyricMisses.clear(); }
     // Successful disk commits must invalidate even after the initiating UI unmounts.
     this.accountListeners.forEach(listener => listener());
   }

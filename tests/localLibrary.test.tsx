@@ -21,12 +21,13 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 beforeEach(() => {
+  localStorage.removeItem("wb_local_lyric_cache_v1");
   vi.resetModules(); vi.resetAllMocks(); vi.stubGlobal("Audio", AudioStub);
   vi.mocked(listen).mockResolvedValue(vi.fn());
   vi.mocked(invoke).mockImplementation(name => Promise.resolve(name === "library_list" ? initial
     : name === "library_pick_folder" ? "C:\\音乐" : name === "library_resolve_playback" ? { url: "http://asset.localhost/local.wav", track }
     : name === "library_lyric" ? { status: "available", lrc: "[00:00]第一行\n[00:05]第二行" }
-    : name === "music_play_url" ? "online" : name === "music_lyric" ? "" : undefined));
+    : name === "music_search" ? [] : name === "music_play_url" ? "online" : name === "music_lyric" ? "" : undefined));
 });
 afterEach(async () => { cleanup(); (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
 
@@ -113,6 +114,34 @@ it("lyric refresh failures retain old text and a successful missing-file result 
   const { MusicLyrics } = await import("../src/components/music/PlayerParts");
   render(<MusicLyrics />); await screen.findByText("♪ 暂无歌词");
   expect(player.error).toBe(""); expect(player.audio).toBe(audio); expect(audio.paused).toBe(true);
+});
+
+it("the lyric retry button bypasses an empty match and preserves Audio, seek and pause while waiting", async () => {
+  const { player } = await import("../src/lib/player");
+  const { toSong } = await import("../src/lib/music/bridge");
+  const { libraryTrack } = await import("../src/lib/music/library");
+  const calls = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? Promise.resolve({ status: "none", lrc: "" }) : calls(name, args));
+  await player.setQueue([toSong(libraryTrack(track))], 0);
+  await act(async () => {});
+  player.toggle(); player.seek(6);
+  const audio = player.audio, src = audio.src, plays = (audio as unknown as AudioStub).play.mock.calls.length;
+  const remote = deferred<string>();
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? Promise.resolve({ status: "none", lrc: "" })
+    : name === "music_search" ? Promise.resolve([{ source: "netease", id: "match", name: track.title, artist: "作者", duration_ms: 10000 }])
+    : name === "music_lyric" ? remote.promise : calls(name, args));
+  const { MusicLyrics } = await import("../src/components/music/PlayerParts");
+  render(<MusicLyrics />);
+  expect(screen.getByText("暂无匹配歌词，可点击重新加载重试")).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "重新加载歌词" })); });
+  expect(screen.getByRole("button", { name: "匹配歌词中…" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("♪ 正在匹配歌词")).toBeTruthy();
+  expect(audio.src).toBe(src); expect(audio.currentTime).toBe(6); expect(audio.paused).toBe(true);
+  await act(async () => remote.resolve("[00:00]开头\n[00:05]重试高亮"));
+  expect(screen.getByText("重试高亮").classList.contains("on")).toBe(true);
+  expect(screen.getByRole("button", { name: "重新加载歌词" }).hasAttribute("disabled")).toBe(false);
+  expect(player.audio).toBe(audio); expect(audio.src).toBe(src); expect(audio.currentTime).toBe(6); expect(audio.paused).toBe(true);
+  expect((audio as unknown as AudioStub).play).toHaveBeenCalledTimes(plays);
 });
 
 it("late initial lyrics and superseded refreshes cannot overwrite the newest refresh", async () => {
