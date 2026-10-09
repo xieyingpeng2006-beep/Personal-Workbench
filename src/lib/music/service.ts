@@ -22,9 +22,6 @@ const searchTitle = (title: string) => title.replace(/[（(]([^）)]*)[）)]/g, 
   /live|remix|version|\bver\b|acoustic|instrumental|伴奏|现场|翻唱|片段|版/i.test(inside) ? whole : "")
   .replace(/[\p{P}\p{S}]/gu, " ").replace(/\s+/g, " ").trim();
 const simplifiedTitle = (title: string) => normalize(searchTitle(title));
-const lyricTrace = (event: string, details: unknown) => {
-  if (import.meta.env.DEV && import.meta.env.MODE !== "test") console.debug(`[local.lyric] ${event}`, details);
-};
 export function localLyricMatch(track: Track, candidates: Track[], relaxed = false): Track | undefined {
   const wanted = lyricIdentity(track), artists = lyricArtists(wanted.artists);
   if (!normalize(wanted.title)) return undefined;
@@ -84,8 +81,8 @@ export class MusicService {
       current();
       if (track.ref.source !== "local" || track.sessionUrl || result.status !== "none") return result;
       const key = this.lyricCache.key(track), cached = this.lyricCache.get(key);
-      if (cached && !options.force) { lyricTrace("cache-hit", { title: track.title }); return { status: "available" as const, lrc: cached }; }
-      if (!options.force && (this.lyricMisses.get(key) ?? 0) > Date.now()) { lyricTrace("empty-cache-hit", { title: track.title }); return result; }
+      if (cached && !options.force) return { status: "available" as const, lrc: cached };
+      if (!options.force && (this.lyricMisses.get(key) ?? 0) > Date.now()) return result;
       const title = lyricIdentity(track).title.trim();
       if (!title) return result;
       const blocked = (): LyricResult | undefined => Date.now() < this.lyricCooldownUntil
@@ -109,8 +106,6 @@ export class MusicService {
           const page = await this.search("netease", query, ctx);
           current();
           const match = localLyricMatch(track, page.items, attempt > 0);
-          lyricTrace("match", { title, artists: identity.artists, durationMs: track.durationMs,
-            query, candidates: page.items.map(item => ({ title: item.title, artists: item.artists, durationMs: item.durationMs, ref: item.ref })), selected: match?.ref });
           if (!match || tried.has(trackKey(match))) continue;
           tried.add(trackKey(match));
           remote = await this.read(ctx, () => this.adapter("netease").lyrics(match.ref, ctx));
@@ -119,8 +114,7 @@ export class MusicService {
         }
         current();
         if (remote.status === "available") {
-          const cache = this.lyricCache.set(key, remote.lrc); this.lyricMisses.delete(key);
-          lyricTrace("available", { characters: remote.lrc.length, cache });
+          this.lyricCache.set(key, remote.lrc); this.lyricMisses.delete(key);
         }
         else {
           if (this.lyricMisses.size >= 64) this.lyricMisses.delete(this.lyricMisses.keys().next().value!);
@@ -131,7 +125,6 @@ export class MusicService {
         current();
         if (error instanceof MusicError && ["upstream_rejected", "permission", "unavailable"].includes(error.kind)) {
           this.lyricCooldownUntil = Date.now() + 60_000;
-          lyricTrace("cooldown", { kind: error.kind, retryAt: this.lyricCooldownUntil });
           return blocked()!;
         }
         throw error;

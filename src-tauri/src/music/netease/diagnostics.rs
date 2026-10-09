@@ -23,16 +23,30 @@ fn headers(headers: &HeaderMap) -> serde_json::Value {
 pub(super) fn request(operation: &str, request: &Request) -> u64 {
     let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
     println!(
-        "[netease.{operation}#{id}] request method={} url={} headers={} body={:?}",
+        "[netease.{operation}#{id}] request method={} url={} headers={}",
         request.method(),
         request.url(),
-        headers(request.headers()),
-        request
-            .body()
-            .and_then(|body| body.as_bytes())
-            .map(String::from_utf8_lossy)
+        headers(request.headers())
     );
     id
+}
+
+// Retain status diagnostics without dumping lyrics, search candidates, signed
+// audio URLs or arbitrary upstream response text into the development console.
+fn summary(body: Option<&[u8]>) -> serde_json::Value {
+    let Some(body) = body else {
+        return serde_json::json!({"body": "omitted"});
+    };
+    match serde_json::from_slice::<serde_json::Value>(body) {
+        Ok(data) => serde_json::json!({
+            "code": data["code"].as_i64(),
+            "song_code": data["data"][0]["code"].as_i64(),
+            "audio_url_present": data["data"][0]["url"].as_str().is_some_and(|url| !url.trim().is_empty()),
+            "search_items": data["result"]["songs"].as_array().map(Vec::len),
+            "lyric_characters": data["lrc"]["lyric"].as_str().map(|lyric| lyric.chars().count()),
+        }),
+        Err(_) => serde_json::json!({"invalid_json": true, "bytes": body.len()}),
+    }
 }
 
 pub(super) fn response(
@@ -43,11 +57,10 @@ pub(super) fn response(
     body: Option<&[u8]>,
 ) {
     println!(
-        "[netease.{operation}#{id}] response HTTP={} final_url={} raw_body={}",
+        "[netease.{operation}#{id}] response HTTP={} final_host={} summary={}",
         status.as_u16(),
-        url,
-        body.map(String::from_utf8_lossy)
-            .unwrap_or("[audio body omitted]".into())
+        url.host_str().unwrap_or("unknown"),
+        summary(body)
     );
 }
 
@@ -58,6 +71,25 @@ pub(super) fn failure(operation: &str, id: u64, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn response_summary_preserves_failure_codes_without_echoing_payloads() {
+        let body = br#"{"code":200,"data":[{"code":404,"url":null}],"lrc":{"lyric":"private lyric"},"extra":"private token"}"#;
+        let value = summary(Some(body));
+        assert_eq!(value["code"], 200);
+        assert_eq!(value["song_code"], 404);
+        assert_eq!(value["audio_url_present"], false);
+        assert_eq!(value["lyric_characters"], 13);
+        assert!(!value.to_string().contains("private"));
+        assert_eq!(
+            summary(Some(b"private non-json response"))["invalid_json"],
+            true
+        );
+        assert!(!summary(Some(b"private non-json response"))
+            .to_string()
+            .contains("private"));
+        assert_eq!(summary(None)["body"], "omitted");
+    }
 
     #[test]
     fn request_headers_preserve_metadata_and_redact_credentials() {
