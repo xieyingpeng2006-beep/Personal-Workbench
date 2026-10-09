@@ -12,7 +12,10 @@ export interface LibraryRoot {
 }
 export interface LibrarySnapshot { roots: LibraryRoot[]; tracks: LibraryTrack[] }
 export interface ImportProgress { request_id: string; phase: "scanning" | "metadata" | "merging"; completed: number; total: number }
-export interface ImportResult { root_id: string; track_count: number; persisted: true }
+export interface ImportResult {
+  root_id: string; track_count: number; persisted: true;
+  added_count: number; updated_count: number; duplicate_count: number;
+}
 
 export const libraryInvoke = <T>(command: string, args: Record<string, unknown> = {}) =>
   invoke<T>(command, args).catch(error => { throw musicError(error, "storage"); });

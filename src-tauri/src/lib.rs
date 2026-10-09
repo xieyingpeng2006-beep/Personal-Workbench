@@ -50,6 +50,8 @@ pub fn run() {
             library::library_list,
             library::library_import_folder,
             library::library_remove_track,
+            library::library_reveal_track,
+            library::library_update_metadata,
             library::library_remove_root,
             library::library_resolve_playback,
             library::library_lyric,

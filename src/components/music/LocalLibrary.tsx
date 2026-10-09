@@ -3,7 +3,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { RequestCancelled } from "../../lib/requests";
 import { player, fmtTime } from "../../lib/player";
 import { toSong } from "../../lib/music/bridge";
-import { libraryInvoke, libraryTrack, listLibrary, type ImportProgress, type ImportResult, type LibraryRoot, type LibrarySnapshot } from "../../lib/music/library";
+import { libraryInvoke, libraryTrack, listLibrary, type ImportProgress, type ImportResult, type LibraryRoot, type LibrarySnapshot, type LibraryTrack } from "../../lib/music/library";
+import { LibraryDialog, LibraryMetadataEditor, type LibraryMetadata } from "./LibraryDialog";
 
 export function LocalLibrary({ active, showToast }: { active: boolean; showToast?: (message: string) => void }) {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot>({ roots: [], tracks: [] });
@@ -14,6 +15,8 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
   const [recursive, setRecursive] = useState(true);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
+  const [editing, setEditing] = useState<LibraryTrack | null>(null);
+  const [duplicates, setDuplicates] = useState(0);
   const mounted = useRef(false), operation = useRef(false), readGeneration = useRef(0);
   const job = useRef<string | null>(null);
   const showError = (message: string) => { if (mounted.current) { setError(message); showToast?.(message); } };
@@ -37,6 +40,7 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
     };
   }, []);
   useEffect(() => { if (active && !operation.current) void refresh(); }, [active, refresh]);
+  useEffect(() => { if (!active) { setEditing(null); setDuplicates(0); } }, [active]);
   useEffect(() => { setPage(0); }, [query]);
 
   const importFolder = async (root?: LibraryRoot) => {
@@ -60,7 +64,11 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
         // Prevent an older list response from replacing the committed snapshot.
         readGeneration.current++;
         const refreshed = await refresh();
-        showToast?.(`导入完成：${result.track_count} 首${refreshed ? "" : "，列表刷新失败，请重试"}`);
+        if (!mounted.current) return;
+        const summary = result.added_count === undefined ? `${result.track_count} 首`
+          : `新增 ${result.added_count} 首，更新 ${result.updated_count} 首，跳过重复 ${result.duplicate_count} 首`;
+        showToast?.(`导入完成：${summary}${refreshed ? "" : "，列表刷新失败，请重试"}`);
+        if (result.duplicate_count > 0) setDuplicates(result.duplicate_count);
       }
     } catch (cause) {
       if (!(cause instanceof RequestCancelled)) showError("导入失败：" + String(cause));
@@ -84,6 +92,24 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
       }
     } catch (cause) { showError("移除失败：" + String(cause)); }
     finally { operation.current = false; if (mounted.current) setBusy(false); }
+  };
+  const reveal = async (id: string) => {
+    try { await libraryInvoke("library_reveal_track", { trackId: id }); }
+    catch (cause) { showError("定位文件失败：" + String(cause)); }
+  };
+  const saveMetadata = async (id: string, metadata: LibraryMetadata) => {
+    if (operation.current) throw new Error("曲库正在处理其他操作，请稍后重试");
+    operation.current = true; setBusy(true);
+    try {
+      const updated = await libraryInvoke<LibraryTrack>("library_update_metadata", { trackId: id, metadata });
+      // The commit still applies to the persistent player after panel unmount.
+      player.updateLocalTrackMetadata(libraryTrack(updated));
+      if (mounted.current) {
+        readGeneration.current++; setLoading(false);
+        setSnapshot(current => ({ ...current, tracks: current.tracks.map(track => track.id === id ? updated : track) }));
+        showToast?.("歌曲信息已保存");
+      }
+    } finally { operation.current = false; if (mounted.current) setBusy(false); }
   };
   const cancel = async () => {
     if (!job.current) return;
@@ -121,10 +147,19 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
       <span>{track.artists.join(" / ") || "未知作者"}</span>
       <span>{track.duration_ms === null ? "—" : fmtTime(track.duration_ms / 1000)}</span>
       <span>{track.availability === "missing" ? "文件缺失" : track.availability === "unreadable" ? "无法读取" : track.lyric_path ? "LRC" : "本地"}</span>
-      <button disabled={busy} onClick={() => void remove("track", track.id)} aria-label={`从曲库移除${track.title}`}>移除曲目</button>
+      <div className="mp-library-track-actions" onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
+        <button disabled={busy} onClick={() => void reveal(track.id)} aria-label={`在文件夹中打开${track.title}`}>在文件夹中打开</button>
+        <button disabled={busy} onClick={() => setEditing(track)} aria-label={`编辑歌曲信息${track.title}`}>详情/编辑</button>
+        <button disabled={busy} onClick={() => void remove("track", track.id)} aria-label={`从曲库移除${track.title}`}>移除曲目</button>
+      </div>
     </div>)}</div>
     {!loading && !snapshot.tracks.length && <div className="mp-lyric-empty">导入音乐文件夹后，重启仍可使用曲库。</div>}
     {loading && <div role="status">正在读取曲库…</div>}
     {pages > 1 && <div className="mp-library-actions"><button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pages}</span><button disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>下一页</button></div>}
+    {editing && <LibraryMetadataEditor key={editing.id} track={editing} onSave={metadata => saveMetadata(editing.id, metadata)} onClose={() => setEditing(null)} />}
+    {duplicates > 0 && <LibraryDialog title="导入完成" onClose={() => setDuplicates(0)}>
+      <p>检测到 {duplicates} 首重复歌曲，已自动跳过</p>
+      <div className="modal-actions"><button className="btn btn-primary" onClick={() => setDuplicates(0)}>知道了</button></div>
+    </LibraryDialog>}
   </section>;
 }

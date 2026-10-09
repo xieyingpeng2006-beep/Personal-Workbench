@@ -52,3 +52,17 @@
 - 开发窗口与用户播放保留，等待人工复验；本轮键盘修复尚未提交，未生成安装包。
 
 人工复验重点：点击列表/上下首/循环等按钮或播放器空白后，第一次空格即切换播放，左右方向键各切一首且焦点不跳；长按不重复切换，松键不二次操作。搜索框内能输入“Good Things”并正常移动光标，滑块箭头保持seek/音量；关闭面板后普通键恢复默认，重新打开/HMR不重复执行，托盘状态继续跟随同一播放器。
+
+
+## P4.2 本地曲库体验增强（2026-10-09，已实施，待人工验收）
+
+- 用户批准SQLite-only元数据编辑、人工编辑标记、路径/大小/修改时间去重方案，按单曲操作→元数据编辑→播放器同步→去重统计→回归验证实施。检查点dbd90c5（基于13f2b69）；仓库外PROJECT_SUMMARY.md/AGENTS.md备份在工作区.codex-checkpoints/p4-2-20261009/。
+- 单曲操作按钮提供“在文件夹中打开”“详情/编辑”“移除曲目”。library_reveal_track仅接收trackId，从数据库读取并复用asset::readable验证最终规范路径和普通可读文件，再调用现有opener定位；不新增任意路径IPC或前端文件权限。动作容器阻断click/doubleClick冒泡，避免误触行播放。移除复用原事务、asset授权撤销和player.removeLocalTrack，不删除硬盘文件。
+- V10仅追加music_local_track.metadata_edited（0/1，旧记录默认0），V1–V9 SQL/描述/顺序保持；原迁移断言保留并独立补测V10。library_update_metadata在LibraryState.mutation锁内用真实事务写标题/歌手JSON/专辑及标记，提交后返回完整记录；标题非空、长度/控制字符/歌手数量校验，trim、歌手去空去重、空专辑为NULL。后续重扫保护人工修改的三个字段，继续更新时长、文件属性、可用性、LRC和目录关联。仅写SQLite，不写ID3或其他音频标签。
+- 编辑成功才刷新列表/搜索/本地队列及当前显示；即使面板卸载也同步持久播放器。player.updateLocalTrackMetadata只改元数据/歌词作用域，不改唯一Audio、src、seek、媒体代际或暂停/播放意图；映射覆盖迟到的旧播放解析信息，旧歌词请求取消后不得覆盖新结果。在线曲目和会话Blob保持原样，HMR仅移交纯队列且不自动续播。
+- LibraryDialog通过portal在播放器上方呈现，聚焦编辑框、Tab循环、Escape取消、关闭恢复原焦点；保存期间禁止重复提交/取消，焦点保留dialog容器。沿用P4.1的dialog/input/textarea/IME豁免，不注册额外播放器键盘监听。
+- ImportResult保留root_id/track_count/persisted并增加added_count/updated_count/duplicate_count。同规范路径+大小+毫秒mtime相同计重复，属性变化计更新，新路径计新增；不同路径的相同内容不合并。重复跳过新记录创建，但仍处理目录关联、失联恢复、扫描标签和LRC，保留UUID/added_at；全部统计与合并在同一真实事务内完成，仅提交成功后显示“检测到 X 首重复歌曲，已自动跳过”。取消/失败不弹成功提示。
+- 保留195项前端/89项Rust，新增14/8；最新前端19文件/209项、Rust97项。npm test、npm run build、cargo test --offline --locked、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked全部通过；既有MSVC linker_messages保留。未新增Cargo/npm依赖，tauri.conf.json、capabilities、两个lockfile和受控asset范围保持。
+- npm run tauri dev已启动并保留。scripts/library-experience-dev-smoke.mjs真实WebView2验证临时中文/空格路径WAV/LRC、SQLite编辑/多歌手、重扫保留、重复弹窗、真实CDP Space/左右键输入、单Audio/seek/暂停、亮暗主题样式及移除保留文件全部通过；只清理自身数据库条目/目录和临时文件，无wb-library-experience-*残留，账号和原有曲目未改。localhost CDP19225仅本次进程参数，不写项目配置。Explorer实际选中文件、用户曲目操作和视觉/听感最终验收留给用户。本轮实现未提交、未生成安装包。
+
+人工验收：打开播放器→本地曲库，编辑一首歌的三个字段并重新扫描/重启确认保留；播放或暂停后编辑，确认进度/状态稳定；编辑和搜索中输入空格/移动光标不触发播放；重复导入确认提示数量；点击定位确认Explorer选中文件；移除后确认索引/队列消失而硬盘文件保留。不同路径副本允许独立登记。

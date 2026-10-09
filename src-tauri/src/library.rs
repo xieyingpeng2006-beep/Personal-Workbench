@@ -1,5 +1,7 @@
 //! Local library: stage first, publish once, serve only registered media.
 pub mod asset;
+#[cfg(test)]
+mod experience_tests;
 mod lyrics;
 mod metadata;
 mod scan;
@@ -145,6 +147,43 @@ pub async fn library_import_folder(
         }
     };
     registration.finish(result)
+}
+
+#[tauri::command]
+pub async fn library_update_metadata(
+    databases: tauri::State<'_, DbInstances>,
+    state: tauri::State<'_, LibraryState>,
+    track_id: String,
+    metadata: store::MetadataInput,
+) -> Result<store::LibraryTrack, String> {
+    let _guard = state.mutation.lock().await;
+    store::update_metadata(&database_pool(&databases).await?, &track_id, metadata).await
+}
+
+#[tauri::command]
+pub async fn library_reveal_track(
+    databases: tauri::State<'_, DbInstances>,
+    state: tauri::State<'_, LibraryState>,
+    track_id: String,
+) -> Result<(), String> {
+    let _guard = state.mutation.lock().await;
+    let path = reveal_track_path(&database_pool(&databases).await?, &track_id).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        tauri_plugin_opener::reveal_item_in_dir(path)
+            .map_err(|error| format!("[storage] 无法在文件夹中打开曲目: {error}"))
+    })
+    .await
+    .map_err(store::storage)?
+}
+
+async fn reveal_track_path(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+) -> Result<std::path::PathBuf, String> {
+    let track = store::find(pool, id).await?;
+    tauri::async_runtime::spawn_blocking(move || asset::readable(&track.canonical_path))
+        .await
+        .map_err(store::storage)?
 }
 
 #[tauri::command]

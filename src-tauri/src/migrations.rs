@@ -143,6 +143,11 @@ CREATE INDEX idx_music_library_membership_track ON music_library_membership(trac
 CREATE INDEX idx_music_local_track_availability ON music_local_track(availability);
 "#;
 
+const MIGRATION_V10: &str = r#"
+ALTER TABLE music_local_track ADD COLUMN metadata_edited INTEGER NOT NULL DEFAULT 0
+    CHECK (metadata_edited IN (0, 1));
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -199,6 +204,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             sql: MIGRATION_V9,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 10,
+            description: "preserve_local_metadata_edits",
+            sql: MIGRATION_V10,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ]
 }
 
@@ -239,7 +250,7 @@ mod tests {
 
     #[test]
     fn migration_order_and_descriptions_are_preserved() {
-        let migrations = migrations();
+        let migrations: Vec<_> = migrations().into_iter().take(9).collect();
         assert_eq!(
             migrations.iter().map(|m| m.version).collect::<Vec<_>>(),
             (1..=9).collect::<Vec<_>>()
@@ -419,6 +430,49 @@ mod tests {
                     .unwrap()
                     .0,
                 "原待办"
+            );
+        });
+    }
+    #[test]
+    fn v10_adds_edit_protection_without_changing_existing_library_or_business_data() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            sqlx::raw_sql(MIGRATION_V9).execute(&pool).await.unwrap();
+            seed_library(&pool).await;
+            sqlx::raw_sql(MIGRATION_V10).execute(&pool).await.unwrap();
+            let row: (String, i64, i64) = sqlx::query_as(
+                "SELECT title,file_size,metadata_edited FROM music_local_track WHERE id='t1'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(row, ("song".into(), 1, 0));
+            let links: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM music_library_membership")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(links.0, 2);
+            let business: (String,) = sqlx::query_as("SELECT title FROM todo_item WHERE id='old'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(business.0, "原待办");
+            assert!(
+                sqlx::query("UPDATE music_local_track SET metadata_edited=2")
+                    .execute(&pool)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                migrations()
+                    .iter()
+                    .map(|migration| migration.version)
+                    .collect::<Vec<_>>(),
+                (1..=10).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                migrations().last().unwrap().description,
+                "preserve_local_metadata_edits"
             );
         });
     }

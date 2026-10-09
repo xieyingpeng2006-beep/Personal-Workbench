@@ -52,6 +52,7 @@ export class PlayerEngine {
   private loadedKey: string | null = null;
   private activeSong: Song | null = null;
   private resolvedSong: { key: string; song: Song } | null = null;
+  private localMetadata = new Map<string, Pick<Song, "name" | "artist" | "album">>();
   private disposed = false;
   private mediaGeneration = 0;
   private playIntent = false;
@@ -144,6 +145,7 @@ export class PlayerEngine {
     this.stopMedia();
     this.unsubscribeAccount();
     this.activeSong = null; this.resolvedSong = null;
+    this.localMetadata.clear();
     this.cur = 0; this.dur = 0; this.lyrics = "";
     this.emit(); this.ls.clear();
   }
@@ -218,25 +220,46 @@ export class PlayerEngine {
     await this.loadLyrics(fromSong(this.activeSong), force);
   }
 
+  private withLocalMetadata(song: Song): Song {
+    const metadata = song.source === "local" && !song.localUrl ? this.localMetadata.get(song.id) : undefined;
+    return metadata ? { ...song, ...metadata } : song;
+  }
+
+  /** Called only after a durable metadata commit. Never touches media or play intent. */
+  updateLocalTrackMetadata(track: Track) {
+    if (this.disposed || track.ref.source !== "local" || track.sessionUrl) return;
+    const song = toSong(track);
+    this.localMetadata.set(song.id, { name: song.name, artist: song.artist, album: song.album });
+    this.queues.local = this.queues.local.map(item => item.id === song.id ? this.withLocalMetadata(item) : item);
+    if (this.resolvedSong) this.resolvedSong = { ...this.resolvedSong, song: this.withLocalMetadata(this.resolvedSong.song) };
+    if (this.activeSong?.source === "local" && this.activeSong.id === song.id && !this.activeSong.localUrl) {
+      this.activeSong = this.withLocalMetadata(this.activeSong);
+      this.lyricRequests.cancel();
+      void this.refreshLocalLyrics();
+    }
+    this.emit();
+  }
+
   private async loadSong(s: Song, key: string) {
     this.stopMedia();
     const requestId = this.requests.start();
     const generation = this.mediaGeneration;
     const current = () => !this.disposed && generation === this.mediaGeneration && this.requests.isCurrent(requestId);
-    this.activeSong = s; this.loadedKey = null; this.resolvedSong = null;
+    this.activeSong = this.withLocalMetadata(s); this.loadedKey = null; this.resolvedSong = null;
     this.loading = true; this.error = ""; this.lyrics = ""; this.cur = 0; this.dur = 0; this.emit();
     try {
       const ctx = musicContext(this.requests, requestId);
       const { url, resolvedTrack, notice } = await musicService.resolvePlayback(fromSong(s), ctx);
       if (!current()) return;
-      this.resolvedSong = { key, song: toSong(resolvedTrack) };
+      const display = this.withLocalMetadata(toSong(resolvedTrack));
+      this.resolvedSong = { key, song: display };
       this.audio.src = url;
       this.loadedKey = key;
       this.bindMedia(key);
       this.playIntent = true;
       this.error = notice ?? "";
       // Lyrics settle independently of autoplay and may be refreshed in place.
-      void this.loadLyrics(resolvedTrack);
+      void this.loadLyrics(resolvedTrack.ref.source === "local" ? fromSong(display) : resolvedTrack);
       await this.audio.play();
       if (this.disposed) { this.stopMedia(); return; }
       if (current()) {

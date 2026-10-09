@@ -38,6 +38,75 @@ pub struct ImportResult {
     pub root_id: String,
     pub track_count: usize,
     pub persisted: bool,
+    pub added_count: usize,
+    pub updated_count: usize,
+    pub duplicate_count: usize,
+}
+
+#[derive(Default)]
+struct ImportCounts {
+    added: usize,
+    updated: usize,
+    duplicate: usize,
+}
+
+#[derive(serde::Deserialize)]
+pub struct MetadataInput {
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album: Option<String>,
+}
+
+impl MetadataInput {
+    fn normalized(self) -> Result<Self, String> {
+        fn text(value: &str, limit: usize) -> Result<String, String> {
+            let value = value.trim();
+            if value.chars().count() > limit || value.chars().any(char::is_control) {
+                return Err("[invalid_response] 元数据过长或含有控制字符".into());
+            }
+            Ok(value.to_string())
+        }
+        let title = text(&self.title, 512)?;
+        if title.is_empty() {
+            return Err("[invalid_response] 歌曲标题不能为空".into());
+        }
+        if self.artists.len() > 32 {
+            return Err("[invalid_response] 歌手数量不能超过32项".into());
+        }
+        let mut artists = Vec::new();
+        for artist in self.artists {
+            let artist = text(&artist, 256)?;
+            if !artist.is_empty() && !artists.contains(&artist) {
+                artists.push(artist);
+            }
+        }
+        let album = self
+            .album
+            .map(|value| text(&value, 512))
+            .transpose()?
+            .filter(|value| !value.is_empty());
+        Ok(Self {
+            title,
+            artists,
+            album,
+        })
+    }
+}
+
+pub async fn update_metadata(
+    pool: &SqlitePool,
+    id: &str,
+    input: MetadataInput,
+) -> Result<LibraryTrack, String> {
+    let input = input.normalized()?;
+    let mut transaction = pool.begin().await.map_err(storage)?;
+    let row = sqlx::query("UPDATE music_local_track SET title=?,artists_json=?,album=?,metadata_edited=1 WHERE id=? RETURNING *")
+        .bind(input.title).bind(serde_json::to_string(&input.artists).map_err(storage)?)
+        .bind(input.album).bind(id).fetch_optional(&mut *transaction).await.map_err(storage)?
+        .ok_or("[file_missing] 曲目已从曲库移除")?;
+    let updated = track(&row)?;
+    transaction.commit().await.map_err(storage)?;
+    Ok(updated)
 }
 pub(super) fn storage(error: impl std::fmt::Display) -> String {
     format!("[storage] 曲库数据库操作失败: {error}")
@@ -125,7 +194,7 @@ pub async fn import(
     )
     .await;
     match result {
-        Ok(root_id) => {
+        Ok((root_id, counts)) => {
             if let Err(error) = registration.begin_commit() {
                 transaction.rollback().await.map_err(storage)?;
                 return Err(error);
@@ -135,6 +204,9 @@ pub async fn import(
                 root_id,
                 track_count: preview.candidates.len(),
                 persisted: true,
+                added_count: counts.added,
+                updated_count: counts.updated,
+                duplicate_count: counts.duplicate,
             })
         }
         Err(error) => {
@@ -153,7 +225,8 @@ async fn merge(
     registration: &Registration,
     stamp: i64,
     after_write: &mut impl FnMut(usize) -> Result<(), String>,
-) -> Result<String, String> {
+) -> Result<(String, ImportCounts), String> {
+    let mut counts = ImportCounts::default();
     let root_id: (String,) = sqlx::query_as("INSERT INTO music_library_root (id,canonical_path,path_key,recursive,enabled,created_at,last_scan_at) VALUES (?,?,?,?,1,?,?) ON CONFLICT(path_key) DO UPDATE SET canonical_path=excluded.canonical_path,recursive=excluded.recursive,enabled=1,last_scan_at=excluded.last_scan_at RETURNING id")
         .bind(uuid::Uuid::new_v4().to_string()).bind(&preview.canonical_path).bind(&preview.path_key)
         .bind(preview.recursive).bind(stamp).bind(stamp).fetch_one(&mut **transaction).await.map_err(storage)?;
@@ -168,7 +241,23 @@ async fn merge(
         .map_err(storage)?;
     for (index, candidate) in preview.candidates.iter().enumerate() {
         check_cancel(registration.cancelled())?;
-        let id: (String,) = sqlx::query_as("INSERT INTO music_local_track (id,canonical_path,path_key,title,artists_json,album,duration_ms,file_size,mtime,availability,added_at,last_seen_at,lyric_path) VALUES (?,?,?,?,?,?,?,?,?,'available',?,?,?) ON CONFLICT(path_key) DO UPDATE SET canonical_path=excluded.canonical_path,title=excluded.title,artists_json=excluded.artists_json,album=excluded.album,duration_ms=excluded.duration_ms,file_size=excluded.file_size,mtime=excluded.mtime,availability='available',last_seen_at=excluded.last_seen_at,lyric_path=excluded.lyric_path RETURNING id")
+        // The final canonical path is the identity. Matching size + mtime
+        // skips new-record creation, while still healing availability,
+        // refreshing LRC and attaching overlapping directory membership.
+        let existing: Option<(i64, i64)> =
+            sqlx::query_as("SELECT file_size,mtime FROM music_local_track WHERE path_key=?")
+                .bind(&candidate.path_key)
+                .fetch_optional(&mut **transaction)
+                .await
+                .map_err(storage)?;
+        match existing {
+            None => counts.added += 1,
+            Some((size, mtime)) if size == candidate.file_size && mtime == candidate.mtime => {
+                counts.duplicate += 1;
+            }
+            Some(_) => counts.updated += 1,
+        }
+        let id: (String,) = sqlx::query_as("INSERT INTO music_local_track (id,canonical_path,path_key,title,artists_json,album,duration_ms,file_size,mtime,availability,added_at,last_seen_at,lyric_path) VALUES (?,?,?,?,?,?,?,?,?,'available',?,?,?) ON CONFLICT(path_key) DO UPDATE SET canonical_path=excluded.canonical_path,title=CASE WHEN music_local_track.metadata_edited=1 THEN music_local_track.title ELSE excluded.title END,artists_json=CASE WHEN music_local_track.metadata_edited=1 THEN music_local_track.artists_json ELSE excluded.artists_json END,album=CASE WHEN music_local_track.metadata_edited=1 THEN music_local_track.album ELSE excluded.album END,duration_ms=excluded.duration_ms,file_size=excluded.file_size,mtime=excluded.mtime,availability='available',last_seen_at=excluded.last_seen_at,lyric_path=excluded.lyric_path RETURNING id")
             .bind(uuid::Uuid::new_v4().to_string()).bind(&candidate.canonical_path).bind(&candidate.path_key)
             .bind(&candidate.title).bind(serde_json::to_string(&candidate.artists).map_err(storage)?)
             .bind(&candidate.album).bind(candidate.duration_ms).bind(candidate.file_size).bind(candidate.mtime)
@@ -222,7 +311,7 @@ async fn merge(
         }
     }
     check_cancel(registration.cancelled())?;
-    Ok(root_id.0)
+    Ok((root_id.0, counts))
 }
 
 pub async fn remove_track(pool: &SqlitePool, id: &str) -> Result<(), String> {
