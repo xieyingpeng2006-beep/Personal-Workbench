@@ -8,6 +8,7 @@ import { musicService } from "../lib/music/service";
 import type { SourceId } from "../lib/music/types";
 import { Icon } from "../lib/icons";
 import { usePlayerValue } from "../hooks/usePlayerValue";
+import { usePlayerKeyboard } from "../hooks/usePlayerKeyboard";
 import { MusicControls, MusicError, MusicProgress, MusicQueue, MusicSong } from "./music/PlayerParts";
 import { LocalLibrary } from "./music/LocalLibrary";
 
@@ -21,6 +22,8 @@ interface SearchState { kw: string; results: Song[]; searchErr: string; showResu
 const emptySearch = (): SearchState => ({ kw: "", results: [], searchErr: "", showResults: false, resultKeyword: "" });
 
 export function MusicPlayer(props: { open: boolean; onClose: () => void; showToast?: (message: string) => void }) {
+  const root = useRef<HTMLDivElement | null>(null);
+  usePlayerKeyboard(props.open, root);
   const song = usePlayerValue(() => player.displaySong);
   const [source, setSource] = useState<SourceId>("netease");
   const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), kugou: emptySearch(), local: emptySearch() }));
@@ -158,7 +161,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; showToa
   };
 
   return createPortal(
-    <div className={"mp-mask" + (props.open ? "" : " hidden")}>
+    <div ref={root} className={"mp-mask" + (props.open ? "" : " hidden")}>
       {lyricsMode && song?.pic && (
         <div className="mp-bg" style={{ backgroundImage: `url(${song.pic})` }} />
       )}

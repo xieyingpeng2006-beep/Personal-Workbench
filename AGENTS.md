@@ -3,7 +3,7 @@
 > 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
 > 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
 
-> **2026-10-09 最新交接：P3 已验收，P4.1 托盘/媒体键已实现，171项前端/89项Rust及构建/严格Clippy通过，tauri dev运行，待人工验收。先读根PROJECT_SUMMARY.md7.12和docs/P4_PLAN.md；最新第二十二节优先。**
+> **2026-10-09 最新交接：P3已验收；P4.1普通键盘/焦点修复已实施，195项前端/89项Rust及构建/严格Clippy通过，tauri dev与用户播放保留，待人工复验。先读根PROJECT_SUMMARY.md7.13和docs/P4_PLAN.md；最新第二十三节优先。**
 
 ## 一、常用命令
 
@@ -244,3 +244,12 @@ src-tauri/（Rust 后端）
 - 托盘/媒体键统一带session/sequence事件，SystemControls只调用既有player.toggle/prev/next。player.sub回传实际状态，session/version过滤迟到；跨StrictMode/HMR串行连接/同步/清理，仅一份桥接监听，不新建/销毁Audio，不改变P3播放/取消/歌词契约。原生菜单和控制发送均在事件循环线程，避免锁等待与乱序。
 - 保留155/79，新增16/10，最新前端17文件/171项、Rust89项；完整测试、两端构建、严格Clippy全部通过，既有MSVC链接器提示保留。tauri dev已启动并保留，真实WebView2桥接与静音Blob单Audio加载通过，测试队列/Blob已清理，无数据库/账号写入。
 - 原生工具不支持媒体键，关闭按钮自动点击坐标不可用，窗口布局变化后停止自动输入；托盘菜单/关闭隐藏/实体后台媒体键/退出仍待用户人工验收，不得记为通过。临时CDP19223只在本次进程参数，不写配置；可复用scripts/system-dev-smoke.mjs保留。本轮未提交、未生成安装包。
+
+## 二十三、P4.1 普通键盘与焦点修复（2026-10-09，待人工复验）
+
+- 用户批准修复，已先将P4.1实现保存为bb09bdc；根文档另存工作区.codex-checkpoints/p4-keyboard/。当前普通键盘修复尚未提交，未生成安装包。详见docs/P4_PLAN.md最新节、根PROJECT_SUMMARY.md7.13。
+- Rust只注册Media*，此前前端无Space/Arrow映射；真实修复前复现聚焦列表按钮Space打开队列、不切换播放，ArrowRight不切歌。不得将全部现象猜测为Rust延迟。
+- PlayerKeyboard/usePlayerKeyboard仅在播放器打开时，以window非passive捕获keydown/keyup接管无修饰空格/左右键，先preventDefault/stopPropagation再调用唯一player.toggle/prev/next；keyup只阻断，不重复执行，长按去重，window blur清理。无主动focus/blur，保留焦点和Tab/Enter。
+- input含搜索/密码/range、textarea/select、contenteditable、ARIA编辑/滑块/组合框、dialog、Shadow DOM按事件路径与activeElement豁免；保留文本空格/光标/滑块seek、IME与组合快捷键。Media*仍仅Rust路由，不重复绑定，不新建或销毁Audio。
+- Symbol唯一键盘owner、幂等清理与HMR模块内owner管理，旧dispose不得删除新owner。关闭面板只释放普通键盘监听，继续播放。保留171/89，新增24前端，最新18文件/195项前端、89项Rust，完整测试/两端构建/严格Clippy通过，既有MSVC提示保留。
+- tauri dev运行且修复已通过HMR加载；原生只读确认恰好一份keydown和keyup捕获监听。发现用户45首本地队列正在播放，原生默认行为/HMR输入烟测按空闲保护中止，未操作播放或队列，等待人工复验。可复用scripts/player-keyboard-dev-smoke.mjs已语法检查，需要空队列/无src；CDP19224仅本次进程参数，不写配置，不修改业务DB或账号。

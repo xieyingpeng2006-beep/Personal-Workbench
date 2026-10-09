@@ -25,7 +25,7 @@
 - `npm run tauri dev` 已启动并保留。真实 WebView2 确认系统桥接 connected、监听就绪；现有单 Audio 加载临时静音 WAV Blob，readyState=4、无媒体错误。测试结束只清理自己的会话队列/Blob，未修改曲库、账号或业务数据库。
 - `scripts/system-dev-smoke.mjs prepare/read/cleanup` 是可复用的原生验证辅助脚本，需要空队列/无 src，使用本次进程临时 localhost CDP 端口 19223；端口参数不写配置。脚本不模拟原生按键成功，不将 IPC 测试替代系统输入。
 - Computer Use 不支持 XF86AudioPlay/MediaPlayPause 输入；关闭按钮自动点击报告 coordinate input geometry is unavailable，后续窗口布局发生变化，已停止自动输入。未将关闭隐藏、托盘点击、后台实体媒体键、退出解除注册记为原生验证通过。
-- 本轮实现尚未提交，未生成安装包。以下人工验收完成前不将 P4.1 标为验收通过。
+- 初始实现后续已保存为 `bb09bdc` 检查点；未生成安装包。以下人工验收完成前不将 P4.1 标为验收通过。
 
 ### 人工验收
 
@@ -36,3 +36,19 @@
 5. 加载中点击取消加载，迟到网络结果不得续播；不可播曲目显示原错误，托盘不得误报正在播放。
 6. 开关播放器、切页及开发 HMR 后不重复控制、不出现第二个 Audio；HMR 仍按 P3 契约停止旧 Audio、只保留纯队列，不自动续播。
 7. 从托盘退出后进程消失、音频停止；重新启动仍能注册媒体键。亮/暗主题均可验收，原生托盘菜单外观由系统管理。
+
+## P4.1 普通键盘与焦点修复（2026-10-09，待人工复验）
+
+用户确认第一阶段基本通过，报告按钮聚焦后空格/左右方向键首击无效和焦点异常；批准先检查点、独立键盘层、焦点、输入例外、回归验证的顺序实施。
+
+- 修复前检查点 `bb09bdc` 保存全部初始 P4.1 实现；仓库外文档备份在工作区 `.codex-checkpoints/p4-keyboard/`。
+- 代码确认 Rust 仅注册 MediaPlayPause/MediaTrackNext/MediaTrackPrevious，没有注册 Space/Arrow；前端此前没有普通播放器按键监听。真实 WebView2 修复前复现：聚焦“列表”按钮后 Space 打开队列而不改变播放，ArrowRight 不切歌。已证实缺失普通键盘映射及按钮默认行为，不能把用户全部现象归因为 Rust 延迟或宣称已复现所有焦点跳转。
+- 新增 `playerKeyboard.ts` 和 `usePlayerKeyboard.ts`，在 MusicPlayer 稳定根节点挂载。仅面板打开时，以非 passive 的 window capture keydown/keyup 接管无修饰 Space/ArrowLeft/ArrowRight，先 preventDefault/stopPropagation，再同步调用既有 player.toggle/prev/next；不走 Rust IPC，不处理 Media*，不创建/销毁 Audio。
+- 按键集合防止自动重复；只对已接管的 keyup 阻断且不再执行。窗口失焦清理集合，防止丢失释放后吞下一次按键。整个处理无 focus/blur 操作，保持 activeElement；保留 Tab/Enter 和可见焦点提示。
+- 根据事件目标、activeElement、composedPath 豁免所有 input（含密码、搜索、range）、textarea/select、contenteditable/继承编辑区域、ARIA 文本/滑块/组合框和 dialog。保留文本空格、光标移动和滑块 seek/音量。IME、229及Ctrl/Alt/Meta/Shift不接管；搜索 Enter 沿用现有搜索。
+- 全局 Symbol 唯一键盘 owner 与幂等 dispose，替换时清理旧监听；旧 dispose 不得删除新 owner。模块 HMR 仅清理自己创建的 owner，普通面板开关只释放键盘监听，音乐继续。
+- 保留171/89，新增24项前端：最新前端18文件/195项、Rust89项；npm test/build、Cargo offline/locked 顺序 test/严格Clippy/build全通过，既有MSVC链接器提示保留。回归覆盖首次按键/捕获阻断/按钮聚焦/空白焦点/keyup/长按/窗口blur/输入与shadow root/IME/修饰键/面板开关/StrictMode/模块替换与迟到旧dispose，真实组件仍单Audio并保留seek。
+- 修复通过开发HMR已加载到现有 `npm run tauri dev`。CDP只读确认window上恰好各一份非passive捕获keydown/keyup监听。后续检测到用户本地队列45首且正在播放，可复用 `scripts/player-keyboard-dev-smoke.mjs` 按空闲保护拒绝运行，未替换队列或发送按键；不得将修复后的原生默认行为/实际HMR输入场景记为通过。脚本已语法检查，只有空队列且无src才可测试亮暗主题、真实CDP键盘默认动作、搜索输入/滑块、关开面板和触发实际Vite模块HMR；只使用自己的静音会话Blob，不修改数据库/账号。临时CDP19224仅本次进程参数，不写配置。
+- 开发窗口与用户播放保留，等待人工复验；本轮键盘修复尚未提交，未生成安装包。
+
+人工复验重点：点击列表/上下首/循环等按钮或播放器空白后，第一次空格即切换播放，左右方向键各切一首且焦点不跳；长按不重复切换，松键不二次操作。搜索框内能输入“Good Things”并正常移动光标，滑块箭头保持seek/音量；关闭面板后普通键恢复默认，重新打开/HMR不重复执行，托盘状态继续跟随同一播放器。
