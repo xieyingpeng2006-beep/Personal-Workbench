@@ -10,22 +10,34 @@ use tauri::{
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-type Grants = HashMap<(String, String), PathBuf>;
+type Grants = HashMap<(String, String, &'static str), PathBuf>;
 #[derive(Default)]
 pub struct AssetGrants(Mutex<Grants>);
 impl AssetGrants {
     pub fn allow(&self, window: &str, id: &str, path: PathBuf) -> Result<(), String> {
+        self.allow_kind(window, id, "audio", path)
+    }
+    pub fn allow_cover(&self, window: &str, id: &str, path: PathBuf) -> Result<(), String> {
+        self.allow_kind(window, id, "cover", path)
+    }
+    fn allow_kind(
+        &self,
+        window: &str,
+        id: &str,
+        kind: &'static str,
+        path: PathBuf,
+    ) -> Result<(), String> {
         self.0
             .lock()
             .map_err(|_| "[service] 音频授权状态不可用")?
-            .insert((window.to_string(), id.to_string()), path);
+            .insert((window.to_string(), id.to_string(), kind), path);
         Ok(())
     }
     pub fn revoke(&self, id: &str) -> Result<(), String> {
         self.0
             .lock()
             .map_err(|_| "[service] 音频授权状态不可用")?
-            .retain(|(_, track), _| track != id);
+            .retain(|(_, track, _), _| track != id);
         Ok(())
     }
     fn permits(&self, window: &str, path: &Path) -> bool {
@@ -36,7 +48,7 @@ impl AssetGrants {
             .lock()
             .ok()?
             .iter()
-            .find_map(|((owner, _), granted)| {
+            .find_map(|((owner, _, _), granted)| {
                 // convert_file_src uses dunce::simplified on Windows (removes \\?\).
                 // Match only that exact URL spelling or the stored canonical path;
                 // keep the canonical spelling for scope and filesystem checks.
@@ -96,6 +108,7 @@ fn mime(path: &Path) -> &'static str {
         "m4a" => "audio/mp4",
         "aac" => "audio/aac",
         "ogg" | "opus" => "audio/ogg",
+        "png" => "image/png",
         _ => "application/octet-stream",
     }
 }
@@ -243,6 +256,44 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_and_artwork_grants_are_independent_and_track_removal_revokes_both() {
+        tauri::async_runtime::block_on(async {
+            let folder = Folder::new();
+            wav(&folder.0.join("song.wav"));
+            std::fs::write(folder.0.join("cover.png"), b"image").unwrap();
+            let audio = std::fs::canonicalize(folder.0.join("song.wav")).unwrap();
+            let cover = std::fs::canonicalize(folder.0.join("cover.png")).unwrap();
+            let grants = AssetGrants::default();
+            grants.allow("main", "id", audio.clone()).unwrap();
+            grants.allow_cover("main", "id", cover.clone()).unwrap();
+            assert_eq!(
+                serve(request(&audio, "GET", None), &grants, "main", "", |_| true)
+                    .await
+                    .status(),
+                200
+            );
+            let response = serve(request(&cover, "GET", None), &grants, "main", "", |_| true).await;
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["Content-Type"], "image/png");
+            assert_eq!(
+                serve(request(&cover, "GET", None), &grants, "other", "", |_| true)
+                    .await
+                    .status(),
+                403
+            );
+            grants.revoke("id").unwrap();
+            for path in [&audio, &cover] {
+                assert_eq!(
+                    serve(request(path, "GET", None), &grants, "main", "", |_| true)
+                        .await
+                        .status(),
+                    403
+                );
+            }
+        });
+    }
     use crate::library::test_support::{wav, Folder};
     fn request(path: &Path, method: &str, range: Option<&str>) -> Request<Vec<u8>> {
         let encoded = percent_encoding::utf8_percent_encode(

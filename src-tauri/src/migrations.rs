@@ -148,6 +148,14 @@ ALTER TABLE music_local_track ADD COLUMN metadata_edited INTEGER NOT NULL DEFAUL
     CHECK (metadata_edited IN (0, 1));
 "#;
 
+const MIGRATION_V11: &str = r#"
+ALTER TABLE music_local_track ADD COLUMN cover_key TEXT;
+ALTER TABLE music_local_track ADD COLUMN cover_source TEXT NOT NULL DEFAULT 'none'
+    CHECK (cover_source IN ('none','embedded','sidecar','manual'));
+ALTER TABLE music_local_track ADD COLUMN cover_edited INTEGER NOT NULL DEFAULT 0
+    CHECK (cover_edited IN (0,1));
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -208,6 +216,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 10,
             description: "preserve_local_metadata_edits",
             sql: MIGRATION_V10,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 11,
+            description: "add_local_track_artwork",
+            sql: MIGRATION_V11,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]
@@ -466,14 +480,47 @@ mod tests {
             assert_eq!(
                 migrations()
                     .iter()
+                    .take(10)
                     .map(|migration| migration.version)
                     .collect::<Vec<_>>(),
                 (1..=10).collect::<Vec<_>>()
             );
-            assert_eq!(
-                migrations().last().unwrap().description,
-                "preserve_local_metadata_edits"
-            );
+            assert_eq!(migrations()[9].description, "preserve_local_metadata_edits");
+        });
+    }
+
+    #[test]
+    fn v11_preserves_rows_and_independent_edit_flags_and_enforces_cover_values() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            sqlx::raw_sql(MIGRATION_V9).execute(&pool).await.unwrap();
+            seed_library(&pool).await;
+            sqlx::raw_sql(MIGRATION_V10).execute(&pool).await.unwrap();
+            sqlx::query("UPDATE music_local_track SET metadata_edited=1")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::raw_sql(MIGRATION_V11).execute(&pool).await.unwrap();
+            let row: (Option<String>, String, i64, i64) = sqlx::query_as(
+                "SELECT cover_key,cover_source,cover_edited,metadata_edited FROM music_local_track",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(row, (None, "none".into(), 0, 1));
+            for sql in [
+                "UPDATE music_local_track SET cover_source='bogus'",
+                "UPDATE music_local_track SET cover_edited=2",
+            ] {
+                assert!(sqlx::query(sql).execute(&pool).await.is_err());
+            }
+            assert_eq!(migrations().last().unwrap().version, 11);
+            let memberships: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM music_library_membership")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(memberships, 2);
         });
     }
 }

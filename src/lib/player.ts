@@ -1,7 +1,7 @@
 /* 音乐播放引擎（Word APP5 需求3）：全局单例，切页/关闭面板不断播 */
 import { RequestScope, RequestCancelled } from "./requests";
 import { fromSong, toSong, trackKey } from "./music/bridge";
-import { musicContext } from "./music/context";
+import { musicContext, musicInvoke } from "./music/context";
 import { musicService } from "./music/service";
 import type { Song, SourceId, Track } from "./music/types";
 import { replacePlayerOwner, releasePlayerOwner } from "./playerOwner";
@@ -42,10 +42,13 @@ export class PlayerEngine {
   lyrics = "";
   lyricsLoading = false;
   lyricNotice = "";
+  coverUrl = "";
+  coverError = "";
   loading = false;
   error = ""; // 播放失败原因（APP8 需求2）
   private requests = new RequestScope();
   private lyricRequests = new RequestScope();
+  private coverRequests = new RequestScope();
   private playbackAttempt = 0;
   private ls = new Set<Listener>();
   private pending: { key: string; task: Promise<void> } | null = null;
@@ -122,6 +125,7 @@ export class PlayerEngine {
   }
 
   private stopMedia() {
+    this.coverRequests.cancel(); this.coverUrl = ""; this.coverError = "";
     this.lyricRequests.cancel();
     this.lyricsLoading = false;
     this.lyricNotice = "";
@@ -229,15 +233,38 @@ export class PlayerEngine {
   updateLocalTrackMetadata(track: Track) {
     if (this.disposed || track.ref.source !== "local" || track.sessionUrl) return;
     const song = toSong(track);
+    const previous = this.displaySong;
+    const changed = previous?.name !== song.name || previous?.artist !== song.artist || previous?.album !== song.album;
     this.localMetadata.set(song.id, { name: song.name, artist: song.artist, album: song.album });
     this.queues.local = this.queues.local.map(item => item.id === song.id ? this.withLocalMetadata(item) : item);
     if (this.resolvedSong) this.resolvedSong = { ...this.resolvedSong, song: this.withLocalMetadata(this.resolvedSong.song) };
     if (this.activeSong?.source === "local" && this.activeSong.id === song.id && !this.activeSong.localUrl) {
       this.activeSong = this.withLocalMetadata(this.activeSong);
-      this.lyricRequests.cancel();
-      void this.refreshLocalLyrics();
+      if (changed) { this.lyricRequests.cancel(); void this.refreshLocalLyrics(); }
     }
     this.emit();
+    if (this.song?.source === "local" && this.song.id === song.id) void this.refreshCover();
+  }
+
+  /** Artwork never joins the playback promise or changes the Audio resource. */
+  async refreshCover() {
+    const song = this.displaySong;
+    const requestId = this.coverRequests.start(), generation = this.mediaGeneration;
+    const current = () => !this.disposed && generation === this.mediaGeneration && this.coverRequests.isCurrent(requestId)
+      && this.song?.source === song?.source && this.song?.id === song?.id;
+    this.coverError = "";
+    if (!song || song.source !== "local" || song.localUrl) { this.coverUrl = song?.pic ?? ""; this.emit(); return; }
+    try {
+      const url = await musicInvoke<string | null>(musicContext(this.coverRequests, requestId), "library_resolve_cover", { trackId: song.id });
+      if (current()) {
+        this.coverUrl = url ?? "";
+        this.queues.local = this.queues.local.map(item => item.id === song.id ? { ...item, pic: this.coverUrl } : item);
+        if (this.resolvedSong) this.resolvedSong = { ...this.resolvedSong, song: { ...this.resolvedSong.song, pic: this.coverUrl } };
+        this.emit();
+      }
+    } catch (error) {
+      if (current() && !(error instanceof RequestCancelled)) { this.coverUrl = ""; this.coverError = "封面加载失败：" + String(error); this.emit(); }
+    }
   }
 
   private async loadSong(s: Song, key: string) {
@@ -247,12 +274,15 @@ export class PlayerEngine {
     const current = () => !this.disposed && generation === this.mediaGeneration && this.requests.isCurrent(requestId);
     this.activeSong = this.withLocalMetadata(s); this.loadedKey = null; this.resolvedSong = null;
     this.loading = true; this.error = ""; this.lyrics = ""; this.cur = 0; this.dur = 0; this.emit();
+    void this.refreshCover();
     try {
       const ctx = musicContext(this.requests, requestId);
       const { url, resolvedTrack, notice } = await musicService.resolvePlayback(fromSong(s), ctx);
       if (!current()) return;
       const display = this.withLocalMetadata(toSong(resolvedTrack));
+      if (display.source === "local") display.pic = this.coverUrl;
       this.resolvedSong = { key, song: display };
+      if (display.source !== "local") { this.coverUrl = display.pic; }
       this.audio.src = url;
       this.loadedKey = key;
       this.bindMedia(key);

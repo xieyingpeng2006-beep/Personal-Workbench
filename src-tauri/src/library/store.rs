@@ -27,6 +27,9 @@ pub struct LibraryTrack {
     pub duration_ms: Option<i64>,
     pub availability: String,
     pub lyric_path: Option<String>,
+    pub cover_key: Option<String>,
+    pub cover_source: String,
+    pub cover_edited: bool,
 }
 #[derive(Serialize)]
 pub struct LibrarySnapshot {
@@ -41,6 +44,7 @@ pub struct ImportResult {
     pub added_count: usize,
     pub updated_count: usize,
     pub duplicate_count: usize,
+    pub cover_warning_count: usize,
 }
 
 #[derive(Default)]
@@ -98,13 +102,29 @@ pub async fn update_metadata(
     id: &str,
     input: MetadataInput,
 ) -> Result<LibraryTrack, String> {
+    update_metadata_cover(pool, id, input, None).await
+}
+
+pub async fn update_metadata_cover(
+    pool: &SqlitePool,
+    id: &str,
+    input: MetadataInput,
+    cover: Option<&str>,
+) -> Result<LibraryTrack, String> {
     let input = input.normalized()?;
     let mut transaction = pool.begin().await.map_err(storage)?;
-    let row = sqlx::query("UPDATE music_local_track SET title=?,artists_json=?,album=?,metadata_edited=1 WHERE id=? RETURNING *")
-        .bind(input.title).bind(serde_json::to_string(&input.artists).map_err(storage)?)
-        .bind(input.album).bind(id).fetch_optional(&mut *transaction).await.map_err(storage)?
+    let artists = serde_json::to_string(&input.artists).map_err(storage)?;
+    let row = sqlx::query("UPDATE music_local_track SET metadata_edited=CASE WHEN title<>? OR artists_json<>? OR album IS NOT ? THEN 1 ELSE metadata_edited END,title=?,artists_json=?,album=? WHERE id=? RETURNING *")
+        .bind(&input.title).bind(&artists).bind(&input.album)
+        .bind(&input.title).bind(&artists)
+        .bind(&input.album).bind(id).fetch_optional(&mut *transaction).await.map_err(storage)?
         .ok_or("[file_missing] 曲目已从曲库移除")?;
-    let updated = track(&row)?;
+    let mut updated = track(&row)?;
+    if let Some(key) = cover {
+        let row = sqlx::query("UPDATE music_local_track SET cover_key=?,cover_source='manual',cover_edited=1 WHERE id=? RETURNING *")
+            .bind(key).bind(id).fetch_one(&mut *transaction).await.map_err(storage)?;
+        updated = track(&row)?;
+    }
     transaction.commit().await.map_err(storage)?;
     Ok(updated)
 }
@@ -123,6 +143,9 @@ pub fn track(row: &sqlx::sqlite::SqliteRow) -> Result<LibraryTrack, String> {
         duration_ms: row.try_get("duration_ms").map_err(storage)?,
         availability: row.try_get("availability").map_err(storage)?,
         lyric_path: row.try_get("lyric_path").map_err(storage)?,
+        cover_key: row.try_get("cover_key").map_err(storage)?,
+        cover_source: row.try_get("cover_source").map_err(storage)?,
+        cover_edited: row.try_get("cover_edited").map_err(storage)?,
     })
 }
 
@@ -207,6 +230,11 @@ pub async fn import(
                 added_count: counts.added,
                 updated_count: counts.updated,
                 duplicate_count: counts.duplicate,
+                cover_warning_count: preview
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.cover_warning_count)
+                    .sum(),
             })
         }
         Err(error) => {
@@ -265,11 +293,11 @@ async fn merge(
             }
             Some(_) => counts.updated += 1,
         }
-        let id: (String,) = sqlx::query_as("INSERT INTO music_local_track (id,canonical_path,path_key,title,artists_json,album,duration_ms,file_size,mtime,availability,added_at,last_seen_at,lyric_path) VALUES (?,?,?,?,?,?,?,?,?,'available',?,?,?) ON CONFLICT(path_key) DO UPDATE SET canonical_path=excluded.canonical_path,title=CASE WHEN music_local_track.metadata_edited=1 THEN music_local_track.title ELSE excluded.title END,artists_json=CASE WHEN music_local_track.metadata_edited=1 THEN music_local_track.artists_json ELSE excluded.artists_json END,album=CASE WHEN music_local_track.metadata_edited=1 THEN music_local_track.album ELSE excluded.album END,duration_ms=excluded.duration_ms,file_size=excluded.file_size,mtime=excluded.mtime,availability='available',last_seen_at=excluded.last_seen_at,lyric_path=excluded.lyric_path RETURNING id")
+        let id: (String,) = sqlx::query_as("INSERT INTO music_local_track (id,canonical_path,path_key,title,artists_json,album,duration_ms,file_size,mtime,availability,added_at,last_seen_at,lyric_path,cover_key,cover_source) VALUES (?,?,?,?,?,?,?,?,?,'available',?,?,?,?,?) ON CONFLICT(path_key) DO UPDATE SET canonical_path=excluded.canonical_path,title=CASE WHEN music_local_track.metadata_edited=1 THEN music_local_track.title ELSE excluded.title END,artists_json=CASE WHEN music_local_track.metadata_edited=1 THEN music_local_track.artists_json ELSE excluded.artists_json END,album=CASE WHEN music_local_track.metadata_edited=1 THEN music_local_track.album ELSE excluded.album END,duration_ms=excluded.duration_ms,file_size=excluded.file_size,mtime=excluded.mtime,availability='available',last_seen_at=excluded.last_seen_at,lyric_path=excluded.lyric_path,cover_key=CASE WHEN music_local_track.cover_edited=1 THEN music_local_track.cover_key ELSE excluded.cover_key END,cover_source=CASE WHEN music_local_track.cover_edited=1 THEN music_local_track.cover_source ELSE excluded.cover_source END RETURNING id")
             .bind(uuid::Uuid::new_v4().to_string()).bind(&candidate.canonical_path).bind(&candidate.path_key)
             .bind(&candidate.title).bind(serde_json::to_string(&candidate.artists).map_err(storage)?)
             .bind(&candidate.album).bind(candidate.duration_ms).bind(candidate.file_size).bind(candidate.mtime)
-            .bind(stamp).bind(stamp).bind(&candidate.lyric_path)
+            .bind(stamp).bind(stamp).bind(&candidate.lyric_path).bind(&candidate.cover_key).bind(&candidate.cover_source)
             .fetch_one(&mut **transaction).await.map_err(storage)?;
         if existing.is_none() {
             fingerprints.insert(candidate);

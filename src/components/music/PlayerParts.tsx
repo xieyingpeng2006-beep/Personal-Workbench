@@ -3,6 +3,7 @@ import { player, parseLrc, fmtTime } from "../../lib/player";
 import { usePlayerValue } from "../../hooks/usePlayerValue";
 import { Icon } from "../../lib/icons";
 import type { SourceId } from "../../lib/music/types";
+import { CoverImage } from "./CoverImage";
 
 export const MusicProgress = memo(function MusicProgress() {
   const cur = usePlayerValue(() => player.cur);
@@ -82,6 +83,7 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
 
 export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
   const song = usePlayerValue(() => player.displaySong);
+  const coverUrl = usePlayerValue(() => player.coverUrl);
   const playing = usePlayerValue(() => player.playing);
   const p = { playing };
   const sourceLabel = song?.source === "local" ? "本地" : song?.source === "kugou" ? "在线 · 酷狗" : "在线 · 网易云";
@@ -90,7 +92,7 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
         <div className="mp-full">
           <div className="mp-full-left">
             <div className={"mp-disc mp-disc-big" + (p.playing ? "" : " paused")}>
-              {song?.pic ? <img src={song.pic} alt="" /> : <div className="mp-disc-holes"><Icon name="star" size={44} /></div>}
+              <CoverImage url={coverUrl} identity={`${song?.source}:${song?.id}`} />
               <div className="mp-disc-center" />
             </div>
             <div className="mp-song-name">{song ? song.name : ""}</div>
@@ -103,7 +105,7 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
         <div className="mp-main">
           <div className="mp-left">
             <div className={"mp-disc" + (p.playing ? "" : " paused")}>
-              {song?.pic ? <img src={song.pic} alt="" /> : <div className="mp-disc-holes"><Icon name="star" size={44} /></div>}
+              <CoverImage url={coverUrl} identity={`${song?.source}:${song?.id}`} />
               <div className="mp-disc-center" />
             </div>
             <div className="mp-song-name">{song ? song.name : "还没有播放歌曲"}</div>
@@ -119,7 +121,8 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
 
 export const MusicError = memo(function MusicError() {
   const error = usePlayerValue(() => player.error);
-  return error ? <div className="mp-error">⚠ {error}</div> : null;
+  const coverError = usePlayerValue(() => player.coverError);
+  return <>{error && <div className="mp-error">⚠ {error}</div>}{coverError && <div className="mp-lyric-hint">{coverError}</div>}</>;
 });
 
 export const MusicQueue = memo(function MusicQueue({ open, onClose, source }: { open: boolean; onClose: () => void; source?: SourceId }) {

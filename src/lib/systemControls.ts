@@ -3,8 +3,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { PlayerEngine } from "./player";
 
 type Player = Pick<PlayerEngine, "playing" | "loading" | "song" | "queue" | "sub" | "toggle" | "prev" | "next">;
+type MediaPlayer = Player & Partial<Pick<PlayerEngine, "displaySong" | "coverUrl">>;
 interface Snapshot { playing: boolean; loading: boolean; hasSong: boolean; hasQueue: boolean }
-interface Control { session: string; sequence: number; action: "toggle" | "previous" | "next" }
+interface Control { session: string; sequence: number; action: "toggle" | "play" | "pause" | "previous" | "next" }
 
 // Keep IPC ordering across StrictMode remounts and module replacements. An old
 // disconnect must not overtake a new connect, nor can an old connect land late.
@@ -38,8 +39,10 @@ export class SystemControls {
   private lastCommand = 0;
   private version = 0;
   private syncQueued = false;
+  private lastMedia = "";
+  private mediaVersion = 0;
 
-  constructor(private player: Player, private onError: (message: string) => void) {
+  constructor(private player: MediaPlayer, private onError: (message: string) => void) {
     registry.owner?.dispose();
     registry.owner = this;
     moduleOwners.add(this);
@@ -52,7 +55,7 @@ export class SystemControls {
     const unlisten = await listen<Control>("system-player-control", event => this.control(event.payload));
     if (this.disposed) { unlisten(); return; }
     this.unlisten = unlisten;
-    this.unsubscribe = this.player.sub(() => this.publish());
+    this.unsubscribe = this.player.sub(() => { this.publish(); this.publishMedia(); });
     await enqueue(async () => {
       if (this.disposed) return;
       this.lastSnapshot = snapshot(this.player);
@@ -61,16 +64,34 @@ export class SystemControls {
       this.connected = true;
       if (errors.length) this.onError(errors.join("；"));
       this.publish(); // Catch player changes during the ready handshake.
+      this.publishMedia();
     });
   }
 
   private control(event: Control) {
     if (this.disposed || event.session !== this.session || !Number.isSafeInteger(event.sequence)
-      || event.sequence <= this.lastCommand || !["toggle", "previous", "next"].includes(event.action)) return;
+      || event.sequence <= this.lastCommand || !["toggle", "play", "pause", "previous", "next"].includes(event.action)) return;
     this.lastCommand = event.sequence;
     if (event.action === "toggle") this.player.toggle();
+    else if (event.action === "play") { if (!this.player.playing && !this.player.loading) this.player.toggle(); }
+    else if (event.action === "pause") { if (this.player.playing || this.player.loading) this.player.toggle(); }
     else if (event.action === "previous") this.player.prev();
     else this.player.next();
+  }
+
+  private publishMedia() {
+    if (this.disposed || !this.connected) return;
+    const song = this.player.displaySong ?? this.player.song;
+    const metadata = song ? { source: song.source, id: song.id, title: song.name, artist: song.artist, album: song.album,
+      coverUrl: song.source === "local" ? null : this.player.coverUrl ?? song.pic ?? null } : null;
+    // Local URLs are intentionally excluded: Rust resolves the database track ID.
+    const value = JSON.stringify([metadata, this.player.coverUrl ?? ""]);
+    if (value === this.lastMedia) return;
+    this.lastMedia = value;
+    const version = ++this.mediaVersion;
+    void enqueue(async () => {
+      if (!this.disposed) await invoke("system_media_metadata", { session: this.session, version, metadata });
+    }).catch(error => { if (!this.disposed) { this.lastMedia = ""; this.onError("系统媒体信息同步失败：" + String(error)); } });
   }
 
   private publish() {

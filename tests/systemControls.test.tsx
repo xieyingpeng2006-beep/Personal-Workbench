@@ -130,7 +130,7 @@ it("disconnects an in-flight old connect before connecting a replacement", async
   const next = new SystemControls(player, vi.fn()); bridges.push(next); await flush();
   expect(calls("system_player_connect")).toHaveLength(1);
   pending.resolve([]); await next.ready; await flush();
-  expect(vi.mocked(invoke).mock.calls.map(call => call[0])).toEqual(["system_player_connect", "system_player_disconnect", "system_player_connect"]);
+  expect(vi.mocked(invoke).mock.calls.map(call => call[0])).toEqual(["system_player_connect", "system_player_disconnect", "system_player_connect", "system_media_metadata"]);
   old.dispose(); send(next, "toggle"); send(old, "toggle");
   expect(player.toggle).toHaveBeenCalledTimes(1); expect(listeners.size).toBe(1);
 });
@@ -218,4 +218,21 @@ it("skips native bridging in a browser preview", async () => {
   const { useSystemControls } = await import("../src/hooks/useSystemControls");
   renderHook(() => useSystemControls(vi.fn())); await flush();
   expect(listen).not.toHaveBeenCalled(); expect(calls("system_player_connect")).toHaveLength(0);
+});
+
+it("publishes title changes without progress traffic and keeps local asset paths out of SMTC", async () => {
+  const { player, bridge } = await connect();
+  const initial = calls("system_media_metadata").length;
+  player.emit(); await flush(); expect(calls("system_media_metadata")).toHaveLength(initial);
+  player.song = { ...player.song, name: "edited", pic: "http://asset.localhost/private.png" }; player.emit(); await flush();
+  expect(calls("system_media_metadata").at(-1)?.[1]).toMatchObject({ session: bridge.session, metadata: { source: "local", title: "edited", coverUrl: null } });
+});
+
+it("SMTC play and pause commands do not toggle an already matching playback state", async () => {
+  const { player, bridge } = await connect();
+  send(bridge, "pause", 1); expect(player.toggle).not.toHaveBeenCalled();
+  send(bridge, "play", 2); expect(player.toggle).toHaveBeenCalledTimes(1);
+  player.playing = true; send(bridge, "play", 3); expect(player.toggle).toHaveBeenCalledTimes(1);
+  send(bridge, "pause", 4); expect(player.toggle).toHaveBeenCalledTimes(2);
+  send(bridge, "pause", 4); expect(player.toggle).toHaveBeenCalledTimes(2);
 });

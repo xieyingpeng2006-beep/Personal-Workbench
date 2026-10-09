@@ -9,6 +9,7 @@ mod requests;
 mod snapshot;
 mod sse;
 mod system_integration;
+mod system_media;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -42,6 +43,7 @@ pub fn run() {
             system_integration::system_player_connect,
             system_integration::system_player_sync,
             system_integration::system_player_disconnect,
+            system_integration::system_media_metadata,
             requests::cancel_request,
             persistence::execute_transaction,
             library::library_scan_folder,
@@ -52,6 +54,9 @@ pub fn run() {
             library::library_remove_track,
             library::library_reveal_track,
             library::library_update_metadata,
+            library::library_pick_cover,
+            library::library_discard_cover,
+            library::library_resolve_cover,
             library::library_remove_root,
             library::library_resolve_playback,
             library::library_lyric,

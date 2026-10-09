@@ -6,6 +6,7 @@ export interface LibraryTrack {
   id: string; canonical_path: string; title: string; artists: string[];
   album: string | null; duration_ms: number | null;
   availability: "available" | "missing" | "unreadable"; lyric_path: string | null;
+  cover_key?: string | null; cover_source?: "none" | "embedded" | "sidecar" | "manual"; cover_edited?: boolean;
 }
 export interface LibraryRoot {
   id: string; canonical_path: string; recursive: boolean; last_scan_at: number | null; track_count: number;
@@ -15,6 +16,7 @@ export interface ImportProgress { request_id: string; phase: "scanning" | "metad
 export interface ImportResult {
   root_id: string; track_count: number; persisted: true;
   added_count: number; updated_count: number; duplicate_count: number;
+  cover_warning_count?: number;
 }
 
 export const libraryInvoke = <T>(command: string, args: Record<string, unknown> = {}) =>

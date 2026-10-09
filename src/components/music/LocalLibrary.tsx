@@ -60,6 +60,7 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
       // A successful disk commit must refresh the persistent player's lyrics,
       // even if this panel has since closed. Failure/cancellation never does.
       void player.refreshLocalLyrics();
+      void player.refreshCover();
       if (mounted.current) {
         // Prevent an older list response from replacing the committed snapshot.
         readGeneration.current++;
@@ -68,6 +69,7 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
         const summary = result.added_count === undefined ? `${result.track_count} 首`
           : `新增 ${result.added_count} 首，更新 ${result.updated_count} 首，跳过重复 ${result.duplicate_count} 首`;
         showToast?.(`导入完成：${summary}${refreshed ? "" : "，列表刷新失败，请重试"}`);
+        if (result.cover_warning_count) setError(`${result.cover_warning_count} 张封面无法使用，已尝试其他封面或使用默认黑胶；音乐导入成功。`);
         if (result.duplicate_count > 0) setDuplicates(result.duplicate_count);
       }
     } catch (cause) {
@@ -101,7 +103,8 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
     if (operation.current) throw new Error("曲库正在处理其他操作，请稍后重试");
     operation.current = true; setBusy(true);
     try {
-      const updated = await libraryInvoke<LibraryTrack>("library_update_metadata", { trackId: id, metadata });
+      const { coverToken, ...fields } = metadata;
+      const updated = await libraryInvoke<LibraryTrack>("library_update_metadata", { trackId: id, metadata: fields, ...(coverToken ? { coverToken } : {}) });
       // The commit still applies to the persistent player after panel unmount.
       player.updateLocalTrackMetadata(libraryTrack(updated));
       if (mounted.current) {

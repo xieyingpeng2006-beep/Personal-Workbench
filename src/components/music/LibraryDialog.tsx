@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { LibraryTrack } from "../../lib/music/library";
+import { libraryInvoke, type LibraryTrack } from "../../lib/music/library";
 
 export function LibraryDialog({ title, children, onClose, locked = false }: {
   title: string; children: ReactNode; onClose: () => void; locked?: boolean;
@@ -45,7 +45,7 @@ export function LibraryDialog({ title, children, onClose, locked = false }: {
   </div>, document.body);
 }
 
-export interface LibraryMetadata { title: string; artists: string[]; album: string | null }
+export interface LibraryMetadata { title: string; artists: string[]; album: string | null; coverToken?: string }
 
 export function LibraryMetadataEditor({ track, onSave, onClose }: {
   track: LibraryTrack; onSave: (metadata: LibraryMetadata) => Promise<void>; onClose: () => void;
@@ -54,27 +54,48 @@ export function LibraryMetadataEditor({ track, onSave, onClose }: {
   const [artists, setArtists] = useState(track.artists.join("\n"));
   const [album, setAlbum] = useState(track.album ?? "");
   const [saving, setSaving] = useState(false), [error, setError] = useState("");
+  const [picking, setPicking] = useState(false), [preview, setPreview] = useState("");
+  const token = useRef<string | undefined>(undefined);
   const guard = useRef(false), mounted = useRef(false);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const discard = (value: string | undefined) => { if (value) void libraryInvoke("library_discard_cover", { token: value }).catch(console.error); };
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; if (!guard.current) discard(token.current); }; }, []);
+  const pickCover = async () => {
+    if (guard.current) return;
+    guard.current = true; setPicking(true); setError("");
+    try {
+      const selected = await libraryInvoke<{ token: string; url: string } | null>("library_pick_cover", { trackId: track.id });
+      if (selected) {
+        if (!mounted.current) { discard(selected.token); return; }
+        discard(token.current); token.current = selected.token; setPreview(selected.url);
+      }
+    } catch (cause) { if (mounted.current) setError("更换封面失败：" + String(cause)); }
+    finally { guard.current = false; if (mounted.current) setPicking(false); else discard(token.current); }
+  };
   const save = async () => {
     if (guard.current) return;
     if (!title.trim()) { setError("歌曲标题不能为空"); return; }
     guard.current = true; setSaving(true); setError("");
     try {
-      await onSave({ title: title.trim(), artists: [...new Set(artists.split(/\r?\n/).map(value => value.trim()).filter(Boolean))], album: album.trim() || null });
+      await onSave({ title: title.trim(), artists: [...new Set(artists.split(/\r?\n/).map(value => value.trim()).filter(Boolean))], album: album.trim() || null, ...(token.current ? { coverToken: token.current } : {}) });
+      token.current = undefined;
       if (mounted.current) onClose();
     } catch (cause) { if (mounted.current) setError("保存失败：" + String(cause)); }
-    finally { guard.current = false; if (mounted.current) setSaving(false); }
+    finally { guard.current = false; if (mounted.current) setSaving(false); else discard(token.current); }
   };
-  return <LibraryDialog title="歌曲详细信息" onClose={onClose} locked={saving}>
+  return <LibraryDialog title="歌曲详细信息" onClose={onClose} locked={saving || picking}>
     <p className="mp-library-file-path">{track.canonical_path}</p>
     <form onSubmit={event => { event.preventDefault(); void save(); }}>
       <div className="field"><label htmlFor="library-title">标题（Title）</label><input className="input" id="library-title" maxLength={512} disabled={saving} value={title} onChange={event => setTitle(event.target.value)} /></div>
       <div className="field"><label htmlFor="library-artists">歌手（Artist，每行一位）</label><textarea className="textarea" id="library-artists" disabled={saving} value={artists} onChange={event => setArtists(event.target.value)} rows={3} /></div>
       <div className="field"><label htmlFor="library-album">专辑（Album）</label><input className="input" id="library-album" maxLength={512} disabled={saving} value={album} onChange={event => setAlbum(event.target.value)} /></div>
+      <div className="field mp-library-cover-picker">
+        {preview && <img src={preview} alt="待保存封面" width={80} height={80} />}
+        <button type="button" className="btn btn-soft" disabled={saving || picking} onClick={() => void pickCover()}>{picking ? "读取图片…" : "更换封面"}</button>
+        <span>{preview ? "保存后生效，重新扫描保留" : track.cover_edited ? "手动封面，重新扫描保留" : "自动提取封面 · JPEG/PNG，最大 10 MiB"}</span>
+      </div>
       <p>修改保存在曲库中，重新扫描会保留。</p>
       {error && <div className="mp-error" role="alert">{error}</div>}
-      <div className="modal-actions"><button type="button" className="btn btn-soft" disabled={saving} onClick={onClose}>取消</button><button type="submit" className="btn btn-primary" disabled={saving}>{saving ? "保存中…" : "保存"}</button></div>
+      <div className="modal-actions"><button type="button" className="btn btn-soft" disabled={saving || picking} onClick={onClose}>取消</button><button type="submit" className="btn btn-primary" disabled={saving || picking}>{saving ? "保存中…" : "保存"}</button></div>
     </form>
   </LibraryDialog>;
 }

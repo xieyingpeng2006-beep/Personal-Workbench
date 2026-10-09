@@ -3,7 +3,7 @@
 > 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
 > 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
 
-> **2026-10-09 最新交接：P4.2跨路径元数据去重已修复，检查点3c266cf，前端210/Rust102及完整构建/严格Clippy通过，tauri dev保留待人工复验。先阅读根PROJECT_SUMMARY.md7.15和第二十五节；旧路径去重规则已更新。**
+> **2026-10-09 最新交接：P4.1/P4.2已验收通过；P4.3封面与SMTC已实施，检查点82bb611，前端221/Rust116及完整构建/严格Clippy通过，tauri dev保留供人工验收。先阅读根PROJECT_SUMMARY.md7.16和第二十六节。**
 
 ## 一、常用命令
 
@@ -278,3 +278,11 @@ src-tauri/（Rust 后端）
 - 沿用提交成功后“检测到 X 首重复歌曲，已自动跳过”的弹窗；失败/取消保留原数据库且不显示成功。统计仍包含同路径未变的已登记项，因此重扫数量可包含原曲目和副本。
 - 保留209/97，新增1项前端和5项Rust回归，最新前端19文件/210项、Rust102项；完整npm test/build、Cargo offline/locked顺序test、严格Clippy、build均通过，保留既有MSVC linker_messages。无新依赖、迁移或权限变化，播放器和ID3写入策略保持。
 - npm run tauri dev原窗口经后端热编译已加载修复并保留。scripts/library-dedup-dev-smoke.mjs真实WebView2使用自建带RIFF标签的WAV验证改名副本跳过、原UUID稳定、不同专辑/时长共存及重扫成功弹窗；临时数据库条目和wb-library-dedup-*目录全部清理，原有曲库/账号未改。MP3复制实际听感/UI由用户复验；本轮修复未提交、未打包。
+
+## 二十六、P4.3 专辑封面与 Windows SMTC（2026-10-09，待人工验收）
+- 用户已确认P4.1/P4.2验收通过，并批准P4.3；检查点82bb611（基于509e094），根文档备份在.codex-checkpoints/p4-3-20261009/。本轮实现尚未提交、未打包，完整设计/踩坑/验收见workbench-tauri/docs/P4_PLAN.md最新节。
+- V11追加cover_key/cover_source/cover_edited，独立于metadata_edited；旧记录需重新扫描提取封面。Lofty提取内嵌正面优先，再同名/cover/folder JPEG/PNG；10MiB/1600万像素/最长512px，坏图警告与默认黑胶降级。UUID图片由应用管理，先原子文件暂存再真实事务提交引用，失败/取消清理新图，人工封面重扫保留；去重规则保持P4.2。
+- 编辑弹窗Rust chooser+窗口/曲目绑定临时token，取消/卸载清理，保存与标签同事务。独立封面RequestScope/代际和异步decode/淡入，封面不阻塞音频；单Audio/HMR/seek/暂停/队列/歌词边界保持。受控asset单文件授权增加资源种类及image/png，不扩大scope/CSP/capabilities。
+- image0.25.10仅JPEG/PNG，Windows绑定0.62.2与Tauri HWND一致。原生SMTC扩展现有session/version桥，文字先更新、封面后台按Rust本地文件更新；成功后Media*只走SMTC，失败保留全局快捷键回退，Play/Pause幂等。旧封面任务取消/版本过滤和缓存清理；无新增npm依赖。
+- 保留210/102，新增11/14，最新前端20文件/221项、Rust116项；完整npm test/build及Cargo offline/locked顺序test/严格Clippy/build全通过，既有MSVC链接器提示保留。
+- tauri dev保留。自建临时WAV/PNG真实WebView2烟测通过512px受控图片、无图、播放readyState4、seek/暂停和重扫刷新；Windows只读确认SMTC标题/状态。检测用户播放后停止界面自动操作并仅清理自身测试数据，保留用户播放。系统缩略图视觉/实体媒体键/手动chooser/亮暗主题人工验收待完成；CDP19226仅本次进程参数、不写配置。

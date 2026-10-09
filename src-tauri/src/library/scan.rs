@@ -18,6 +18,9 @@ pub struct ScanCandidate {
     pub album: Option<String>,
     pub duration_ms: Option<i64>,
     pub lyric_path: Option<String>,
+    pub cover_key: Option<String>,
+    pub cover_source: String,
+    pub cover_warning_count: usize,
     // Explicitly distinguish a filename/stat preview from parsed audio tags.
     pub metadata_pending: bool,
 }
@@ -208,6 +211,9 @@ pub fn scan_folder(
                             album: None,
                             duration_ms: None,
                             lyric_path: None,
+                            cover_key: None,
+                            cover_source: "none".into(),
+                            cover_warning_count: 0,
                             metadata_pending: true,
                         });
                         progress.audio_candidates = candidates.len() + directory_candidates.len();

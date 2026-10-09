@@ -77,3 +77,21 @@
 - 沿用提交成功后“检测到 X 首重复歌曲，已自动跳过”的弹窗；失败/取消保留原数据库且不显示成功。统计仍包含同路径未变的已登记项，因此重扫数量可包含原曲目和副本。
 - 保留209/97，新增1项前端和5项Rust回归，最新前端19文件/210项、Rust102项；完整npm test/build、Cargo offline/locked顺序test、严格Clippy、build均通过，保留既有MSVC linker_messages。无新依赖、迁移或权限变化，播放器和ID3写入策略保持。
 - npm run tauri dev原窗口经后端热编译已加载修复并保留。scripts/library-dedup-dev-smoke.mjs真实WebView2使用自建带RIFF标签的WAV验证改名副本跳过、原UUID稳定、不同专辑/时长共存及重扫成功弹窗；临时数据库条目和wb-library-dedup-*目录全部清理，原有曲库/账号未改。MP3复制实际听感/UI由用户复验；本轮修复未提交、未打包。
+
+
+## P4.3 专辑封面与 Windows SMTC（2026-10-09，已实施，待人工验收）
+
+- 用户确认 P4.1/P4.2 全部验收通过，并批准 V11→封面提取/持久化→编辑与异步 UI→SMTC 的实施顺序。实施前检查点 82bb611，基于 P4.2 验收提交 509e094；根文档备份在工作区 .codex-checkpoints/p4-3-20261009/。本轮未提交实现、未生成安装包。
+- V11 只追加 music_local_track.cover_key（可空）、cover_source（none/embedded/sidecar/manual）、cover_edited（0/1）。V1–V10 保持；图片以 UUID.png 存在 app_local_data_dir/library-covers，数据库存相对标识，URL运行时生成。封面人工标记与 metadata_edited 独立；只换封面且标签未变不设置标签人工保护，重扫保护手动封面。旧记录初始无封面，需点击“重新扫描”提取。
+- 新 library/covers.rs 复用 Lofty 0.25.4，独立封面解析与原标签严格解析分开。顺序为人工保护→内嵌 CoverFront→其他有效内嵌图片→同名 jpg/jpeg/png→cover→folder（ASCII大小写兼容，同优先级歧义不猜测）。每目录建立图片索引，只读取同目录普通图片，不跟随链接/reparse point；损坏/不支持/超限候选累计警告后尝试下一候选，无图回默认黑胶，不把音频导入伪装失败。
+- 新 image 0.25.10，仅启用 jpeg/png；输入10 MiB、1600万像素，解码资源限制，缩略图最长边512px；单批暂存输出上限256 MiB。后台逐首处理/检查取消，音频stat在合并前再次复核。批量提取和手动图片解码在曲库写入锁外完成，避免阻塞切歌；活动暂存登记与回收互斥，防止并发清理误删待提交图片，失败自动清理。新文件先同目录临时写入/sync/rename，再真实SQLite事务提交引用；Staged所有权在失败/取消时清理新文件，提交后按DB及有效待保存token回收无引用文件，异常清理可见且不反转已提交成功。崩溃遗留由曲库读取/操作时回收；数据库与文件系统不是跨资源事务。
+- library_pick_cover 使用Rust原生chooser，trackId绑定窗口/曲目生成随机临时token，16项上限/1小时有效期；前端只能提交token，不能传任意图片路径落盘。取消/替换/卸载通过library_discard_cover清理；保存沿用library_update_metadata，标题/歌手/专辑和封面在一个事务提交，失败保留输入、预览与旧记录，成功后才提示。原LibraryDialog焦点、键盘豁免、busy和提交后卸载同步保持。
+- library_resolve_cover 通过DB trackId解析并动态授权确切图片，asset授权键增加资源种类，音频和封面不会互相覆盖；移除曲目统一撤销。asset handler新增image/png MIME，核心scope与可撤销登记双重校验保持，scope=[]、CSP和前端capabilities不扩大。P4.2元数据去重指纹/版本边界不加入封面。
+- player.coverUrl/独立coverRequests与媒体代际控制异步解析，切歌/停止/dispose过滤旧结果，封面请求不加入音频启动Promise；解析成功同步本地Song.pic，经现有Track.coverUrl映射统一显示。CoverImage独立预加载/decode，180ms淡入（尊重reduced-motion），无图/坏图保留黑胶默认样式，替换/卸载解绑图片回调。重扫成功/手动保存刷新当前封面，不改变唯一Audio/src/seek/暂停意图；只换封面不重读歌词。保留全局HMR owner、纯队列移交及不自动续播契约。
+- 新Windows专用直接依赖windows 0.62.2，与Tauri HWND版本一致（0.61.3存在跨版本类型冲突，已纠正）；原生GetForWindow获取SMTC，不创建第二播放器。SystemControls复用session/version及串行IPC桥，新增独立system_media_metadata快速提交文字，后台处理缩略图；只有元数据/封面变化才发送，进度通知不产生额外媒体IPC。本地缩略图由Rust按DB读取本地文件，通过StorageFile/CreateFromFile交给Windows，不传asset URL。
+- SMTC成功时不注册Media*全局快捷键，ButtonPressed统一路由到原单例；失败时保留P4.1逐项注册回退。Play/Pause为幂等明确操作，上下首仍原队列，托盘与普通空格/箭头保持。后台封面任务AbortHandle取消+session/version过滤，替换、断开、退出清理订阅/任务/临时图片；在线图片使用共享独立HTTP客户端、HTTPS音乐图片域名校验、禁止重定向、5秒总预算和图片大小限制，无Cookie/签名URL日志。在线临时图在app_cache_dir/system-covers并自动回收。
+- 完整验证：保留原210/102，新增11项前端和14项Rust，最新前端20文件/221项、Rust116项；npm test、npm run build、cargo test --offline --locked、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked全部通过。既有MSVC linker_messages保留。沙箱临时目录ENOENT及OUT_DIR/路径规范化问题通过完整权限运行验证解决，未删除锁文件或放宽lint。
+- npm run tauri dev 已启动并保留。scripts/artwork-dev-smoke.mjs 使用自建临时中文WAV/PNG/LRC验证实际V11字段、512px受控图片decode、无封面none、真实Audio readyState=4、seek/暂停、重扫刷新全部通过。scripts/system-media-inspect.ps1只读确认Windows中本应用会话及标题/Paused同步；首次缩略图流观测有PowerShell COM投影尺寸问题，修正后用户已切回自己的无封面旧曲目，未把系统封面字节/原生视觉或实体媒体键验证记为完整通过。
+- 检测到用户真实播放后停止界面操作，后续只读确认用户local播放readyState=4且SMTC文字/Playing同步；只清理本次曲库条目、目录、临时文件和观察监听，保留用户当前播放、队列、账号与原有曲库。localhost CDP19226只在本次进程参数，不写项目配置。最终并发保护补测后Rust为116项，完整test/严格Clippy/build再次通过，开发窗口已重启加载最终后端；新一轮原生自动测试在创建临时数据前检测到用户播放并安全跳过，只读确认新进程响应及SMTC当前曲名/Playing同步。
+
+人工验收：先对原曲库“重新扫描”补齐旧记录封面；检查带MP3内嵌封面/同名或cover/folder图片/无图片的显示；编辑弹窗更换封面，保存、重扫、重启后保留，取消/坏图保持旧值；播放/暂停/seek时更换封面无跳进度，快速切歌无旧图覆盖；亮暗主题、最小化/托盘、Windows媒体面板缩略图及后台实体媒体键一次只执行一次。Windows是否在音量浮层显示媒体卡由系统版本决定。

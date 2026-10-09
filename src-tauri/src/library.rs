@@ -1,5 +1,6 @@
 //! Local library: stage first, publish once, serve only registered media.
 pub mod asset;
+pub(crate) mod covers;
 mod dedup;
 #[cfg(test)]
 mod experience_tests;
@@ -20,6 +21,195 @@ use tauri_plugin_sql::DbInstances;
 pub struct LibraryState {
     mutation: tokio::sync::Mutex<()>,
     pub grants: asset::AssetGrants,
+    pending_covers: std::sync::Mutex<std::collections::HashMap<String, PendingCover>>,
+}
+
+struct PendingCover {
+    window: String,
+    track: String,
+    key: String,
+    created: std::time::Instant,
+}
+
+async fn collect_covers(
+    app: &tauri::AppHandle,
+    pool: &sqlx::SqlitePool,
+    state: &LibraryState,
+) -> Result<(), String> {
+    let mut keys: std::collections::HashSet<String> =
+        sqlx::query_scalar("SELECT cover_key FROM music_local_track WHERE cover_key IS NOT NULL")
+            .fetch_all(pool)
+            .await
+            .map_err(store::storage)?
+            .into_iter()
+            .collect();
+    {
+        let mut pending = state.pending_covers.lock().map_err(store::storage)?;
+        let expired: Vec<_> = pending
+            .iter()
+            .filter(|(_, item)| item.created.elapsed().as_secs() > 3600)
+            .map(|(token, _)| token.clone())
+            .collect();
+        for token in expired {
+            pending.remove(&token);
+            state.grants.revoke(&format!("preview:{token}"))?;
+        }
+        keys.extend(pending.values().map(|item| item.key.clone()));
+    }
+    let directory = covers::directory(app)?;
+    tauri::async_runtime::spawn_blocking(move || covers::collect(&directory, &keys))
+        .await
+        .map_err(store::storage)?
+}
+fn report_cleanup(result: Result<(), String>) {
+    if let Err(error) = result {
+        eprintln!("封面清理失败：{error}");
+    }
+}
+
+pub(crate) async fn system_cover_path(
+    app: &tauri::AppHandle,
+    id: &str,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let state = app.state::<LibraryState>();
+    let _guard = state.mutation.lock().await;
+    let databases = app.state::<DbInstances>();
+    let track = store::find(&database_pool(&databases).await?, id).await?;
+    let Some(key) = track.cover_key else {
+        return Ok(None);
+    };
+    let directory = covers::directory(app)?;
+    tauri::async_runtime::spawn_blocking(move || covers::readable(&directory, &key).map(Some))
+        .await
+        .map_err(store::storage)?
+}
+
+#[derive(serde::Serialize)]
+pub struct CoverPreview {
+    token: String,
+    url: String,
+}
+
+#[tauri::command]
+pub async fn library_pick_cover(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    databases: tauri::State<'_, DbInstances>,
+    state: tauri::State<'_, LibraryState>,
+    track_id: String,
+) -> Result<Option<CoverPreview>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let pool = database_pool(&databases).await?;
+    store::find(&pool, &track_id).await?;
+    let chooser = app.clone();
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        chooser
+            .dialog()
+            .file()
+            .set_title("选择专辑封面")
+            .add_filter("封面图片", &["jpg", "jpeg", "png"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(store::storage)?;
+    let Some(selected) = selected else {
+        return Ok(None);
+    };
+    let selected = selected
+        .into_path()
+        .map_err(|_| "[unsupported] 不支持该图片地址")?;
+    let directory = covers::directory(&app)?;
+    let (key, mut staged) =
+        tauri::async_runtime::spawn_blocking(move || covers::manual(&directory, &selected))
+            .await
+            .map_err(store::storage)??;
+    let _guard = state.mutation.lock().await;
+    store::find(&pool, &track_id).await?;
+    report_cleanup(collect_covers(&app, &pool, &state).await);
+    if state.pending_covers.lock().map_err(store::storage)?.len() >= 16 {
+        return Err("[storage] 待保存封面过多，请关闭其他编辑窗口".into());
+    }
+    let path = covers::readable(&covers::directory(&app)?, &key)?;
+    window
+        .asset_protocol_scope()
+        .allow_file(&path)
+        .map_err(store::storage)?;
+    let url = window
+        .convert_file_src(&path, None)
+        .map_err(store::storage)?;
+    let token = uuid::Uuid::new_v4().to_string();
+    state
+        .grants
+        .allow_cover(window.label(), &format!("preview:{token}"), path)?;
+    state.pending_covers.lock().map_err(store::storage)?.insert(
+        token.clone(),
+        PendingCover {
+            window: window.label().into(),
+            track: track_id,
+            key,
+            created: std::time::Instant::now(),
+        },
+    );
+    staged.commit();
+    Ok(Some(CoverPreview { token, url }))
+}
+
+#[tauri::command]
+pub async fn library_discard_cover(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    databases: tauri::State<'_, DbInstances>,
+    state: tauri::State<'_, LibraryState>,
+    token: String,
+) -> Result<(), String> {
+    let _guard = state.mutation.lock().await;
+    let pool = database_pool(&databases).await?;
+    {
+        let mut pending = state.pending_covers.lock().map_err(store::storage)?;
+        if pending
+            .get(&token)
+            .is_some_and(|item| item.window == window.label())
+        {
+            pending.remove(&token);
+            state.grants.revoke(&format!("preview:{token}"))?;
+        }
+    }
+    collect_covers(&app, &pool, &state).await
+}
+
+#[tauri::command]
+pub async fn library_resolve_cover(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    databases: tauri::State<'_, DbInstances>,
+    state: tauri::State<'_, LibraryState>,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    track_id: String,
+    request_id: String,
+) -> Result<Option<String>, String> {
+    requests
+        .run(window.label(), Some(request_id), async {
+            let _guard = state.mutation.lock().await;
+            let track = store::find(&database_pool(&databases).await?, &track_id).await?;
+            let Some(key) = track.cover_key else {
+                return Ok(None);
+            };
+            let directory = covers::directory(&app)?;
+            let path =
+                tauri::async_runtime::spawn_blocking(move || covers::readable(&directory, &key))
+                    .await
+                    .map_err(store::storage)??;
+            window
+                .asset_protocol_scope()
+                .allow_file(&path)
+                .map_err(store::storage)?;
+            let url = window
+                .convert_file_src(&path, None)
+                .map_err(store::storage)?;
+            state.grants.allow_cover(window.label(), &track.id, path)?;
+            Ok(Some(url))
+        })
+        .await
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -55,9 +245,14 @@ pub async fn library_pick_folder(app: tauri::AppHandle) -> Result<Option<String>
 
 #[tauri::command]
 pub async fn library_list(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, LibraryState>,
     databases: tauri::State<'_, DbInstances>,
 ) -> Result<store::LibrarySnapshot, String> {
-    store::list(&database_pool(&databases).await?).await
+    let _guard = state.mutation.lock().await;
+    let pool = database_pool(&databases).await?;
+    report_cleanup(collect_covers(&app, &pool, &state).await);
+    store::list(&pool).await
 }
 
 #[tauri::command]
@@ -70,6 +265,7 @@ pub async fn library_import_folder(
     recursive: bool,
     request_id: String,
 ) -> Result<store::ImportResult, String> {
+    let app = window.app_handle().clone();
     let pool = database_pool(&databases).await?;
     let registration = tasks.begin(window.label(), &request_id)?;
     let scan_window = window.clone();
@@ -118,8 +314,27 @@ pub async fn library_import_folder(
     let result = match preview {
         Err(error) => Err(error),
         Ok(preview) => {
-            let _guard = state.mutation.lock().await;
             scan::check_cancel(registration.cancelled())?;
+            let flag = registration.flag();
+            let protected: Vec<String> =
+                sqlx::query_scalar("SELECT path_key FROM music_local_track WHERE cover_edited=1")
+                    .fetch_all(&pool)
+                    .await
+                    .map_err(store::storage)?;
+            let protected = protected.into_iter().collect();
+            let directory = covers::directory(&app)?;
+            let (preview, mut staged) = tauri::async_runtime::spawn_blocking(move || {
+                let mut preview = preview;
+                metadata::validate_staged(&preview, &flag)?;
+                let staged = covers::stage(&mut preview, directory, &protected, &flag)?;
+                metadata::validate_staged(&preview, &flag)?;
+                Ok::<_, String>((preview, staged))
+            })
+            .await
+            .map_err(store::storage)??;
+            // Cover parsing/decoding never holds the playback resolver's lock.
+            // Recheck under the mutation lock before publishing staged results.
+            let _guard = state.mutation.lock().await;
             let flag = registration.flag();
             let preview = tauri::async_runtime::spawn_blocking(move || {
                 metadata::validate_staged(&preview, &flag)?;
@@ -128,7 +343,7 @@ pub async fn library_import_folder(
             .await
             .map_err(store::storage)??;
             let total = preview.candidates.len();
-            store::import(&pool, &preview, &registration, |completed| {
+            let imported = store::import(&pool, &preview, &registration, |completed| {
                 if completed.is_multiple_of(32) || completed == total {
                     window
                         .emit(
@@ -144,7 +359,13 @@ pub async fn library_import_folder(
                 }
                 Ok(())
             })
-            .await
+            .await;
+            if imported.is_ok() {
+                staged.commit();
+            }
+            drop(staged);
+            report_cleanup(collect_covers(&app, &pool, &state).await);
+            imported
         }
     };
     registration.finish(result)
@@ -152,13 +373,46 @@ pub async fn library_import_folder(
 
 #[tauri::command]
 pub async fn library_update_metadata(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     databases: tauri::State<'_, DbInstances>,
     state: tauri::State<'_, LibraryState>,
     track_id: String,
     metadata: store::MetadataInput,
+    cover_token: Option<String>,
 ) -> Result<store::LibraryTrack, String> {
     let _guard = state.mutation.lock().await;
-    store::update_metadata(&database_pool(&databases).await?, &track_id, metadata).await
+    let pool = database_pool(&databases).await?;
+    let key = if let Some(token) = &cover_token {
+        let pending = state.pending_covers.lock().map_err(store::storage)?;
+        let item = pending
+            .get(token)
+            .filter(|item| {
+                item.window == window.label()
+                    && item.track == track_id
+                    && item.created.elapsed().as_secs() <= 3600
+            })
+            .ok_or("[permission] 封面选择已失效，请重新选择")?;
+        covers::readable(&covers::directory(&app)?, &item.key)?;
+        Some(item.key.clone())
+    } else {
+        None
+    };
+    let track = if key.is_some() {
+        store::update_metadata_cover(&pool, &track_id, metadata, key.as_deref()).await?
+    } else {
+        store::update_metadata(&pool, &track_id, metadata).await?
+    };
+    if let Some(token) = cover_token {
+        state
+            .pending_covers
+            .lock()
+            .map_err(store::storage)?
+            .remove(&token);
+        report_cleanup(state.grants.revoke(&format!("preview:{token}")));
+    }
+    report_cleanup(collect_covers(&app, &pool, &state).await);
+    Ok(track)
 }
 
 #[tauri::command]
@@ -189,13 +443,17 @@ async fn reveal_track_path(
 
 #[tauri::command]
 pub async fn library_remove_track(
+    app: tauri::AppHandle,
     databases: tauri::State<'_, DbInstances>,
     state: tauri::State<'_, LibraryState>,
     track_id: String,
 ) -> Result<(), String> {
     let _guard = state.mutation.lock().await;
-    store::remove_track(&database_pool(&databases).await?, &track_id).await?;
-    state.grants.revoke(&track_id)
+    let pool = database_pool(&databases).await?;
+    store::remove_track(&pool, &track_id).await?;
+    state.grants.revoke(&track_id)?;
+    report_cleanup(collect_covers(&app, &pool, &state).await);
+    Ok(())
 }
 
 #[tauri::command]
@@ -405,6 +663,9 @@ mod tests {
             duration_ms: Some(1000),
             availability: "available".into(),
             lyric_path: Some(scan::canonical(&folder.0.join("中文.lrc")).unwrap().1),
+            cover_key: None,
+            cover_source: "none".into(),
+            cover_edited: false,
         }
     }
     #[test]

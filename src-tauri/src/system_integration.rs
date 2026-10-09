@@ -16,8 +16,10 @@ const CONTROL_EVENT: &str = "system-player-control";
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum PlayerAction {
+pub(crate) enum PlayerAction {
     Toggle,
+    Play,
+    Pause,
     Previous,
     Next,
 }
@@ -40,6 +42,9 @@ struct BridgeState {
 }
 
 impl BridgeState {
+    fn media_current(&self, session: &str, incoming: u64, current: u64) -> bool {
+        self.session.as_deref() == Some(session) && incoming > current
+    }
     fn connect(&mut self, session: String, snapshot: PlaybackSnapshot) {
         self.session = Some(session);
         self.version = 0;
@@ -65,6 +70,10 @@ impl BridgeState {
         let session = self.session.as_ref()?;
         let enabled = match action {
             PlayerAction::Toggle => self.snapshot.has_song || self.snapshot.loading,
+            PlayerAction::Play => {
+                self.snapshot.has_song && !self.snapshot.playing && !self.snapshot.loading
+            }
+            PlayerAction::Pause => self.snapshot.playing || self.snapshot.loading,
             PlayerAction::Previous | PlayerAction::Next => self.snapshot.has_queue,
         };
         if !enabled {
@@ -99,6 +108,11 @@ struct Inner {
     tray: Option<TrayItems>,
     bridge: BridgeState,
     startup_errors: Vec<String>,
+    #[cfg(windows)]
+    smtc: Option<crate::system_media::Controls>,
+    media_version: u64,
+    media_art: Option<crate::system_media::Artwork>,
+    media_task: Option<futures_util::future::AbortHandle>,
 }
 
 #[derive(Default)]
@@ -118,6 +132,16 @@ fn play_label(snapshot: PlaybackSnapshot) -> &'static str {
 }
 
 fn apply_playback(inner: &Inner) -> tauri::Result<()> {
+    #[cfg(windows)]
+    if let Some(smtc) = &inner.smtc {
+        let snapshot = inner.bridge.snapshot;
+        report(smtc.playback(
+            inner.bridge.session.is_some(),
+            snapshot.playing,
+            snapshot.has_song,
+            snapshot.has_queue,
+        ));
+    }
     if let Some(tray) = &inner.tray {
         let ready = inner.bridge.session.is_some();
         let snapshot = inner.bridge.snapshot;
@@ -183,7 +207,7 @@ fn menu_action(id: &str) -> Option<PlayerAction> {
     }
 }
 
-fn route_player(app: &AppHandle, action: PlayerAction) {
+pub(crate) fn route_player(app: &AppHandle, action: PlayerAction) {
     // Keep sequence allocation and emissions on one thread: quick keys must
     // not be reordered when native callbacks originate on different threads.
     let handle = app.clone();
@@ -233,6 +257,28 @@ fn shortcut_action(shortcut: &Shortcut, state: ShortcutState) -> Option<PlayerAc
 }
 
 pub fn setup_shortcuts(app: &tauri::App) {
+    #[cfg(windows)]
+    match crate::system_media::Controls::new(app) {
+        Ok(smtc) => {
+            if let Ok(directory) = app.path().app_cache_dir() {
+                report(crate::library::covers::collect(
+                    &directory.join("system-covers"),
+                    &std::collections::HashSet::new(),
+                ));
+            }
+            app.state::<SystemIntegration>()
+                .inner
+                .lock()
+                .expect("system integration poisoned")
+                .smtc = Some(smtc);
+            // Exclusive route: never register the same hardware keys twice.
+            return;
+        }
+        Err(error) => record_startup_error(
+            app.handle(),
+            format!("系统媒体面板初始化失败，保留媒体键回退：{error}"),
+        ),
+    }
     let plugin = tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
             if let Some(action) = shortcut_action(shortcut, event.state()) {
@@ -284,6 +330,16 @@ pub fn shutdown(app: &AppHandle) {
         app.try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
     {
         report(shortcuts.unregister_all());
+    }
+    #[cfg(windows)]
+    {
+        let state = app.state::<SystemIntegration>();
+        let mut inner = state.inner.lock().expect("system integration poisoned");
+        if let Some(task) = inner.media_task.take() {
+            task.abort();
+        }
+        inner.smtc.take();
+        inner.media_art.take();
     }
 }
 
@@ -406,6 +462,15 @@ pub async fn system_player_connect(
             return Err("应用正在退出".into());
         }
         let mut inner = state.inner.lock().map_err(|e| e.to_string())?;
+        inner.media_version = 0;
+        if let Some(task) = inner.media_task.take() {
+            task.abort();
+        }
+        #[cfg(windows)]
+        if let Some(smtc) = &inner.smtc {
+            report(smtc.metadata(None));
+        }
+        inner.media_art.take();
         inner.bridge.connect(session, snapshot);
         apply_playback(&inner).map_err(|e| e.to_string())?;
         Ok(inner.startup_errors.clone())
@@ -444,6 +509,14 @@ pub async fn system_player_disconnect(
         let state = app.state::<SystemIntegration>();
         let mut inner = state.inner.lock().map_err(|e| e.to_string())?;
         if inner.bridge.disconnect(&session) {
+            if let Some(task) = inner.media_task.take() {
+                task.abort();
+            }
+            #[cfg(windows)]
+            if let Some(smtc) = &inner.smtc {
+                report(smtc.metadata(None));
+            }
+            inner.media_art.take();
             apply_playback(&inner).map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -451,9 +524,113 @@ pub async fn system_player_disconnect(
     .await
 }
 
+#[tauri::command]
+pub async fn system_media_metadata(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    session: String,
+    version: u64,
+    metadata: Option<crate::system_media::Metadata>,
+) -> Result<(), String> {
+    ensure_main(&window)?;
+    if let Some(metadata) = &metadata {
+        metadata.validate()?;
+    }
+    let expected_session = session.clone();
+    let value = metadata.clone();
+    let (abort, registration) = futures_util::future::AbortHandle::new_pair();
+    let accepted = on_main(app.clone(), move |app| {
+        let state = app.state::<SystemIntegration>();
+        let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+        if !inner
+            .bridge
+            .media_current(&session, version, inner.media_version)
+        {
+            return Ok(false);
+        }
+        inner.media_version = version;
+        if let Some(task) = inner.media_task.replace(abort) {
+            task.abort();
+        }
+        #[cfg(windows)]
+        if let Some(smtc) = &inner.smtc {
+            report(smtc.metadata(value.as_ref()));
+        }
+        inner.media_art.take();
+        Ok(true)
+    })
+    .await?;
+    if !accepted {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if let Some(metadata) = metadata {
+        // Download/decode/storage happen outside the ordered bridge IPC and UI thread.
+        tauri::async_runtime::spawn(async move {
+            let result = futures_util::future::Abortable::new(
+                async {
+                    let Some(artwork) = crate::system_media::artwork(&app, &metadata).await? else {
+                        return Ok(());
+                    };
+                    let thumbnail_path = artwork.path.clone();
+                    let reference = tauri::async_runtime::spawn_blocking(move || {
+                        crate::system_media::thumbnail(&thumbnail_path)
+                    })
+                    .await
+                    .map_err(|error| error.to_string())??;
+                    on_main(app, move |app| {
+                        let state = app.state::<SystemIntegration>();
+                        let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+                        if inner.bridge.session.as_deref() == Some(&expected_session)
+                            && inner.media_version == version
+                        {
+                            if let Some(smtc) = &inner.smtc {
+                                report(smtc.thumbnail(&reference));
+                            }
+                            inner.media_art = Some(artwork);
+                        }
+                        Ok(())
+                    })
+                    .await
+                },
+                registration,
+            )
+            .await;
+            if let Ok(Err(error)) = result {
+                eprintln!("系统媒体封面更新失败：{error}");
+            }
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smtc_explicit_controls_are_idempotent_and_metadata_is_session_ordered() {
+        let mut state = BridgeState::default();
+        state.connect("current".into(), loaded());
+        assert!(state.control(PlayerAction::Play).is_some());
+        assert!(state.control(PlayerAction::Pause).is_none());
+        state.update(
+            "current",
+            1,
+            PlaybackSnapshot {
+                playing: true,
+                ..loaded()
+            },
+        );
+        assert!(state.control(PlayerAction::Play).is_none());
+        assert!(state.control(PlayerAction::Pause).is_some());
+        assert!(state.media_current("current", 2, 1));
+        assert!(!state.media_current("old", 100, 1));
+        assert!(!state.media_current("current", 1, 2));
+        assert!(!state.media_current("current", 2, 2));
+        state.disconnect("current");
+        assert!(!state.media_current("current", 3, 2));
+    }
 
     fn loaded() -> PlaybackSnapshot {
         PlaybackSnapshot {

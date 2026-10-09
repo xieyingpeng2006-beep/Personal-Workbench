@@ -877,3 +877,11 @@ body.reduce-transparency .confirm-card{background:#fff8e6}
 .mp-list-head>span{flex:1}
 .mp-list-head>button{margin-left:8px;min-width:28px;color:inherit}
 .mp-source-label{display:inline-block;margin-top:8px;padding:2px 8px;border-radius:6px;font-size:11px;background:var(--accent-soft);color:var(--accent-ink)}
+
+/* P4.3 artwork: image decoding stays outside the rotating disc. */
+.mp-disc .mp-cover-ready { position:absolute; width:68%; height:68%; left:16%; top:16%; object-fit:cover; border-radius:50%; animation:mp-cover-in 180ms ease-out; }
+@keyframes mp-cover-in { from { opacity:0; } to { opacity:1; } }
+.mp-library-cover-picker { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.mp-library-cover-picker img { object-fit:cover; border-radius:8px; }
+.mp-library-cover-picker span { color:var(--text-3); font-size:12px; }
+@media (prefers-reduced-motion: reduce) { .mp-disc .mp-cover-ready { animation:none; } }
