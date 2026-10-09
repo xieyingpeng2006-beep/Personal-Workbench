@@ -1,0 +1,570 @@
+//! Local playlists own stable identities and metadata snapshots, never media URLs.
+use crate::{persistence::database_pool, requests::Requests};
+use serde::{Deserialize, Serialize};
+use sqlx::{Row, SqlitePool};
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+use tauri_plugin_sql::DbInstances;
+pub(crate) mod m3u;
+const MAX_TRACKS: usize = 10_000;
+fn error(e: impl std::fmt::Display) -> String {
+    format!("[storage] 歌单操作失败：{e}")
+}
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+fn name(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().count() > 100 || value.chars().any(char::is_control) {
+        return Err("[invalid_response] 歌单名称需为 1–100 个有效字符".into());
+    }
+    Ok(value.into())
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Song {
+    source: String,
+    id: String,
+    name: String,
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    album: String,
+    #[serde(default)]
+    duration_ms: i64,
+    // Empty on purpose: callers remain compatible with the frontend Song DTO.
+    #[serde(default)]
+    pic: String,
+}
+impl Song {
+    fn validate(&mut self) -> Result<(), String> {
+        if !["local", "netease", "kugou"].contains(&self.source.as_str())
+            || self.id.trim().is_empty()
+            || self.id.len() > 512
+            || self.id.chars().any(char::is_control)
+            || self.name.trim().is_empty()
+            || self.name.chars().count() > 512
+            || self.artist.chars().count() > 4096
+            || self.album.chars().count() > 512
+            || [&self.name, &self.artist, &self.album]
+                .iter()
+                .any(|v| v.chars().any(char::is_control))
+            || self.duration_ms < 0
+        {
+            return Err("[invalid_response] 无效的歌曲快照，不支持会话文件或临时音频地址".into());
+        }
+        self.pic.clear();
+        Ok(())
+    }
+}
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Playlist {
+    id: String,
+    name: String,
+    track_count: i64,
+}
+#[derive(Serialize)]
+pub struct Item {
+    id: String,
+    song: Song,
+    valid: bool,
+    reason: Option<String>,
+}
+#[derive(Clone)]
+struct Entry {
+    song: Song,
+    path: Option<String>,
+}
+#[derive(Serialize)]
+pub struct CommitResult {
+    id: String,
+    added: usize,
+    duplicates: usize,
+    skipped: usize,
+    persisted: bool,
+}
+struct Draft {
+    entries: Vec<Entry>,
+    skipped: usize,
+    created: Instant,
+}
+#[derive(Default)]
+pub struct Drafts(Mutex<HashMap<(String, String), Draft>>);
+#[derive(Serialize)]
+pub struct Preview {
+    token: String,
+    name: String,
+    valid_count: usize,
+    invalid_count: usize,
+    issues: Vec<String>,
+}
+
+async fn list(pool: &SqlitePool) -> Result<Vec<Playlist>, String> {
+    sqlx::query_as("SELECT p.id,p.name,COUNT(t.id) AS track_count FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)
+}
+async fn local(pool: &SqlitePool, id: &str) -> Result<Option<Entry>, String> {
+    let row=sqlx::query("SELECT id,title,artists_json,album,duration_ms,canonical_path,availability FROM music_local_track WHERE id=?").bind(id).fetch_optional(pool).await.map_err(error)?;
+    let Some(row) = row else { return Ok(None) };
+    let path: String = row.try_get("canonical_path").map_err(error)?;
+    let readable_path = path.clone();
+    if row.try_get::<String, _>("availability").map_err(error)? != "available"
+        || !tauri::async_runtime::spawn_blocking(move || {
+            crate::library::asset::readable(&readable_path).is_ok()
+        })
+        .await
+        .map_err(error)?
+    {
+        return Ok(None);
+    }
+    let artists: Vec<String> =
+        serde_json::from_str(row.try_get("artists_json").map_err(error)?).map_err(error)?;
+    Ok(Some(Entry {
+        song: Song {
+            source: "local".into(),
+            id: id.into(),
+            name: row.try_get("title").map_err(error)?,
+            artist: artists.join("/"),
+            album: row
+                .try_get::<Option<String>, _>("album")
+                .map_err(error)?
+                .unwrap_or_default(),
+            duration_ms: row
+                .try_get::<Option<i64>, _>("duration_ms")
+                .map_err(error)?
+                .unwrap_or_default(),
+            pic: String::new(),
+        },
+        path: Some(path),
+    }))
+}
+async fn items(pool: &SqlitePool, id: &str) -> Result<Vec<Item>, String> {
+    let rows=sqlx::query("SELECT id,source,source_id,local_track_id,snapshot_json FROM playlist_tracks WHERE playlist_id=? ORDER BY position,id").bind(id).fetch_all(pool).await.map_err(error)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let mut song: Song =
+            serde_json::from_str(row.try_get("snapshot_json").map_err(error)?).map_err(error)?;
+        song.validate()?;
+        let source: String = row.try_get("source").map_err(error)?;
+        let source_id: String = row.try_get("source_id").map_err(error)?;
+        if song.source != source || song.id != source_id {
+            return Err("[invalid_response] 歌单快照与歌曲身份不一致".into());
+        }
+        let mut valid = true;
+        if source == "local" {
+            let linked: Option<String> = row.try_get("local_track_id").map_err(error)?;
+            if linked.as_deref() == Some(source_id.as_str()) {
+                if let Some(current) = local(pool, &source_id).await? {
+                    song = current.song;
+                } else {
+                    valid = false;
+                }
+            } else {
+                valid = false;
+            }
+        }
+        out.push(Item {
+            id: row.try_get("id").map_err(error)?,
+            song,
+            valid,
+            reason: (!valid).then(|| "失效：文件缺失或曲目已移除".into()),
+        });
+    }
+    Ok(out)
+}
+async fn save(pool: &SqlitePool, id: Option<String>, title: String) -> Result<String, String> {
+    let title = name(&title)?;
+    let time = now();
+    let mut tx = pool.begin().await.map_err(error)?;
+    let id = if let Some(id) = id {
+        let changed = sqlx::query("UPDATE playlists SET name=?,updated_at=? WHERE id=?")
+            .bind(title)
+            .bind(time)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?
+            .rows_affected();
+        if changed != 1 {
+            return Err("[unavailable] 歌单已删除".into());
+        }
+        id
+    } else {
+        let id = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO playlists VALUES(?,?,?,?)")
+            .bind(&id)
+            .bind(title)
+            .bind(time)
+            .bind(time)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        id
+    };
+    tx.commit().await.map_err(error)?;
+    Ok(id)
+}
+async fn commit(
+    pool: &SqlitePool,
+    id: Option<String>,
+    title: Option<String>,
+    entries: Vec<Entry>,
+    mut skipped: usize,
+) -> Result<CommitResult, String> {
+    if entries.len() > MAX_TRACKS {
+        return Err("[invalid_response] 单次添加不能超过 10000 首".into());
+    }
+    // Refresh local identities immediately before committing. A preview never
+    // grants new paths or inserts arbitrary files into the library.
+    let mut ready = Vec::new();
+    for mut entry in entries {
+        entry.song.validate()?;
+        if entry.song.source == "local" {
+            if let Some(current) = local(pool, &entry.song.id).await? {
+                ready.push(current)
+            } else {
+                skipped += 1;
+            }
+        } else {
+            entry.path = None;
+            ready.push(entry);
+        }
+    }
+    if ready.is_empty() {
+        return Err("[unavailable] 没有可添加的有效歌曲，原歌单保持不变".into());
+    }
+    let time = now();
+    let mut tx = pool.begin().await.map_err(error)?;
+    let id = if let Some(id) = id {
+        if sqlx::query("UPDATE playlists SET updated_at=? WHERE id=?")
+            .bind(time)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?
+            .rows_affected()
+            != 1
+        {
+            return Err("[unavailable] 歌单已删除".into());
+        }
+        id
+    } else {
+        let id = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO playlists VALUES(?,?,?,?)")
+            .bind(&id)
+            .bind(name(&title.unwrap_or_default())?)
+            .bind(time)
+            .bind(time)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+        id
+    };
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id=?")
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+    let mut position: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(position),-1)+1 FROM playlist_tracks WHERE playlist_id=?",
+    )
+    .bind(&id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(error)?;
+    let mut added = 0;
+    for entry in &ready {
+        let duplicate: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id=? AND source=? AND source_id=?",
+        )
+        .bind(&id)
+        .bind(&entry.song.source)
+        .bind(&entry.song.id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(error)?;
+        if duplicate > 0 {
+            continue;
+        }
+        if count + added as i64 >= MAX_TRACKS as i64 {
+            return Err("[invalid_response] 歌单最多保存 10000 首歌曲".into());
+        }
+        let local_id = (entry.song.source == "local").then_some(&entry.song.id);
+        // FK rechecks concurrent library removal on this transaction connection.
+        let changed=sqlx::query("INSERT INTO playlist_tracks(id,playlist_id,source,source_id,local_track_id,snapshot_json,local_path_snapshot,position,added_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(playlist_id,source,source_id) DO NOTHING")
+            .bind(uuid::Uuid::new_v4().to_string()).bind(&id).bind(&entry.song.source).bind(&entry.song.id).bind(local_id).bind(serde_json::to_string(&entry.song).map_err(error)?).bind(&entry.path).bind(position).bind(time).execute(&mut *tx).await.map_err(error)?.rows_affected();
+        added += changed as usize;
+        position += changed as i64;
+    }
+    tx.commit().await.map_err(error)?;
+    Ok(CommitResult {
+        id,
+        added,
+        duplicates: ready.len() - added,
+        skipped,
+        persisted: true,
+    })
+}
+
+#[tauri::command]
+pub async fn playlist_list(
+    window: tauri::Window,
+    requests: tauri::State<'_, Requests>,
+    databases: tauri::State<'_, DbInstances>,
+    request_id: String,
+) -> Result<Vec<Playlist>, String> {
+    requests
+        .run(window.label(), Some(request_id), async {
+            list(&database_pool(&databases).await?).await
+        })
+        .await
+}
+#[tauri::command]
+pub async fn playlist_items(
+    window: tauri::Window,
+    requests: tauri::State<'_, Requests>,
+    databases: tauri::State<'_, DbInstances>,
+    id: String,
+    request_id: String,
+) -> Result<Vec<Item>, String> {
+    requests
+        .run(window.label(), Some(request_id), async {
+            items(&database_pool(&databases).await?, &id).await
+        })
+        .await
+}
+#[tauri::command]
+pub async fn playlist_save(
+    databases: tauri::State<'_, DbInstances>,
+    id: Option<String>,
+    name: String,
+) -> Result<String, String> {
+    save(&database_pool(&databases).await?, id, name).await
+}
+#[tauri::command]
+pub async fn playlist_delete(
+    databases: tauri::State<'_, DbInstances>,
+    id: String,
+) -> Result<(), String> {
+    sqlx::query("DELETE FROM playlists WHERE id=?")
+        .bind(id)
+        .execute(&database_pool(&databases).await?)
+        .await
+        .map_err(error)?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn playlist_remove(
+    databases: tauri::State<'_, DbInstances>,
+    id: String,
+    item_id: String,
+) -> Result<(), String> {
+    sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id=? AND id=?")
+        .bind(id)
+        .bind(item_id)
+        .execute(&database_pool(&databases).await?)
+        .await
+        .map_err(error)?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn playlist_add(
+    databases: tauri::State<'_, DbInstances>,
+    id: Option<String>,
+    name: Option<String>,
+    songs: Vec<Song>,
+) -> Result<CommitResult, String> {
+    commit(
+        &database_pool(&databases).await?,
+        id,
+        name,
+        songs
+            .into_iter()
+            .map(|song| Entry { song, path: None })
+            .collect(),
+        0,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn playlist_pick_import(
+    window: tauri::Window,
+    app: tauri::AppHandle,
+    databases: tauri::State<'_, DbInstances>,
+    drafts: tauri::State<'_, Drafts>,
+) -> Result<Option<Preview>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("导入 M3U 歌单")
+            .add_filter("M3U 歌单", &["m3u", "m3u8"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(error)?;
+    let Some(path) = path else { return Ok(None) };
+    let path = path.into_path().map_err(error)?;
+    let pool = database_pool(&databases).await?;
+    let records = sqlx::query("SELECT id,canonical_path FROM music_local_track")
+        .fetch_all(&pool)
+        .await
+        .map_err(error)?;
+    let known: HashMap<String, String> = records
+        .into_iter()
+        .map(|row| {
+            Ok((
+                row.try_get("canonical_path").map_err(error)?,
+                row.try_get("id").map_err(error)?,
+            ))
+        })
+        .collect::<Result<_, String>>()?;
+    let (title, entries, issues) =
+        tauri::async_runtime::spawn_blocking(move || m3u::read(&path, &known))
+            .await
+            .map_err(error)??;
+    let token = uuid::Uuid::new_v4().to_string();
+    let invalid_count = issues.len();
+    let valid_count = entries.len();
+    let mut state = drafts.0.lock().map_err(error)?;
+    state.retain(|_, draft| draft.created.elapsed().as_secs() < 900);
+    if state.len() >= 16 {
+        return Err("[storage] 导入预览过多，请稍后重试".into());
+    }
+    state.insert(
+        (window.label().into(), token.clone()),
+        Draft {
+            entries,
+            skipped: invalid_count,
+            created: Instant::now(),
+        },
+    );
+    Ok(Some(Preview {
+        token,
+        name: title,
+        valid_count,
+        invalid_count,
+        issues: issues.into_iter().take(100).collect(),
+    }))
+}
+#[tauri::command]
+pub fn playlist_discard_import(
+    window: tauri::Window,
+    drafts: tauri::State<'_, Drafts>,
+    token: String,
+) -> Result<(), String> {
+    drafts
+        .0
+        .lock()
+        .map_err(error)?
+        .remove(&(window.label().into(), token));
+    Ok(())
+}
+#[tauri::command]
+pub async fn playlist_commit_import(
+    window: tauri::Window,
+    databases: tauri::State<'_, DbInstances>,
+    drafts: tauri::State<'_, Drafts>,
+    token: String,
+    id: Option<String>,
+    name: Option<String>,
+) -> Result<CommitResult, String> {
+    let draft = drafts
+        .0
+        .lock()
+        .map_err(error)?
+        .remove(&(window.label().into(), token))
+        .ok_or("[unavailable] 导入预览已失效，请重新选择文件")?;
+    if draft.created.elapsed().as_secs() >= 900 {
+        return Err("[unavailable] 导入预览已过期，请重新选择文件".into());
+    }
+    commit(
+        &database_pool(&databases).await?,
+        id,
+        name,
+        draft.entries,
+        draft.skipped,
+    )
+    .await
+}
+#[derive(Serialize)]
+pub struct ExportResult {
+    written: usize,
+    skipped: usize,
+}
+#[tauri::command]
+pub async fn playlist_export(
+    app: tauri::AppHandle,
+    databases: tauri::State<'_, DbInstances>,
+    id: String,
+    format: String,
+) -> Result<Option<ExportResult>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    if !["m3u", "m3u8"].contains(&format.as_str()) {
+        return Err("[invalid_response] 不支持的歌单格式".into());
+    }
+    let pool = database_pool(&databases).await?;
+    let title: String = sqlx::query_scalar("SELECT name FROM playlists WHERE id=?")
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .map_err(error)?;
+    let songs = items(&pool, &id).await?;
+    let mut entries = Vec::new();
+    let mut skipped = 0;
+    for item in songs {
+        if !item.valid {
+            skipped += 1;
+            continue;
+        }
+        let path = if item.song.source == "local" {
+            local(&pool, &item.song.id)
+                .await?
+                .and_then(|entry| entry.path)
+        } else {
+            None
+        };
+        if item.song.source == "local" && path.is_none() {
+            skipped += 1;
+            continue;
+        }
+        entries.push(Entry {
+            song: item.song,
+            path,
+        });
+    }
+    if entries.is_empty() {
+        return Err("[unavailable] 歌单没有可导出的有效歌曲".into());
+    }
+    let filename = format!(
+        "{}.{}",
+        title.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "_"),
+        format
+    );
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("导出歌单")
+            .set_file_name(filename)
+            .add_filter("M3U 歌单", &["m3u", "m3u8"])
+            .blocking_save_file()
+    })
+    .await
+    .map_err(error)?;
+    let Some(path) = path else { return Ok(None) };
+    let path = path.into_path().map_err(error)?;
+    let written = entries.len();
+    tauri::async_runtime::spawn_blocking(move || m3u::write(&path, &entries))
+        .await
+        .map_err(error)??;
+    Ok(Some(ExportResult { written, skipped }))
+}
+
+#[cfg(test)]
+mod tests;

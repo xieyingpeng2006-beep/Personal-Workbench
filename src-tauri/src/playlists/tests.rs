@@ -1,0 +1,264 @@
+use super::*;
+use std::path::PathBuf;
+struct Folder(PathBuf);
+impl Folder {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("wb-playlist-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+async fn pool() -> SqlitePool {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    for m in crate::migrations::migrations() {
+        sqlx::raw_sql(m.sql).execute(&pool).await.unwrap();
+    }
+    pool
+}
+fn song(id: &str) -> Song {
+    Song {
+        source: "netease".into(),
+        id: id.into(),
+        name: "歌曲".into(),
+        artist: "歌手".into(),
+        album: "专辑".into(),
+        duration_ms: 10000,
+        pic: "https://temporary.test/secret".into(),
+    }
+}
+fn entry(id: &str) -> Entry {
+    Entry {
+        song: song(id),
+        path: None,
+    }
+}
+#[test]
+fn crud_deduplicates_and_keeps_order_without_persisting_urls() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        let id = save(&pool, None, " 测试歌单 ".into()).await.unwrap();
+        save(&pool, Some(id.clone()), "重命名".into())
+            .await
+            .unwrap();
+        let result = commit(
+            &pool,
+            Some(id.clone()),
+            None,
+            vec![entry("2"), entry("1"), entry("2")],
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!((result.added, result.duplicates), (2, 1));
+        let rows = items(&pool, &id).await.unwrap();
+        assert_eq!(
+            rows.iter().map(|i| i.song.id.as_str()).collect::<Vec<_>>(),
+            ["2", "1"]
+        );
+        assert!(rows.iter().all(|i| i.song.pic.is_empty()));
+        assert_eq!(list(&pool).await.unwrap()[0].name, "重命名");
+        sqlx::query("DELETE FROM playlists WHERE id=?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM playlist_tracks")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
+    });
+}
+#[test]
+fn failed_add_and_new_import_roll_back_whole_batch() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        let id = save(&pool, None, "旧歌单".into()).await.unwrap();
+        commit(&pool, Some(id.clone()), None, vec![entry("1")], 0)
+            .await
+            .unwrap();
+        sqlx::raw_sql("CREATE TRIGGER fail_item BEFORE INSERT ON playlist_tracks WHEN NEW.source_id='3' BEGIN SELECT RAISE(ABORT,'test failure'); END;").execute(&pool).await.unwrap();
+        assert!(commit(
+            &pool,
+            Some(id.clone()),
+            None,
+            vec![entry("2"), entry("3")],
+            0
+        )
+        .await
+        .is_err());
+        assert_eq!(items(&pool, &id).await.unwrap().len(), 1);
+        assert!(commit(
+            &pool,
+            None,
+            Some("新歌单".into()),
+            vec![entry("2"), entry("3")],
+            0
+        )
+        .await
+        .is_err());
+        assert_eq!(list(&pool).await.unwrap().len(), 1);
+    });
+}
+#[test]
+fn removed_or_missing_local_tracks_are_visible_as_invalid_and_skipped_on_import() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        let folder = Folder::new();
+        let path = folder.0.join("中文 空格.wav");
+        std::fs::write(&path, b"test").unwrap();
+        let path = std::fs::canonicalize(&path)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        sqlx::query("INSERT INTO music_local_track(id,canonical_path,path_key,title,file_size,mtime,added_at,last_seen_at) VALUES('t',?,?,'曲库标题',1,1,1,1)").bind(&path).bind(&path).execute(&pool).await.unwrap();
+        let id = save(&pool, None, "歌单".into()).await.unwrap();
+        let e = Entry {
+            song: Song {
+                source: "local".into(),
+                id: "t".into(),
+                ..song("0")
+            },
+            path: Some(path.clone()),
+        };
+        commit(&pool, Some(id.clone()), None, vec![e.clone()], 0)
+            .await
+            .unwrap();
+        assert_eq!(items(&pool, &id).await.unwrap()[0].song.name, "曲库标题");
+        std::fs::remove_file(&path).unwrap();
+        let rows = items(&pool, &id).await.unwrap();
+        assert!(!rows[0].valid);
+        assert!(rows[0].reason.as_ref().unwrap().contains("失效"));
+        let result = commit(&pool, None, Some("导入".into()), vec![e, entry("1")], 2)
+            .await
+            .unwrap();
+        assert_eq!((result.added, result.skipped), (1, 3));
+        sqlx::query("DELETE FROM music_local_track")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!items(&pool, &id).await.unwrap()[0].valid);
+    });
+}
+#[test]
+fn invalid_names_and_empty_import_never_commit() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        for bad in ["", " ", "bad\nname"] {
+            assert!(save(&pool, None, bad.into()).await.is_err());
+        }
+        assert!(commit(&pool, None, Some("empty".into()), vec![], 4)
+            .await
+            .is_err());
+        assert!(list(&pool).await.unwrap().is_empty());
+    });
+}
+#[test]
+fn m3u_roundtrip_restores_stable_online_identity_and_order() {
+    let rows = vec![
+        entry("123"),
+        Entry {
+            song: Song {
+                source: "kugou".into(),
+                id: "a".repeat(32),
+                ..song("0")
+            },
+            path: None,
+        },
+    ];
+    let text = m3u::render(&rows).unwrap();
+    assert!(!text.contains("temporary.test"));
+    assert!(!text.contains("blob:"));
+    let (parsed, issues) = m3u::parse(&text, std::path::Path::new("."), &HashMap::new()).unwrap();
+    assert!(issues.is_empty());
+    assert_eq!(parsed[0].song.id, "123");
+    assert_eq!(parsed[1].song.source, "kugou");
+    assert_eq!(parsed[0].song.artist, "歌手");
+}
+#[test]
+fn m3u_matches_relative_unicode_and_file_urls_to_library_only() {
+    let folder = Folder::new();
+    let path = folder.0.join("中文 空格.wav");
+    std::fs::write(&path, b"test").unwrap();
+    let canonical = std::fs::canonicalize(&path)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let known = HashMap::from([(canonical.clone(), "track".into())]);
+    let text=format!("\u{feff}#EXTM3U\r\n中文 空格.wav\r\n{}\r\nmissing.wav\r\nhttps://unknown.test/audio.mp3\r\n",reqwest::Url::from_file_path(&path).unwrap());
+    let (entries, issues) = m3u::parse(&text, &folder.0, &known).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].song.id, "track");
+    assert_eq!(issues.len(), 2);
+    let exported = m3u::render(&[Entry {
+        song: Song {
+            source: "local".into(),
+            id: "track".into(),
+            ..song("0")
+        },
+        path: Some(canonical),
+    }])
+    .unwrap();
+    assert_eq!(m3u::parse(&exported, &folder.0, &known).unwrap().0.len(), 1);
+    let unc = m3u::render(&[Entry {
+        song: Song {
+            source: "local".into(),
+            ..song("track")
+        },
+        path: Some(r"\\?\UNC\server\share\歌曲.wav".into()),
+    }])
+    .unwrap();
+    assert!(unc.ends_with("\\\\server\\share\\歌曲.wav\n"));
+}
+#[test]
+fn forged_snapshot_never_redirects_a_file_or_changes_url_identity() {
+    let text="#EXTM3U\n#WB-TRACK:{\"source\":\"netease\",\"id\":\"999\",\"name\":\"伪造\"}\nhttps://music.163.com/#/song?id=123\n#WB-TRACK:{\"source\":\"local\",\"id\":\"victim\",\"name\":\"伪造\"}\nmissing.wav\nhttps://music.163.com.evil.test/song?id=123\n";
+    let (entries, issues) = m3u::parse(text, std::path::Path::new("."), &HashMap::new()).unwrap();
+    assert_eq!(entries[0].song.id, "123");
+    assert_eq!(issues.len(), 2);
+}
+#[test]
+fn m3u8_is_strict_utf8_m3u_supports_gbk_and_export_failure_keeps_old_file() {
+    let folder = Folder::new();
+    let path = folder.0.join("歌单.m3u");
+    let text = "#EXTM3U\n#EXTINF:10,歌名\nhttps://music.163.com/#/song?id=123\n";
+    let (bytes, _, _) = encoding_rs::GBK.encode(text);
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(
+        m3u::read(&path, &HashMap::new()).unwrap().1[0].song.name,
+        "歌名"
+    );
+    let utf8 = folder.0.join("歌单.m3u8");
+    std::fs::write(&utf8, bytes).unwrap();
+    assert!(m3u::read(&utf8, &HashMap::new()).is_err());
+    std::fs::write(&utf8, "old").unwrap();
+    assert!(m3u::write(&utf8, &[entry("invalid/id")]).is_err());
+    assert_eq!(std::fs::read_to_string(&utf8).unwrap(), "old");
+    m3u::write(&utf8, &[entry("123")]).unwrap();
+    assert_eq!(m3u::read(&utf8, &HashMap::new()).unwrap().1.len(), 1);
+}
+#[test]
+fn parser_rejects_oversize_nul_and_excess_tracks_without_partial_success() {
+    let base = std::path::Path::new(".");
+    let known = HashMap::new();
+    for text in [
+        "x".repeat(4_194_305),
+        "x\0y".into(),
+        "missing.wav\n".repeat(10001),
+    ] {
+        assert!(m3u::parse(&text, base, &known).is_err());
+    }
+}

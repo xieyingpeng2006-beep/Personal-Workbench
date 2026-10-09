@@ -5,6 +5,7 @@ import { player, fmtTime } from "../../lib/player";
 import { toSong } from "../../lib/music/bridge";
 import { libraryInvoke, libraryTrack, listLibrary, type ImportProgress, type ImportResult, type LibraryRoot, type LibrarySnapshot, type LibraryTrack } from "../../lib/music/library";
 import { LibraryDialog, LibraryMetadataEditor, type LibraryMetadata } from "./LibraryDialog";
+import { requestAddToPlaylist } from "../../lib/music/playlists";
 
 export function LocalLibrary({ active, showToast }: { active: boolean; showToast?: (message: string) => void }) {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot>({ roots: [], tracks: [] });
@@ -145,7 +146,7 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
       <button disabled={busy} onClick={() => void importFolder(root)}>重新扫描</button>
       <button disabled={busy} onClick={() => void remove("root", root.id)}>移除目录</button>
     </div>)}</div>
-    <div className="mp-library-tracks">{tracks.map(track => <div className="mp-library-track" key={track.id} onDoubleClick={() => play(track.id)}>
+    <div className="mp-library-tracks">{tracks.map(track => <div className="mp-library-track" key={track.id} onContextMenu={event=>requestAddToPlaylist(event,toSong(libraryTrack(track)))} onDoubleClick={() => play(track.id)}>
       <button className="mp-library-title" disabled={track.availability !== "available"} onClick={() => play(track.id)} title={track.canonical_path}>{track.title}</button>
       <span>{track.artists.join(" / ") || "未知作者"}</span>
       <span>{track.duration_ms === null ? "—" : fmtTime(track.duration_ms / 1000)}</span>

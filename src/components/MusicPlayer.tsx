@@ -13,6 +13,9 @@ import { MusicControls, MusicError, MusicProgress, MusicQueue, MusicSong } from 
 import { LocalLibrary } from "./music/LocalLibrary";
 import { MusicDrawer } from "./music/MusicDrawer";
 import { useMeasuredHeight } from "../hooks/useMeasuredHeight";
+import { MyPlaylists } from "./music/LocalPlaylists";
+import { PlaylistContextMenu } from "./music/PlaylistContextMenu";
+import { requestAddToPlaylist } from "../lib/music/playlists";
 
 const SOURCES = [
   { key: "netease", label: "网易云" },
@@ -256,7 +259,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
           {searchErr && <div className="mp-lyric-empty">{searchErr}</div>}
           {searchErr && results.length > 0 && <div className="mp-lyric-hint">保留上次成功搜索：{resultKeyword}</div>}
           {results.map((s, i) => (
-            <div className="mp-result" key={s.source + s.id + i} onDoubleClick={() => playResults(i)}>
+            <div className="mp-result" key={s.source + s.id + i} onContextMenu={event=>requestAddToPlaylist(event,s)} onDoubleClick={() => playResults(i)}>
               {s.pic ? <img src={s.pic} alt="" /> : <div className="mp-result-cover"><Icon name="star" size={16} /></div>}
               <span className="mp-result-name" onClick={() => playResults(i)}>{s.name}{s.fee === 1 && <i className="mp-fee">VIP</i>}</span>
               <span className="mp-result-artist">{s.artist}</span>
@@ -278,7 +281,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
 
       {drawer && <MusicDrawer title={showList ? "播放队列" : "我的歌单"} returnFocus={returnFocus.current}
         onClose={() => { playlistRequests.current.cancel(); setDrawer(null); }}>
-      {showPls ? (
+      {showPls ? (<MyPlaylists>
         <div className="mp-pls-sheet">
           <div className="mp-list-head">网易云歌单<span className="mp-list-tools">{cookieNetease && <button onClick={() => void loadPls()} title="刷新歌单"><Icon name="refresh" size={13} /></button>}</span></div>
           <div className="mp-list-body">
@@ -294,9 +297,9 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
             {pls && !pls.length && <div className="mp-lyric-empty">账号下没有歌单</div>}
           </div>
         </div>
-      ) : <MusicQueue open={showList} onClose={() => setShowList(false)} source={source} embedded />}
+      </MyPlaylists>) : <MusicQueue open={showList} onClose={() => setShowList(false)} source={source} embedded />}
       </MusicDrawer>}
-    </div></>,
+    </div><PlaylistContextMenu /></>,
     document.body,
   );
 }

@@ -6,6 +6,7 @@ import type { SourceId } from "../../lib/music/types";
 import { CoverImage } from "./CoverImage";
 import { LyricTools } from "./LyricTools";
 import { isDbReady } from "../../lib/db";
+import { requestAddToPlaylist } from "../../lib/music/playlists";
 
 export const MusicProgress = memo(function MusicProgress() {
   const cur = usePlayerValue(() => player.cur);
@@ -168,7 +169,7 @@ export const MusicQueue = memo(function MusicQueue({ open, onClose, source, embe
             {!embedded && <button onClick={() => onClose()}><Icon name="close" size={14} /></button>}</div>
           <div className="mp-list-body">
             {p.queue.map((s, i) => (
-              <div key={i} className={"mp-list-item" + (i === p.index ? " on" : "")} onDoubleClick={() => player.playAt(i, false, selected)}>
+              <div key={i} className={"mp-list-item" + (i === p.index ? " on" : "")} onContextMenu={event=>requestAddToPlaylist(event,s)} onDoubleClick={() => player.playAt(i, false, selected)}>
                 <span className="mp-list-name" onClick={() => player.playAt(i, false, selected)}>{s.name}</span>
                 <span className="mp-list-artist">{s.artist}</span>
                 <button aria-label={`从${label}队列移除${s.name}`} onClick={() => { player.removeFromQueue(i, selected); }}><Icon name="close" size={12} /></button>

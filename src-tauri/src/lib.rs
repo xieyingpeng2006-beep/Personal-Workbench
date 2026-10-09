@@ -6,6 +6,7 @@ mod lyrics;
 mod migrations;
 mod music;
 mod persistence;
+mod playlists;
 mod requests;
 mod snapshot;
 mod sse;
@@ -32,6 +33,7 @@ pub fn run() {
         .manage(requests::Requests::default())
         .manage(library::ScanTasks::default())
         .manage(library::LibraryState::default())
+        .manage(playlists::Drafts::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -47,6 +49,16 @@ pub fn run() {
             system_integration::system_media_metadata,
             requests::cancel_request,
             persistence::execute_transaction,
+            playlists::playlist_list,
+            playlists::playlist_items,
+            playlists::playlist_save,
+            playlists::playlist_delete,
+            playlists::playlist_remove,
+            playlists::playlist_add,
+            playlists::playlist_pick_import,
+            playlists::playlist_commit_import,
+            playlists::playlist_discard_import,
+            playlists::playlist_export,
             lyrics::lyric_state,
             lyrics::lyric_cache_put,
             lyrics::lyric_cache_clear,

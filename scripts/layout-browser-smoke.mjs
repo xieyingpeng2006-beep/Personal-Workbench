@@ -22,6 +22,7 @@ await context.addInitScript(() => {
       if (command === "library_list") return { roots:[], tracks:[] };
       if (command === "lyric_state") return { binding:null, cache:null, generation:0 };
       if (command === "lyric_cache_put") return true;
+      if (command === "playlist_list" || command === "playlist_items") return [];
       if (command === "default_task_file") return "";
       if (command === "has_music_cookie" || command === "has_api_key" || command === "plugin:notification|is_permission_granted") return false;
       return null;
@@ -46,6 +47,11 @@ try {
   await page.goto(process.env.WB_LAYOUT_URL || "http://localhost:1420");
   const rail = page.getByRole("navigation", { name:"主入口" });
   await rail.waitFor();
+  const assertSidebarCentered=async()=>{
+    const geometry=await page.locator(".sidebar-shell").evaluate(node=>{const r=node.getBoundingClientRect();return {center:(r.top+r.bottom)/2,viewport:innerHeight,top:r.top,bottom:r.bottom};});
+    assert(Math.abs(geometry.center-geometry.viewport/2)<=1&&geometry.top>=15&&geometry.bottom<=geometry.viewport-15,JSON.stringify(geometry));
+  };
+  await assertSidebarCentered();
   assert.deepEqual(await rail.locator("button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label"))), ["工作台","常用应用","应用","Agent","设置","音乐播放器"]);
   await rail.getByRole("button", { name:"应用", exact:true }).click();
   assert(await page.getByRole("button", { name:"管理应用", exact:true }).isVisible());
@@ -150,6 +156,7 @@ try {
   for(const [width,height] of [[1600,900],[960,640],[400,800]]) {
     await page.setViewportSize({width,height});
     await page.waitForTimeout(50);
+    await assertSidebarCentered();
     const geometry=await page.evaluate(() => {
       const dock=document.querySelector(".player-dock"), d=dock.getBoundingClientRect(), sidebar=document.querySelector(".sidebar-shell").getBoundingClientRect();
       return {width:d.width,center:(d.left+d.right)/2,bottom:innerHeight-d.bottom,radius:getComputedStyle(dock).borderRadius,clearance:d.top-sidebar.bottom,reserved:parseInt(document.documentElement.style.getPropertyValue("--wb-player-dock-height")),height:d.height,overflow:document.documentElement.scrollWidth>innerWidth};

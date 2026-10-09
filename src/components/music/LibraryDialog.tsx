@@ -16,7 +16,7 @@ export function LibraryDialog({ title, children, onClose, locked = false }: {
   useEffect(() => {
     const previous = document.activeElement;
     const node = dialog.current!;
-    const focusable = () => Array.from(node.querySelectorAll<HTMLElement>("input:not(:disabled), textarea:not(:disabled), button:not(:disabled), [tabindex='0']"));
+    const focusable = () => Array.from(node.querySelectorAll<HTMLElement>("input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled), [tabindex='0']"));
     (focusable()[0] ?? node).focus();
     const keydown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.isComposing) {
