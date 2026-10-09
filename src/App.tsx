@@ -23,6 +23,7 @@ import { useReminders } from "./hooks/useReminders";
 import { useAppDialogs } from "./hooks/useAppDialogs";
 import { Sidebar } from "./components/navigation/Sidebar";
 import { AppDialogs } from "./components/AppDialogs";
+import { useSystemControls } from "./hooks/useSystemControls";
 import "./App.css";
 
 export default function App() {
@@ -33,6 +34,7 @@ export default function App() {
     createAccount, updateAccount, removeAccount,
     setBudget, toggleReduce, importRecords, clearData,
   } = useAppState();
+  useSystemControls(showToast);
 
   const navigation = useNavigation();
   const { view, setView, calCursor, setCalCursor, calSelected, setCalSelected, todoFilter, setTodoFilter, txnCat, setTxnCat, qType, setQType, agentOpen, toggleAgent } = navigation;

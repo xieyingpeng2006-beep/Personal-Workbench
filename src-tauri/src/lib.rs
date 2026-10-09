@@ -8,10 +8,25 @@ mod persistence;
 mod requests;
 mod snapshot;
 mod sse;
+mod system_integration;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     library::asset::register(tauri::Builder::default())
+        .manage(system_integration::SystemIntegration::default())
+        .setup(|app| {
+            // If tray creation fails, closing still exits instead of hiding an
+            // unreachable window. Report the native error without aborting startup.
+            if let Err(error) = system_integration::setup(app) {
+                system_integration::record_startup_error(
+                    app.handle(),
+                    format!("系统托盘初始化失败（关闭窗口将退出）：{error}"),
+                );
+            }
+            system_integration::setup_shortcuts(app);
+            Ok(())
+        })
+        .on_window_event(system_integration::on_window_event)
         .manage(requests::Requests::default())
         .manage(library::ScanTasks::default())
         .manage(library::LibraryState::default())
@@ -24,6 +39,9 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            system_integration::system_player_connect,
+            system_integration::system_player_sync,
+            system_integration::system_player_disconnect,
             requests::cancel_request,
             persistence::execute_transaction,
             library::library_scan_folder,
@@ -56,6 +74,11 @@ pub fn run() {
             music::music_my_playlists,
             music::music_playlist_songs
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                system_integration::shutdown(app);
+            }
+        });
 }

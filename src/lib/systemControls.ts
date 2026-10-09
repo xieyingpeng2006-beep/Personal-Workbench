@@ -1,0 +1,110 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { PlayerEngine } from "./player";
+
+type Player = Pick<PlayerEngine, "playing" | "loading" | "song" | "queue" | "sub" | "toggle" | "prev" | "next">;
+interface Snapshot { playing: boolean; loading: boolean; hasSong: boolean; hasQueue: boolean }
+interface Control { session: string; sequence: number; action: "toggle" | "previous" | "next" }
+
+// Keep IPC ordering across StrictMode remounts and module replacements. An old
+// disconnect must not overtake a new connect, nor can an old connect land late.
+const registryKey = Symbol.for("personal-workbench.system-controls");
+interface Registry { tail: Promise<void>; owner?: SystemControls }
+const globalRegistry = globalThis as typeof globalThis & { [registryKey]?: Registry };
+const registry = globalRegistry[registryKey] ??= { tail: Promise.resolve() };
+const moduleOwners = new Set<SystemControls>();
+function enqueue<T>(work: () => Promise<T>): Promise<T> {
+  const task = registry.tail.then(work);
+  registry.tail = task.then(() => {}, () => {});
+  return task;
+}
+
+function snapshot(player: Player): Snapshot {
+  return { playing: player.playing, loading: player.loading, hasSong: !!player.song, hasQueue: player.queue.length > 0 };
+}
+function same(a: Snapshot | undefined, b: Snapshot): boolean {
+  return !!a && a.playing === b.playing && a.loading === b.loading && a.hasSong === b.hasSong && a.hasQueue === b.hasQueue;
+}
+
+/** A listener/subscriber only: never constructs or disposes an Audio/player. */
+export class SystemControls {
+  readonly session = crypto.randomUUID();
+  readonly ready: Promise<void>;
+  private disposed = false;
+  private connected = false;
+  private unlisten?: UnlistenFn;
+  private unsubscribe?: () => void;
+  private lastSnapshot?: Snapshot;
+  private lastCommand = 0;
+  private version = 0;
+  private syncQueued = false;
+
+  constructor(private player: Player, private onError: (message: string) => void) {
+    registry.owner?.dispose();
+    registry.owner = this;
+    moduleOwners.add(this);
+    this.ready = this.start().catch(error => {
+      if (!this.disposed) { this.onError("系统播放器控制初始化失败：" + String(error)); this.dispose(); }
+    });
+  }
+
+  private async start() {
+    const unlisten = await listen<Control>("system-player-control", event => this.control(event.payload));
+    if (this.disposed) { unlisten(); return; }
+    this.unlisten = unlisten;
+    this.unsubscribe = this.player.sub(() => this.publish());
+    await enqueue(async () => {
+      if (this.disposed) return;
+      this.lastSnapshot = snapshot(this.player);
+      const errors = await invoke<string[]>("system_player_connect", { session: this.session, snapshot: this.lastSnapshot });
+      if (this.disposed) return;
+      this.connected = true;
+      if (errors.length) this.onError(errors.join("；"));
+      this.publish(); // Catch player changes during the ready handshake.
+    });
+  }
+
+  private control(event: Control) {
+    if (this.disposed || event.session !== this.session || !Number.isSafeInteger(event.sequence)
+      || event.sequence <= this.lastCommand || !["toggle", "previous", "next"].includes(event.action)) return;
+    this.lastCommand = event.sequence;
+    if (event.action === "toggle") this.player.toggle();
+    else if (event.action === "previous") this.player.prev();
+    else this.player.next();
+  }
+
+  private publish() {
+    if (this.disposed || !this.connected || this.syncQueued || same(this.lastSnapshot, snapshot(this.player))) return;
+    this.syncQueued = true;
+    void enqueue(async () => {
+      this.syncQueued = false;
+      if (this.disposed) return;
+      const value = snapshot(this.player);
+      if (same(this.lastSnapshot, value)) return;
+      // Remember the value before awaiting; changes in flight enqueue a successor.
+      const previous = this.lastSnapshot;
+      this.lastSnapshot = value;
+      try {
+        await invoke("system_player_sync", { session: this.session, version: ++this.version, snapshot: value });
+      } catch (error) {
+        this.lastSnapshot = previous;
+        throw error;
+      }
+    }).catch(error => { if (!this.disposed) this.onError("系统播放状态同步失败：" + String(error)); });
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.unlisten?.(); this.unlisten = undefined;
+    this.unsubscribe?.(); this.unsubscribe = undefined;
+    void enqueue(async () => { await invoke("system_player_disconnect", { session: this.session }); })
+      .catch(error => console.error("系统播放器控制清理失败", error));
+    if (registry.owner === this) delete registry.owner;
+    moduleOwners.delete(this);
+  }
+}
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => { for (const owner of moduleOwners) owner.dispose(); });
+}

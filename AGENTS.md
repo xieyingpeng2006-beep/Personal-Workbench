@@ -3,7 +3,7 @@
 > 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
 > 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
 
-> **2026-10-09 最新交接：P3 阶段二已完成并验收通过（用户提交80cda46）；收尾日志清理和开发参考见第二十一节。先阅读根目录PROJECT_SUMMARY.md7.11；旧章节保留历史记录，以最新节为准。**
+> **2026-10-09 最新交接：P3 已验收，P4.1 托盘/媒体键已实现，171项前端/89项Rust及构建/严格Clippy通过，tauri dev运行，待人工验收。先读根PROJECT_SUMMARY.md7.12和docs/P4_PLAN.md；最新第二十二节优先。**
 
 ## 一、常用命令
 
@@ -235,3 +235,12 @@ src-tauri/（Rust 后端）
 - HTTP200和顶层code200不等于歌曲可播：data内404/null应明确unavailable，不误报账号过期、不缓存空URL；128000不能解除资源限制。仅本地在线歌词补充在远端拒绝时降级，冷却60秒/单有效任务/手动重载，本地LRC始终优先；账号/网络/格式/本地读取错误不可静默吞掉，旧请求不能污染缓存/冷却，主搜索独立。
 - 后加LRC共享安全匹配，重扫事务落盘再刷新；SQLite必须Rust同连接真实事务。asset单文件与可撤销登记保持，Windows简化verbatim路径只兼容精确表示，不用forbid_file阻断重新授权。各音源搜索/队列独立，HMR只移交纯数据、不保留Audio/播放意图，普通面板关闭不dispose。
 - 保留155/78并新增1项日志摘要测试，最新前端16文件/155项、Rust79项，完整测试/两端构建/严格Clippy通过，既有MSVC提示保留；tauri dev继续运行，本轮收尾未提交/打包。可复用烟测脚本和全部测试保留，无自建测试目录残留；TEMP三文件wb-library-capture.mjs、wb-library-light.png、wb-library-dark.png再次精确删除被自动安全审批拒绝（blocked by policy），仍保留，不得记录为已删除。
+
+## 二十二、P4.1 系统托盘与全局媒体键（2026-10-09，待人工验收）
+
+- 用户已确认方案并授权实施；检查点4d06af5，父提交690380b包含P3收尾。按配置→托盘→媒体键→前端桥接→回归测试实施，详见docs/P4_PLAN.md；根PROJECT_SUMMARY.md7.12记录本轮结果。
+- Tauri开启tray-icon并保留protocol-asset，桌面tauri-plugin-global-shortcut锁定2.4.0；窗口显式label=main，CSP/asset/V9/构建hook不变，不新增前端快捷键注册权限或npm插件。
+- system_integration.rs管理托盘、关闭隐藏、恢复和显式退出；仅托盘就绪时拦截main关闭，退出解除快捷键，失败报告并保留可退出路径。媒体键仅Pressed，冲突逐项可见。
+- 托盘/媒体键统一带session/sequence事件，SystemControls只调用既有player.toggle/prev/next。player.sub回传实际状态，session/version过滤迟到；跨StrictMode/HMR串行连接/同步/清理，仅一份桥接监听，不新建/销毁Audio，不改变P3播放/取消/歌词契约。原生菜单和控制发送均在事件循环线程，避免锁等待与乱序。
+- 保留155/79，新增16/10，最新前端17文件/171项、Rust89项；完整测试、两端构建、严格Clippy全部通过，既有MSVC链接器提示保留。tauri dev已启动并保留，真实WebView2桥接与静音Blob单Audio加载通过，测试队列/Blob已清理，无数据库/账号写入。
+- 原生工具不支持媒体键，关闭按钮自动点击坐标不可用，窗口布局变化后停止自动输入；托盘菜单/关闭隐藏/实体后台媒体键/退出仍待用户人工验收，不得记为通过。临时CDP19223只在本次进程参数，不写配置；可复用scripts/system-dev-smoke.mjs保留。本轮未提交、未生成安装包。
