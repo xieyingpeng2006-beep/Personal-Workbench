@@ -1,7 +1,7 @@
 # 个人工作台：项目现状与续接记录
 
 > 更新日期：2026-10-11。项目目录：`WORKBENCH_ROOT\workbench-tauri`。
-> **当前交付：已完成下表所列全部功能；P4.5 已完成，用户于 2026-10-11 明确确认全部验收通过。**
+> **当前交付：已完成下表所列全部功能；P4.5 已完成，用户于 2026-10-11 明确确认全部验收通过。Windows x64 NSIS release 已成功打包（34.27 MiB），产物与校验值见 7.32。**
 > 本文件与 AGENTS.md 同时保存在工作区根目录和 workbench-tauri 仓库中，仓库副本纳入 Git。续接先读本节、7.32 和 AGENTS.md 第四十一节。
 
 > **状态以本节及 7.32 为准。后续章节按实施时间保留；旧测试数量、“尚未实施/待验收/未打包”及撤回方案均为当时记录，不代表当前版本。**
@@ -603,7 +603,9 @@ cargo build --offline --locked
 - 本轮前端 29 文件 / **297 项**、Rust **140 项**、offline/locked 严格 Clippy 及 Rust build 通过；既有 MSVC linker_messages 仍存在。前端构建在最后文字修复后已通过，正式发布由 hook 再构建一次，不绕过门禁。最后两处修复前首次前端高并发与构建同时运行触及 2 项 5 秒超时，降低并发后及本轮 npm test -- --maxWorkers=2 全量通过，未更改断言或超时。
 - 隔离 background-brand-browser-smoke 在最后文字修复后通过 48 组抽屉矩阵、有无背景/亮暗/普通全屏/640–1920px、原玻璃前景、品牌上传/图片视频及同 Audio/src/seek/队列；歌名阴影不再被裁切，亮色空提示与标题同色且无阴影。此前 layout/playlists 浏览器与真实事务/文件验证保留。自动化证据与本次用户人工验收分开，不推断所有外部服务和设备均已端到端测试。
 - 文档根副本与仓库副本同步；PROJECT_SUMMARY.md 首次加入应用 Git 仓库，AGENTS.md 保留全部原有协作契约；docs/P4_PLAN.md 标记阶段完成，README 旧 85/13 与暂停描述纠正。发布前文档/补丁检查点在 .codex-checkpoints/p4-5-final-release-20261011/。
-- 发布步骤：先保存验收成果 Git 提交，再运行 npm run release（tauri build → beforeBuildCommand 的 npm run build → Windows x64 NSIS），成功后补记实际产物大小/SHA-256 与构建结果并提交发布记录。当前版本仍为 0.1.0，不额外改变版本号、业务数据、账号或权限。
+- 验收成果已保存为 Git **8735974de04f3ef701b0c0e3915a5ae765be5256**（完成P4.5验收收尾并归档全部已实现功能）。随后 **npm run release 成功、退出码 0**：tauri build → hook 的 npm run build（TS/Vite通过）→ release优化编译 → Windows x64 NSIS，未绕过门禁。当前版本仍为0.1.0，不改变业务数据、账号、权限或两个lockfiles；后续文档发布记录提交不改变安装包功能代码。
+- 安装包：`src-tauri/target/release/bundle/nsis/workbench-tauri_0.1.0_x64-setup.exe`，**35,934,251字节（34.27 MiB）**，生成时间 **2026-10-11 03:44:28 +08:00**；SHA-256：`4EAF2FDD4FF6F39850261FB7C21747BA91B8DC0AA87C66331EF7DAFAACE6BB98`。
+- Release可执行文件：`src-tauri/target/release/workbench-tauri.exe`，42,888,704字节。发布清单保存在工作区`.codex-checkpoints/p4-5-final-release-20261011/release-manifest.json`。构建保留既有MSVC linker_messages，另有STATIC_VCRUNTIME配置弃用提示，均未阻断发布；未为消除提示扩大修改范围。安装器未自动安装到用户系统，打包成功不等同于新安装/升级流程已实测；本轮未操作用户原生播放或队列。
 
 ## 附录：迁移前的历史归档（个人工作台）
 

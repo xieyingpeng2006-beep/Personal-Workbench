@@ -3,7 +3,7 @@
 > 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
 > 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
 
-> **2026-10-11 最新交接：P4.5 已完成，用户已确认全部验收通过。整个项目已完成功能见下方第零节及 PROJECT_SUMMARY.md 1.1；最终约定/发布记录见第四十一节与 7.32。前端297/Rust140、严格Clippy及构建通过；正式发布使用 npm run release。历史待验收/暂停及已撤回方案不能覆盖最新状态。**
+> **2026-10-11 最新交接：P4.5 已完成，用户已确认全部验收通过；npm run release 已成功生成34.27 MiB的Windows x64 NSIS安装包。整个项目已完成功能见下方第零节及 PROJECT_SUMMARY.md 1.1；最终约定/产物SHA-256见第四十一节与7.32。前端297/Rust140、严格Clippy及构建通过。历史待验收/暂停及已撤回方案不能覆盖最新状态。**
 
 ## 零、当前全部已完成功能与阶段状态
 
@@ -480,4 +480,4 @@ src-tauri/（Rust 后端）
 - 玻璃仅限双轨侧栏和全局/播放器胶囊；保持3px blur、SVG/RGB/边缘，亮色7%染色叠加10%白色，全屏18%深底。只增强前景，不恢复82%实底/全局蒙层/歌词矩形/DEV按钮。背景fixed/absolute底层不占位，歌词透明，原歌曲信息位置及防压缩保持。
 - 抽屉维持body Portal的fixed播放器顶层内absolute右侧定位/z-index9；App.css两处直属子元素定位白名单必须保留，不可重新用.mp-mask>*统一relative。唯一Audio、媒体代际、暂停意图、拖动不自动seek、事务提交后UI与受控asset契约保持。
 - 发布前新验证：前端29文件297项、Rust140项、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked通过；前端测试用maxWorkers=2避免高并发资源超时，不放宽断言。MSVC linker_messages为既有提示。最终文字修复后background-brand浏览器矩阵通过；用户人工验收单独记录，不将其扩展为所有账号/设备的端到端证据。
-- 先保存验收Git提交，再用npm run release正式打包，hook强制构建当前前端；成功产物大小/SHA-256/提交见PROJECT_SUMMARY.md7.32。保持版本0.1.0、lockfiles、权限、个人数据和开发窗口，不生成绕过门禁的包。
+- 验收与完整功能文档已保存为8735974；随后npm run release退出码0，hook强制构建当前前端。NSIS：src-tauri/target/release/bundle/nsis/workbench-tauri_0.1.0_x64-setup.exe，35,934,251字节/34.27 MiB，2026-10-11 03:44:28 +08:00；SHA-256为4EAF2FDD4FF6F39850261FB7C21747BA91B8DC0AA87C66331EF7DAFAACE6BB98。详细发布清单见PROJECT_SUMMARY.md7.32。保持版本0.1.0、lockfiles、权限、个人数据和开发窗口；未自动安装/验证升级安装，构建有既有MSVC及STATIC_VCRUNTIME弃用提示。
