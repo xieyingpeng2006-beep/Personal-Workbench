@@ -1,7 +1,8 @@
 import { Icon } from "../../lib/icons";
 import { NAV_GROUPS, VIEW_TITLES } from "../../lib/constants";
 import { appCategories } from "../../lib/apps";
-import { applicationIcon, categoryIcon } from "../../lib/appIcons";
+import { categoryIcon } from "../../lib/appIcons";
+import { AppBrandIcon } from "../AppBrandIcon";
 import { AppsController } from "../../hooks/useApps";
 import { useNavigation } from "../../hooks/useNavigation";
 
@@ -54,7 +55,7 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
           <Icon name={ICON_OF[key]} size={19} />{VIEW_TITLES[key]}
         </button>)}
         {navSection === "常用应用" && (apps.some(app => app.star) ? apps.filter(app => app.star).map(app =>
-          <button className="nav-item app-item" key={app.id} title={app.note || app.target} onClick={() => launch(app)}><Icon name={applicationIcon(app)} size={19} /><span className="app-label">{app.name}</span><span className="app-star" aria-hidden="true"><Icon name="star" size={11}/></span></button>)
+          <button className="nav-item app-item" key={app.id} title={app.note || app.target} onClick={() => launch(app)}><AppBrandIcon app={app} size={19} /><span className="app-label">{app.name}</span><span className="app-star" aria-hidden="true"><Icon name="star" size={11}/></span></button>)
           : <p className="auxiliary-empty">在「应用」的管理窗口中点 ★ 加入常用</p>)}
         {navSection === "应用" && appCategories(apps).map((category, index) => {
           const open = catOpen[category] !== false;
@@ -66,7 +67,7 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
             </button>
             {open && <div className="nav-third-level" id={`app-category-${index}`}>{items.map(app =>
               <button className="nav-item sub app-item" key={app.id} title={app.note || app.target} onClick={() => launch(app)}>
-                <Icon name={applicationIcon(app)} size={18} /><span className="app-label">{app.name}</span>
+                <AppBrandIcon app={app} size={18} /><span className="app-label">{app.name}</span>
               </button>)}</div>}
           </div>;
         })}

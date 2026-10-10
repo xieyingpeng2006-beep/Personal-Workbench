@@ -7,10 +7,11 @@ export function useApps(showToast: (message: string) => void) {
   const current = useRef(apps);
   const change = useCallback((update: (list: AppEntry[]) => AppEntry[]) => {
     const next = update(current.current);
-    saveApps(next);
+    try { saveApps(next); } catch { showToast("应用保存失败：本地存储空间不足或不可用，原设置已保留"); return false; }
     current.current = next;
     setApps(next);
-  }, []);
+    return true;
+  }, [showToast]);
   const add = useCallback((app: Omit<AppEntry, "id">) => change((list) => [...list, { ...app, id: "app" + Date.now().toString(36) }]), [change]);
   const update = useCallback((app: AppEntry) => change((list) => list.map((item) => item.id === app.id ? app : item)), [change]);
   const remove = useCallback((id: string) => change((list) => list.filter((item) => item.id !== id)), [change]);

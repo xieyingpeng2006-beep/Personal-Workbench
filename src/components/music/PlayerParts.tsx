@@ -1,3 +1,4 @@
+import { TrackArtwork } from "./TrackArtwork";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { player, parseLrc, fmtTime } from "../../lib/player";
 import { usePlayerValue } from "../../hooks/usePlayerValue";
@@ -65,12 +66,62 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
   const holdRef = useRef(0);
   useEffect(() => { holdRef.current = 0; }, [identity]);
   const cancelScroll = useRef(() => {}), follow = useRef(() => {});
+  const drag = useRef<{ id: number; y: number; top: number; moved: boolean; box: HTMLDivElement } | null>(null);
+  const suppressClick = useRef(false);
+  const [preview, setPreview] = useState<number | null>(null);
+  const previewLine = () => {
+    const box = lyricBox.current;
+    if (!box || !lines.length) return;
+    const rect = box.getBoundingClientRect(), middle = rect.top + box.clientTop + box.clientHeight / 2;
+    let closest = 0, distance = Infinity;
+    box.querySelectorAll<HTMLElement>("[data-line]").forEach(row => {
+      const r = row.getBoundingClientRect(), delta = Math.abs(r.top + r.height / 2 - middle);
+      if (delta < distance) { distance = delta; closest = Number(row.dataset.line); }
+    });
+    setPreview(closest);
+  };
+  useEffect(() => {
+    const move = (event: PointerEvent) => {
+      const current = drag.current;
+      if (!current || event.pointerId !== current.id) return;
+      const delta = event.clientY - current.y;
+      if (!current.moved && Math.abs(delta) > 5) {
+        current.moved = true;
+        try { current.box.setPointerCapture?.(current.id); } catch { /* pointer already ended */ }
+      }
+      if (!current.moved) return;
+      event.preventDefault();
+      current.box.scrollTop = Math.max(0, Math.min(current.box.scrollHeight - current.box.clientHeight, current.top - delta));
+      previewLine();
+    };
+    const end = (event?: PointerEvent) => {
+      const current = drag.current;
+      if (!current || (event && event.pointerId !== current.id)) return;
+      suppressClick.current = current.moved;
+      drag.current = null;
+      try { current.box.releasePointerCapture?.(current.id); } catch { /* already released */ }
+      setPreview(null); holdRef.current = 0; follow.current();
+    };
+    const blur = () => end();
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end); window.removeEventListener("blur", blur);
+      const current = drag.current; drag.current = null; holdRef.current = 0; suppressClick.current = false;
+      try { if (current) current.box.releasePointerCapture?.(current.id); } catch { /* detached */ }
+      setPreview(null);
+    };
+  }, [identity, lines, full]);
   const holdScroll = () => { holdRef.current = Date.now() + 2500; cancelScroll.current(); follow.current(); };
   useEffect(() => {
     let frame = 0, timer: ReturnType<typeof setTimeout> | undefined;
     const cancel = () => { cancelAnimationFrame(frame); clearTimeout(timer); };
     const scroll = () => {
       cancel();
+      if (drag.current) return;
       const remaining = holdRef.current - Date.now();
       if (remaining > 0) { timer = setTimeout(scroll, remaining); return; }
       const box = lyricBox.current;
@@ -111,11 +162,20 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
             <button disabled={!isDbReady()} onClick={() => setTools(true)}>匹配 / 导入歌词</button></div>}
           {notice && <div className="mp-lyric-hint" role="status">{notice}</div>}
           {tools && song && <LyricTools key={identity} song={song} onClose={() => setTools(false)} />}
-          <div className={"mp-lyric" + (full ? " mp-lyric-full" : "")} ref={lyricBox} onWheel={holdScroll} onPointerDown={holdScroll} onKeyDown={event => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) holdScroll(); }}>
+          {preview !== null && lines[preview] && <div className="mp-lyric-preview-time" role="status" aria-label="拖动歌词时间预览">{fmtTime(lines[preview].time)}</div>}
+          <div className={"mp-lyric" + (full ? " mp-lyric-full" : "") + (preview !== null ? " dragging" : "")} ref={lyricBox} onWheel={holdScroll}
+            onPointerDown={event => {
+              suppressClick.current = false;
+              if (event.button !== 0 || !lines.length || drag.current) return;
+              cancelScroll.current(); holdRef.current = 0;
+              drag.current = { id: event.pointerId, y: event.clientY, top: event.currentTarget.scrollTop, moved: false, box: event.currentTarget };
+              previewLine();
+            }}
+            onKeyDown={event => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) holdScroll(); }}>
             {lines.length === 0 ? (
               <div className="mp-lyric-empty">{local && loading ? "♪ 正在匹配歌词" : "♪ 暂无歌词"}{local && <div className="mp-lyric-hint">{loading ? "正在查找在线歌词…" : "暂无匹配歌词，可点击重新加载重试"}</div>}</div>
             ) : lines.map((l, i) => (
-              <div key={i} data-line={i} onClick={() => seekToLine(l.time)}
+              <div key={i} data-line={i} onClick={event => { if (event.detail > 0 && suppressClick.current) { suppressClick.current = false; return; } seekToLine(l.time); }}
                 className={"mp-line" + (full ? " mp-line-big" : "") + (i === activeLine ? " on" : Math.abs(i - activeLine) <= 2 ? " near" : " distant")}>{l.text}</div>
             ))}
           </div>
@@ -197,7 +257,7 @@ export const MusicQueue = memo(function MusicQueue({ open, onClose, source, embe
           <div className="mp-list-body">
             {p.queue.map((s, i) => (
               <div key={i} className={"mp-list-item" + (i === p.index ? " on" : "")} onContextMenu={event=>requestAddToPlaylist(event,s)} onDoubleClick={() => player.playAt(i, false, selected)}>
-                <span className="mp-list-name" onClick={() => player.playAt(i, false, selected)}>{s.name}</span>
+                <span className="mp-list-name" onClick={() => player.playAt(i, false, selected)}><TrackArtwork song={s} /><span>{s.name}</span></span>
                 <span className="mp-list-artist">{s.artist}</span>
                 <button aria-label={`从${label}队列移除${s.name}`} onClick={() => { player.removeFromQueue(i, selected); }}><Icon name="close" size={12} /></button>
               </div>

@@ -1,8 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useEffect } from "react";
 import { glassScales, lensVector } from "../src/lib/liquidGlass";
-import LiquidGlassPreview from "../src/components/dev/LiquidGlassPreview";
 import { LiquidGlass } from "../src/components/ui/LiquidGlass";
 
 it("leaves the flat centre untouched and bends opposite edges symmetrically", () => {
@@ -66,41 +64,21 @@ it("gives instances unique filters, updates a resized lens and disposes geometry
   expect(cancelAnimationFrame).toHaveBeenCalled();
 });
 
-it("keeps the workbench mounted and restores focus/inert/scroll when the preview closes", () => {
-  const root = document.createElement("div"); root.id = "root"; document.body.append(root);
-  const portal = document.createElement("div"); document.body.append(portal);
-  let mounts = 0;
-  function Workbench() { useEffect(() => { mounts++; }, []); return <div>Workbench</div>; }
-  const audio = vi.fn(); vi.stubGlobal("Audio", audio);
-  render(<><Workbench /><LiquidGlassPreview /></>, { container: root });
-  const entry = screen.getByRole("button", { name: /液态玻璃预览/ }); entry.focus();
-  fireEvent.click(entry);
-  expect(screen.getByRole("dialog")).toBeTruthy(); expect(root.inert).toBe(true);
-  expect(portal.inert).toBe(true);
-  expect(document.body.style.overflow).toBe("hidden");
-  expect([...screen.getByRole("navigation", { name: "liquid 示例侧栏" }).querySelectorAll("svg")].every(icon => icon.children.length > 0)).toBe(true);
-  fireEvent.change(screen.getByRole("slider", { name: "扭曲" }), { target: { value: "4" } });
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "返回工作台" }));
-  fireEvent.keyDown(document, { key: "Escape" });
-  expect(screen.queryByRole("dialog")).toBeNull(); expect(root.inert).toBe(false);
-  expect(portal.inert).toBe(false); portal.remove();
-  expect(document.body.style.overflow).not.toBe("hidden"); expect(document.activeElement).toBe(entry);
-  expect(mounts).toBe(1); expect(audio).not.toHaveBeenCalled();
+it("keeps the explicit blur fallback interactive without lens observers", () => {
+  const view = render(<LiquidGlass variant="blur"><button>播放</button></LiquidGlass>);
+  expect(Observer.all).toHaveLength(0);
+  expect(view.container.querySelector("filter")).toBeNull();
+  expect(view.container.querySelector(".liquid-glass-backdrop")?.getAttribute("style")).not.toContain("url(");
+  expect(screen.getByRole("button", { name: "播放" }).disabled).toBe(false);
 });
 
-it("synchronizes scrolling per comparison and resets controls without touching other scenes", () => {
-  render(<LiquidGlassPreview />); fireEvent.click(screen.getByRole("button", { name: /液态玻璃预览/ }));
-  const capsule = screen.getByRole("region", { name: "385 × 170 胶囊对比" });
-  const backgrounds = capsule.querySelectorAll<HTMLElement>(".lg-scene-scroll");
-  backgrounds[0].scrollTop = 160; fireEvent.scroll(backgrounds[0]);
-  expect(backgrounds[1].scrollTop).toBe(160);
-  expect(screen.getByRole("region", { name: "80 × 440 侧边栏对比" }).querySelector(".lg-scene-scroll")?.scrollTop).toBe(0);
-  fireEvent.change(screen.getByRole("slider", { name: "色差" }), { target: { value: "0" } });
-  const channels = within(capsule).getByText("SVG · 折射 + RGB 色散").closest("article")!.querySelectorAll("feDisplacementMap");
-  expect(channels[1].getAttribute("scale")).toBe(channels[3].getAttribute("scale"));
-  fireEvent.click(screen.getByRole("button", { name: "自动移动背景" }));
-  expect(capsule.querySelectorAll(".is-moving").length).toBe(2);
-  fireEvent.click(screen.getByRole("button", { name: "重置参数" }));
-  expect((screen.getByRole("slider", { name: "色差" }) as HTMLInputElement).value).toBe("1");
-  expect(capsule.querySelector(".is-moving")).toBeNull();
+it("reports unavailable canvas and preserves content with a blur fallback", () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => { throw new Error("Canvas unavailable"); });
+  const view = render(<LiquidGlass><button>下一首</button></LiquidGlass>);
+  expect(screen.getByRole("alert").textContent).toContain("Canvas unavailable");
+  expect(view.container.querySelector("filter")).toBeNull();
+  expect(view.container.querySelector(".liquid-glass-backdrop")?.getAttribute("style")).toContain("blur(3px)");
+  expect(screen.getByRole("button", { name: "下一首" }).disabled).toBe(false);
+  view.unmount();
+  expect(Observer.all.every(observer => observer.disconnect.mock.calls.length === 1)).toBe(true);
 });

@@ -17,6 +17,13 @@ export function categoryIcon(category: string): string {
 export function applicationIcon(app: AppEntry): string {
   // Edited/replaced built-ins must not inherit another application's identity.
   const original = DEFAULT_APPS.find(entry => entry.id === app.id);
-  return original?.name === app.name && original.target === app.target
+  if (original) return original.name === app.name && original.target === app.target
     ? BUILTIN_ICONS[app.id] ?? categoryIcon(app.category) : categoryIcon(app.category);
+  const names: Record<string, string> = {
+    "爱奇艺":"iqiyi", "iqiyi":"iqiyi", "优酷":"youku", "youku":"youku", "腾讯视频":"tencent",
+    "哔哩哔哩":"bilibili", "bilibili":"bilibili", "网易云音乐":"netease", "qq音乐":"qqmusic",
+    "酷狗音乐":"kugou", "chatgpt":"chatgpt", "deepseek":"deepseek", "kimi":"kimi", "豆包":"doubao",
+  };
+  const brand = names[app.name.trim().toLowerCase()];
+  return typeof brand === "string" ? brand : categoryIcon(app.category);
 }

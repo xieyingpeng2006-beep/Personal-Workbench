@@ -20,6 +20,21 @@ impl AssetGrants {
     pub fn allow_cover(&self, window: &str, id: &str, path: PathBuf) -> Result<(), String> {
         self.allow_kind(window, id, "cover", path)
     }
+    pub fn background(
+        &self,
+        window: &str,
+        slot: &str,
+        path: Option<PathBuf>,
+    ) -> Result<(), String> {
+        let mut grants = self.0.lock().map_err(|_| "背景授权状态不可用")?;
+        let key = (window.to_string(), slot.to_string(), "background");
+        if let Some(path) = path {
+            grants.insert(key, path);
+        } else {
+            grants.remove(&key);
+        }
+        Ok(())
+    }
     fn allow_kind(
         &self,
         window: &str,
@@ -37,7 +52,7 @@ impl AssetGrants {
         self.0
             .lock()
             .map_err(|_| "[service] 音频授权状态不可用")?
-            .retain(|(_, track, _), _| track != id);
+            .retain(|(_, track, kind), _| track != id || *kind == "background");
         Ok(())
     }
     fn permits(&self, window: &str, path: &Path) -> bool {
@@ -109,6 +124,9 @@ fn mime(path: &Path) -> &'static str {
         "aac" => "audio/aac",
         "ogg" | "opus" => "audio/ogg",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "mp4" => "video/mp4",
         _ => "application/octet-stream",
     }
 }
@@ -256,6 +274,56 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn background_slots_replace_revoke_and_remain_independent_of_music_grants() {
+        tauri::async_runtime::block_on(async {
+            let folder = Folder::new();
+            let first = folder.0.join("first.gif");
+            let second = folder.0.join("second.mp4");
+            std::fs::write(&first, b"gif").unwrap();
+            std::fs::write(&second, b"video").unwrap();
+            let first = std::fs::canonicalize(first).unwrap();
+            let second = std::fs::canonicalize(second).unwrap();
+            let grants = AssetGrants::default();
+            grants
+                .background("main", "app", Some(first.clone()))
+                .unwrap();
+            assert_eq!(
+                serve(request(&first, "GET", None), &grants, "main", "", |_| true)
+                    .await
+                    .headers()["Content-Type"],
+                "image/gif"
+            );
+            assert_eq!(
+                serve(request(&first, "GET", None), &grants, "other", "", |_| true)
+                    .await
+                    .status(),
+                403
+            );
+            grants
+                .background("main", "app", Some(second.clone()))
+                .unwrap();
+            assert!(!grants.permits("main", &first));
+            assert_eq!(
+                serve(
+                    request(&second, "GET", Some("bytes=1-3")),
+                    &grants,
+                    "main",
+                    "",
+                    |_| true
+                )
+                .await
+                .body(),
+                b"ide"
+            );
+            grants.revoke("app").unwrap();
+            assert!(grants.permits("main", &second));
+            grants.allow("main", "song", first.clone()).unwrap();
+            grants.background("main", "app", None).unwrap();
+            assert!(!grants.permits("main", &second));
+            assert!(grants.permits("main", &first));
+        });
+    }
 
     #[test]
     fn audio_and_artwork_grants_are_independent_and_track_removal_revokes_both() {

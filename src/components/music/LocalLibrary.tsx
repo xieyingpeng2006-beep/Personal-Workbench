@@ -1,3 +1,4 @@
+import { TrackArtwork } from "./TrackArtwork";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { RequestCancelled } from "../../lib/requests";
@@ -147,7 +148,7 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
       <button disabled={busy} onClick={() => void remove("root", root.id)}>移除目录</button>
     </div>)}</div>
     <div className="mp-library-tracks">{tracks.map(track => <div className="mp-library-track" key={track.id} onContextMenu={event=>requestAddToPlaylist(event,toSong(libraryTrack(track)))} onDoubleClick={() => play(track.id)}>
-      <button className="mp-library-title" disabled={track.availability !== "available"} onClick={() => play(track.id)} title={track.canonical_path}>{track.title}</button>
+      <button className="mp-library-title" disabled={track.availability !== "available"} onClick={() => play(track.id)} title={track.canonical_path}><TrackArtwork song={toSong(libraryTrack(track))} revision={track.cover_key ?? ""} /><span>{track.title}</span></button>
       <span>{track.artists.join(" / ") || "未知作者"}</span>
       <span>{track.duration_ms === null ? "—" : fmtTime(track.duration_ms / 1000)}</span>
       <span>{track.availability === "missing" ? "文件缺失" : track.availability === "unreadable" ? "无法读取" : track.lyric_path ? "LRC" : "本地"}</span>

@@ -37,3 +37,28 @@ export async function assertReadableGlass(page,selectors) {
   }
   return Number(minimum.toFixed(2));
 }
+
+// Transparent glass cannot guarantee flat text/background contrast on every
+// wallpaper. Verify the foreground edge separately without whitening the glass;
+// use pixel-based flat contrast for opaque accessibility fallbacks.
+export async function assertGlassForeground(page,selectors) {
+  if(await page.evaluate(()=>document.body.classList.contains('reduce-transparency')))return assertReadableGlass(page,selectors);
+  const samples=await page.locator(selectors).evaluateAll(nodes=>nodes.flatMap(node=>{
+    const r=node.getBoundingClientRect(),s=getComputedStyle(node);
+    if(r.width<1||r.height<1||r.bottom<=0||r.top>=innerHeight)return [];
+    const icon=node.querySelector('.icon');
+    return [{label:node.textContent.trim().slice(0,30),color:s.color,shadow:s.textShadow,stroke:s.webkitTextStrokeWidth,edge:s.webkitTextStrokeColor,
+      play:node.classList.contains('mp-play'),icon:icon?getComputedStyle(icon).filter:null}];
+  }));
+  assert(samples.length>0);
+  for(const sample of samples){
+    if(sample.play){await assertReadableGlass(page,`${selectors.split(',').find(selector=>selector.includes('mp-ctrl button'))}.mp-play`);continue;}
+    const ink=sample.color.match(/[\d.]+/g).map(Number),edge=sample.edge.match(/[\d.]+/g).map(Number);
+    assert(ink.slice(0,3).every(c=>c>=224),JSON.stringify(sample));
+    assert(sample.shadow.includes('rgb(7, 17, 28)')&&parseFloat(sample.stroke)>=.3,JSON.stringify(sample));
+    const outline=edge.slice(0,3).map(c=>c*(edge[3]??1)+255*(1-(edge[3]??1)));
+    assert((luminance(ink.slice(0,3))+.05)/(luminance(outline)+.05)>=4.5,JSON.stringify(sample));
+    if(sample.icon)assert(sample.icon.includes('drop-shadow'),JSON.stringify(sample));
+  }
+  return `outlined foreground verified (${samples.length} labels)`;
+}

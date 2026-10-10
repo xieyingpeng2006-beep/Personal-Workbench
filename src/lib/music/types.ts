@@ -24,7 +24,7 @@ export type LyricResult = ({ status: "available"; lrc: string } | { status: "non
 export interface AccountStatus { status: "unconfigured" | "configured" | "verified" | "expired" | "unsupported" }
 export type Capability = "supported" | "best_effort" | "unsupported";
 export interface RequestContext { operationId: string; signal: AbortSignal; scope: RequestScope }
-export interface Playlist { id: string; name: string; trackCount: number }
+export interface Playlist { id: string; name: string; trackCount: number; coverImgUrl?: string }
 export interface MusicSourceAdapter {
   id: SourceId;
   capabilities: Record<"search" | "playback" | "lyrics" | "account" | "playlists", Capability>;

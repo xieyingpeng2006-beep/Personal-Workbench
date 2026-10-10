@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import {assertReadableGlass} from "./visual-contrast.mjs";
+import {assertReadableGlass,assertGlassForeground} from "./visual-contrast.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.WB_PLAYWRIGHT_PATH || "playwright");
 const browser = await chromium.launch({ channel:"msedge", headless:true });
@@ -45,7 +45,7 @@ const assertGlass = async selector => {
   assert(surface.image.includes("247, 255, 224"),JSON.stringify(surface));
   assert(surface.filter.includes("blur(3px)")&&surface.filter.includes("saturate(1)")&&surface.filter.includes("url("),JSON.stringify(surface));
   assert(surface.shadow.includes("inset")&&surface.shadow.includes("48px"),JSON.stringify(surface));
-  if(light&&selector!=='.player-dock')console.log('Light player capsule minimum sampled contrast:',await assertReadableGlass(page,`${selector} .mp-time,${selector} .mp-ctrl button,${selector} .mp-bar-playlists`));
+  if(light&&selector!=='.player-dock')console.log('Light player capsule foreground:',await assertGlassForeground(page,`${selector} .mp-time,${selector} .mp-ctrl button,${selector} .mp-bar-playlists`));
 };
 try {
   await page.goto(process.env.WB_LAYOUT_URL || "http://localhost:1420");
@@ -65,7 +65,7 @@ try {
   assert.equal(await modal.locator(".item-title").first().textContent(), "优酷");
   await modal.getByRole("button", { name:"完成" }).click();
   assert.deepEqual(await page.locator('.nav-cat-label>.icon').evaluateAll(nodes=>nodes.map(node=>node.dataset.icon)),['film','music','ai']);
-  assert.equal(await page.locator('.nav-third-level .app-item>.icon').count(),11);
+  assert.equal(await page.locator('.nav-third-level .app-item>.brand-icon').count(),11);
   assert.equal(await page.locator('.nav-third-level .app-item>.icon[data-icon="arrow-r"]').count(),0);
   for(const theme of ["light","dark"]){
     await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
@@ -73,11 +73,11 @@ try {
     const appearance=await page.locator('.auxiliary-rail').evaluate(node=>{const s=getComputedStyle(node),b=getComputedStyle(node.querySelector('[aria-label="收起辅助轨"]'));return {background:s.backgroundImage,filter:s.backdropFilter,color:s.color,arrowBackground:b.backgroundColor,arrowColor:b.color};});
     if(theme==="light"){
       assert(appearance.background.includes('247, 255, 224'),JSON.stringify(appearance));
-      assert.equal(appearance.color,'rgb(41, 51, 62)');assert.equal(appearance.arrowBackground,'rgba(0, 0, 0, 0)');assert.equal(appearance.arrowColor,appearance.color);
+      assert.equal(appearance.color,'rgb(245, 248, 252)');assert.equal(appearance.arrowBackground,'rgba(0, 0, 0, 0)');assert.equal(appearance.arrowColor,appearance.color);
       assert(appearance.filter.includes('blur(3px)')&&appearance.filter.includes('saturate(1)')&&appearance.filter.includes('url('),JSON.stringify(appearance));
       const rim=await page.locator('.auxiliary-rail').evaluate(node=>{const s=getComputedStyle(node,'::before');return {content:s.content,pointer:s.pointerEvents,mask:s.maskComposite,filter:getComputedStyle(node).filter};});
       assert.equal(rim.pointer,'none');assert(rim.mask.split(',').every(value=>value.trim()==='exclude'));assert.equal(rim.filter,'none');assert.notEqual(rim.content,'none');
-      console.log('Light sidebar minimum sampled contrast:',await assertReadableGlass(page,'.sidebar-shell .brand-name,.sidebar-shell .brand-sub,.sidebar-shell .nav-item,.sidebar-shell .nav-cat-label,.sidebar-shell .nav-cat-n,.sidebar-shell .rail-entry:not(:has(img)),.auxiliary-player'));
+      console.log('Light sidebar foreground:',await assertGlassForeground(page,'.sidebar-shell .brand-name,.sidebar-shell .brand-sub,.sidebar-shell .nav-item,.sidebar-shell .nav-cat-label,.sidebar-shell .nav-cat-n,.sidebar-shell .rail-entry:not(:has(img)),.auxiliary-player'));
       await page.getByLabel('收起辅助轨',{exact:true}).hover();
       assert.equal(await page.getByLabel('收起辅助轨',{exact:true}).evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(0, 0, 0, 0)');
       await page.mouse.move(0,0);await page.waitForTimeout(220);
@@ -287,8 +287,8 @@ try {
     const timeColor=await page.locator(".player-dock .mp-time").first().evaluate(node => getComputedStyle(node).color);
     if(theme==="light") {
       const channels=timeColor.match(/[\d.]+/g).slice(0,3).map(Number);
-      assert(channels.length===3&&channels.every(channel=>channel<100),`Light glass needs dark readable text: ${timeColor}`);
-      console.log('Light dock minimum sampled contrast:',await assertReadableGlass(page,'.player-dock-song strong,.player-dock-song span,.player-dock .mp-time,.player-dock .mp-ctrl button'));
+      assert(channels.length===3&&channels.every(channel=>channel>=224),`Light glass needs outlined pale text: ${timeColor}`);
+      console.log('Light dock foreground:',await assertGlassForeground(page,'.player-dock-song strong,.player-dock-song span,.player-dock .mp-time,.player-dock .mp-ctrl button'));
       await page.evaluate(()=>document.body.classList.add('reduce-transparency'));
       assert.equal(await page.locator('.player-dock').evaluate(node=>getComputedStyle(node).backdropFilter),'none');
       await assertReadableGlass(page,'.player-dock-song strong,.player-dock-song span,.player-dock .mp-time,.player-dock .mp-ctrl button');
@@ -301,5 +301,5 @@ try {
   assert(await page.locator(".mp-mask:not(.hidden)").isVisible());
   assert.equal(await page.evaluate(()=>window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio&&window.__wbBrowserLayout.audio.currentTime===12),true);
   assert.deepEqual(errors,[]);
-  console.log("PASS: hierarchy/pencil/reorder and local category/application SVGs; glass contrast >=4.5 on sampled composited backgrounds, masked non-interactive rim, sidebar/capsules share 3px SVG refraction and RGB separation; original button styles; dark theme, reduced transparency/motion; existing cover/needle/lyrics/400-1920px/drawer clearance/fullscreen/dock checks; one real Audio, seek, close/reopen.");
+  console.log("PASS: hierarchy/pencil/reorder and local category/application SVGs; original transparent material and outlined foreground; flat contrast >=4.5 for reduced-transparency fallback, masked non-interactive rim, sidebar/capsules share 3px SVG refraction and RGB separation; original button styles; dark theme, reduced transparency/motion; existing cover/needle/lyrics/400-1920px/drawer clearance/fullscreen/dock checks; one real Audio, seek, close/reopen.");
 } finally { await browser.close(); }

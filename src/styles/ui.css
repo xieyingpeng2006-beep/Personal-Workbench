@@ -133,6 +133,8 @@ html:has(.mp-mask:not(.hidden)), body:has(.mp-mask:not(.hidden)) { overflow:hidd
 .mp-full-copy { display:flex; flex-direction:column; align-items:center; width:100%; max-width:720px; height:100%; min-height:0; min-width:0; padding:24px 0; justify-self:center; }
 .mp-full-copy>.mp-song-name, .mp-full-copy>.mp-song-artist { text-align:center; }
 .mp-full-copy>.mp-song-artist { overflow-wrap:anywhere; }
+.mp-full-copy>.mp-song-name, .mp-full-copy>.mp-song-artist,
+.mp-left>.mp-song-name, .mp-left>.mp-song-artist { flex-shrink:0; }
 .mp-full-copy>.mp-lyric-panel { width:100%; max-width:720px; flex:1; height:auto; min-height:0; margin-top:20px; }
 .mp-full-copy .mp-lyric { text-align:center; padding:24px clamp(24px,2vw,32px); }
 .mp-full-copy .mp-line { flex-shrink:0; min-width:0; white-space:normal; overflow-wrap:anywhere; }
@@ -210,9 +212,9 @@ html:has(.mp-mask:not(.hidden)), body:has(.mp-mask:not(.hidden)) { overflow:hidd
 [data-theme="light"] .mp-mask:not(.mp-pure) :is(.mp-search input,.mp-tab,.mp-close,.mp-cookie input) { background:var(--wb-island-hover); border-color:rgba(63,100,133,.22); color:var(--wb-on-island); }
 [data-theme="light"] .mp-mask:not(.mp-pure) :is(.mp-search input,.mp-cookie input)::placeholder { color:var(--wb-island-muted); }
 [data-theme="light"] .mp-mask:not(.mp-pure) :is(.mp-tab.on,.mp-tab.cookie-on,.mp-list-item.on) { color:#205b88; background:var(--wb-island-selected); }
-[data-theme="light"] .mp-mask:not(.mp-pure) .mp-lyric .mp-line { color:#34566f; opacity:.5; }
-[data-theme="light"] .mp-mask:not(.mp-pure) .mp-lyric .mp-line.near { opacity:.8; }
-[data-theme="light"] .mp-mask:not(.mp-pure) .mp-lyric .mp-line.on { color:#205b88; opacity:1; }
+[data-theme="light"] .mp-mask:not(.mp-pure):not(:has(>.custom-background-player)) .mp-lyric .mp-line { color:#34566f; opacity:.5; }
+[data-theme="light"] .mp-mask:not(.mp-pure):not(:has(>.custom-background-player)) .mp-lyric .mp-line.near { opacity:.8; }
+[data-theme="light"] .mp-mask:not(.mp-pure):not(:has(>.custom-background-player)) .mp-lyric .mp-line.on { color:#205b88; opacity:1; }
 [data-theme="light"] .mp-mask:not(.mp-pure) :is(.mp-seek,.mp-vol) { background:rgba(34,74,107,.2); }
 [data-theme="light"] .mp-mask:not(.mp-pure) .mp-seek::-webkit-slider-thumb { background:#2e6da4; box-shadow:0 0 10px rgba(46,109,164,.25); }
 [data-theme="light"] .mp-mask:not(.mp-pure) .mp-vol::-webkit-slider-thumb { background:#416d90; }
@@ -253,7 +255,7 @@ html:has(.mp-mask:not(.hidden)), body:has(.mp-mask:not(.hidden)) { overflow:hidd
 [data-theme="light"] .auxiliary-heading .icon-btn { background:transparent; color:var(--wb-on-island); }
 [data-theme="light"] .auxiliary-heading .icon-btn:hover { background:var(--wb-island-hover); }
 [data-theme="light"] .auxiliary-heading .icon-btn[aria-label="收起辅助轨"] { background:transparent; border:0; box-shadow:none; }
-[data-theme="light"] .auxiliary-heading .icon-btn[aria-label="收起辅助轨"]:hover { color:#111820; }
+[data-theme="light"] .auxiliary-heading .icon-btn[aria-label="收起辅助轨"]:hover { color:var(--wb-on-island); }
 [data-theme="light"] .auxiliary-heading .icon-btn[aria-label="收起辅助轨"] .icon { stroke-width:2px; }
 
 [data-theme="light"] .mp-mask>.music-drawer {
@@ -285,16 +287,29 @@ html:has(.mp-mask:not(.hidden)), body:has(.mp-mask:not(.hidden)) { overflow:hidd
 }
 [data-theme="light"] .player-dock { --wb-on-island:var(--glass-text); --wb-island-muted:var(--glass-muted); }
 [data-theme="light"] body .player-dock :is(.mp-time,.mp-ctrl button) { color:var(--glass-text); }
-[data-theme="light"] .mp-pure>.mp-bar .mp-time { color:#eaf3fa; }
+/* Foreground-only contrast: preserve the original transparent liquid material.
+   A dark glyph edge keeps pale lettering legible on bright wallpaper. */
+[data-theme="light"] body:not(.reduce-transparency) :is(.sidebar-shell>.island-surface,.mp-mask>.mp-bar,.player-dock) {
+  --wb-on-island:#f5f8fc; --wb-island-muted:#e0e9f2;
+  color:var(--wb-on-island);
+  text-shadow:0 1px 2px #07111c,0 0 4px #07111c;
+  -webkit-text-stroke:.3px rgba(7,17,28,.85); paint-order:stroke fill;
+}
+[data-theme="light"] body:not(.reduce-transparency) :is(.mp-mask>.mp-bar,.player-dock) :is(.mp-time,.mp-ctrl button,.mp-bar-playlists) { color:var(--wb-on-island); }
+[data-theme="light"] body:not(.reduce-transparency) :is(.sidebar-shell,.mp-mask>.mp-bar,.player-dock) button { text-shadow:inherit; }
+[data-theme="light"] body:not(.reduce-transparency) :is(.sidebar-shell,.mp-mask>.mp-bar,.player-dock) .icon { filter:drop-shadow(0 1px 1px #07111c) drop-shadow(0 0 1px #07111c); }
+[data-theme="light"] body:not(.reduce-transparency) :is(.mp-mask>.mp-bar,.player-dock) .mp-ctrl button.mp-play { color:#3a2c10; text-shadow:none; -webkit-text-stroke:0; }
+[data-theme="light"] body:not(.reduce-transparency) :is(.mp-mask>.mp-bar,.player-dock) .mp-play .icon { filter:none; }
 /* Preserve the user's reduced-transparency preference. */
 [data-theme="light"] body.reduce-transparency :is(.sidebar-shell>.island-surface,.mp-mask>.music-drawer) {
   background:#f3f5f7; backdrop-filter:none; -webkit-backdrop-filter:none;
 }
-[data-theme="light"] body.reduce-transparency :is(.mp-mask:not(.mp-pure)>.mp-bar,.player-dock) {
+[data-theme="light"] body.reduce-transparency :is(.mp-mask>.mp-bar,.player-dock) {
   --wb-on-island:var(--glass-text); --wb-island-muted:var(--glass-muted);
   background:#f3f5f7; backdrop-filter:none; -webkit-backdrop-filter:none;
 }
-[data-theme="light"] body.reduce-transparency .mp-pure>.mp-bar { background:#173249; backdrop-filter:none; -webkit-backdrop-filter:none; }
+[data-theme="light"] body.reduce-transparency :is(.mp-mask>.mp-bar,.player-dock) :is(.mp-time,.mp-ctrl button,.mp-bar-playlists) { color:var(--wb-on-island); }
+[data-theme="light"] body.reduce-transparency .mp-pure>.mp-bar { background:#f3f5f7; backdrop-filter:none; -webkit-backdrop-filter:none; }
 [data-theme="light"] body.reduce-transparency .mp-pure>.mp-top .mp-full-toggle { background:#e9edf1; color:#29333e; backdrop-filter:none; -webkit-backdrop-filter:none; }
 
 /* The sleeve stays fixed while the record rotates under a separate tonearm. */

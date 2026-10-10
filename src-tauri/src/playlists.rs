@@ -38,7 +38,7 @@ pub struct Song {
     album: String,
     #[serde(default)]
     duration_ms: i64,
-    // Empty on purpose: callers remain compatible with the frontend Song DTO.
+    // Only public artwork URLs may enter snapshots; never audio/asset paths.
     #[serde(default)]
     pic: String,
 }
@@ -59,15 +59,22 @@ impl Song {
         {
             return Err("[invalid_response] 无效的歌曲快照，不支持会话文件或临时音频地址".into());
         }
-        self.pic.clear();
+        self.pic = artwork_url(&self.pic).unwrap_or_default();
         Ok(())
     }
 }
-#[derive(Serialize, sqlx::FromRow)]
+fn artwork_url(value: &str) -> Option<String> {
+    if value.len() > 4096 {
+        return None;
+    }
+    crate::system_media::online_url(value).ok().map(Into::into)
+}
+#[derive(Serialize)]
 pub struct Playlist {
     id: String,
     name: String,
     track_count: i64,
+    artwork: Option<Song>,
 }
 #[derive(Serialize)]
 pub struct Item {
@@ -106,7 +113,26 @@ pub struct Preview {
 }
 
 async fn list(pool: &SqlitePool) -> Result<Vec<Playlist>, String> {
-    sqlx::query_as("SELECT p.id,p.name,COUNT(t.id) AS track_count FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)
+    let rows=sqlx::query("SELECT p.id,p.name,COUNT(t.id) AS track_count,(SELECT snapshot_json FROM playlist_tracks a WHERE a.playlist_id=p.id ORDER BY a.position,a.id LIMIT 1) AS artwork FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)?;
+    rows.into_iter()
+        .map(|row| {
+            let snapshot: Option<String> = row.try_get("artwork").map_err(error)?;
+            let mut artwork: Option<Song> = snapshot
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(error)?;
+            if let Some(song) = &mut artwork {
+                song.validate()?;
+            }
+            Ok(Playlist {
+                id: row.try_get("id").map_err(error)?,
+                name: row.try_get("name").map_err(error)?,
+                track_count: row.try_get("track_count").map_err(error)?,
+                artwork,
+            })
+        })
+        .collect()
 }
 async fn local(pool: &SqlitePool, id: &str) -> Result<Option<Entry>, String> {
     let row=sqlx::query("SELECT id,title,artists_json,album,duration_ms,canonical_path,availability FROM music_local_track WHERE id=?").bind(id).fetch_optional(pool).await.map_err(error)?;

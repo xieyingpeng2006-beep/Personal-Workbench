@@ -1,3 +1,5 @@
+import { BackgroundSurface, useBackgrounds } from "./Backgrounds";
+import { TrackArtwork } from "./music/TrackArtwork";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { player, Song } from "../lib/player";
@@ -32,6 +34,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
   const bar = useRef<HTMLDivElement | null>(null), dock = useRef<HTMLDivElement | null>(null);
   usePlayerKeyboard(props.open, root);
   const song = usePlayerValue(() => player.displaySong);
+  const { choices: backgrounds } = useBackgrounds();
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const [source, setSource] = useState<SourceId>("netease");
   const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), kugou: emptySearch(), local: emptySearch() }));
@@ -56,7 +59,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
   const [cookieKugou, setCookieKugou] = useState(false);
   const [cookieInputs, setCookieInputs] = useState({ netease: "", kugou: "" });
   const [lyricsMode, setLyricsMode] = useState(false);
-  const [pls, setPls] = useState<{ id: string; name: string; trackCount: number }[] | null>(null);
+  const [pls, setPls] = useState<{ id: string; name: string; trackCount: number; coverImgUrl?: string }[] | null>(null);
   const [plsErr, setPlsErr] = useState("");
   const barHeight = useMeasuredHeight(bar, props.open);
   const dockHeight = useMeasuredHeight(dock, !props.open && !!song);
@@ -152,7 +155,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
     try {
       const r = await musicService.playlists("netease", musicContext(playlistRequests.current, requestId));
       if (!playlistRequests.current.isCurrent(requestId)) return;
-      setPls(r.map((x) => ({ id: String(x.id), name: x.name, trackCount: x.trackCount })));
+      setPls(r.map((x) => ({ id: String(x.id), name: x.name, trackCount: x.trackCount, coverImgUrl: x.coverImgUrl })));
     } catch (e) { if (playlistRequests.current.isCurrent(requestId) && !(e instanceof RequestCancelled)) setPlsErr(String(e)); }
   };
   const openPl = async (pid: string) => {
@@ -203,7 +206,8 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
     </div>}
     <div ref={root} className={"mp-mask" + (lyricsMode ? " mp-pure" : "") + (drawer ? " mp-with-drawer" : "") + (props.open ? "" : " hidden")}
       style={{ "--music-bar-height": `${barHeight}px` } as CSSProperties}>
-      {lyricsMode && <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
+      <BackgroundSurface target="player" active={props.open} pure={lyricsMode} />
+      {lyricsMode && !backgrounds.player?.url && <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
       <div className="mp-top">
         {cookieError && <div role="alert" style={{ color: "var(--text-1)" }}>{cookieError}</div>}
         <div className="mp-brand"><Icon name="star" size={18} />音乐</div>
@@ -260,7 +264,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
           {searchErr && results.length > 0 && <div className="mp-lyric-hint">保留上次成功搜索：{resultKeyword}</div>}
           {results.map((s, i) => (
             <div className="mp-result" key={s.source + s.id + i} onContextMenu={event=>requestAddToPlaylist(event,s)} onDoubleClick={() => playResults(i)}>
-              {s.pic ? <img src={s.pic} alt="" /> : <div className="mp-result-cover"><Icon name="star" size={16} /></div>}
+              <TrackArtwork song={s} />
               <span className="mp-result-name" onClick={() => playResults(i)}>{s.name}{s.fee === 1 && <i className="mp-fee">VIP</i>}</span>
               <span className="mp-result-artist">{s.artist}</span>
               <span className="mp-result-album">{s.album}</span>
@@ -290,7 +294,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
             {plsErr && <div className="mp-lyric-empty">{plsErr}</div>}
             {pls && pls.map((x) => (
               <div className="mp-list-item" key={x.id} onClick={() => openPl(x.id)}>
-                <span className="mp-list-name">{x.name}</span>
+                <span className="mp-list-name"><TrackArtwork song={{source:"netease",id:x.id,pic:x.coverImgUrl??""}} /><span>{x.name}</span></span>
                 <span className="mp-list-artist">{x.trackCount} 首</span>
               </div>
             ))}

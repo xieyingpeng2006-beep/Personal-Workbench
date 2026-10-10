@@ -1,4 +1,5 @@
 mod deepseek;
+mod backgrounds;
 mod files;
 mod launcher;
 mod library;
@@ -33,6 +34,7 @@ pub fn run() {
         .manage(requests::Requests::default())
         .manage(library::ScanTasks::default())
         .manage(library::LibraryState::default())
+        .manage(backgrounds::BackgroundState::default())
         .manage(playlists::Drafts::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -43,6 +45,11 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            backgrounds::backgrounds_read,
+            backgrounds::backgrounds_pick,
+            backgrounds::backgrounds_commit,
+            backgrounds::backgrounds_reset,
+            backgrounds::backgrounds_discard,
             system_integration::system_player_connect,
             system_integration::system_player_sync,
             system_integration::system_player_disconnect,

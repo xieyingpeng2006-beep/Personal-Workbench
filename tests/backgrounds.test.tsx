@@ -1,0 +1,107 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { BackgroundProvider, BackgroundSettings, BackgroundSurface, probeBackground, validBackgroundSize, type BackgroundResource } from "../src/components/Backgrounds";
+import { readFileSync } from "node:fs";
+import { StrictMode } from "react";
+vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),isTauri:()=>true}));
+const image:BackgroundResource={entry:{path:"C:\\背景\\中文 图片.png",kind:"image",width:640,height:480,bytes:800,modified:1},url:"http://asset.localhost/picture.png",error:null};
+let disk:{app:BackgroundResource|null;player:BackgroundResource|null}, images:HTMLImageElement[];
+beforeEach(()=>{
+  disk={app:image,player:null};images=[];
+  vi.stubGlobal("Image",function(){const el=document.createElement("img");images.push(el);return el;});
+  vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(()=>{});
+  vi.spyOn(HTMLMediaElement.prototype,"load").mockImplementation(()=>{});
+  vi.spyOn(HTMLMediaElement.prototype,"play").mockResolvedValue();
+  Object.defineProperty(document,"hidden",{configurable:true,value:false});
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if(command==="backgrounds_read")return {...disk};
+    if(command==="backgrounds_pick")return {token:"chooser",entry:image.entry,url:"http://asset.localhost/new.png"};
+    if(command==="backgrounds_commit"){const result={...image,url:"http://asset.localhost/new.png"};disk={...disk,[args!.target as string]:result};return result;}
+    if(command==="backgrounds_reset")disk={...disk,[args!.target as string]:null};
+    return undefined;
+  });
+});
+afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();vi.resetAllMocks();});
+const view=()=>render(<BackgroundProvider><BackgroundSettings/><BackgroundSurface target="app" active/><BackgroundSurface target="player" active/></BackgroundProvider>);
+async function decode(width=640,height=480){await vi.waitFor(()=>expect(images.length).toBeGreaterThan(0));const el=images.at(-1)!;Object.defineProperties(el,{naturalWidth:{value:width},naturalHeight:{value:height}});await act(async()=>{fireEvent.load(el);});}
+it("commits only decoded chooser tokens and restores independent settings after remount",async()=>{
+  const first=view();await vi.waitFor(()=>expect(screen.getByText("选择播放器背景").hasAttribute("disabled")).toBe(false));
+  fireEvent.click(screen.getByText("选择播放器背景"));await decode();
+  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith("backgrounds_commit",{target:"player",token:"chooser",width:640,height:480}));
+  expect(disk.app).toBe(image);first.unmount();view();await screen.findAllByText(image.entry.path);
+  expect(document.querySelectorAll(".custom-background")).toHaveLength(2);
+});
+it("failed durable save retains the old background and releases the temporary grant",async()=>{
+  const base=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command,args)=>command==="backgrounds_commit"?Promise.reject("disk full"):base(command,args));
+  view();await vi.waitFor(()=>expect(screen.getByText("选择主界面背景").hasAttribute("disabled")).toBe(false));
+  fireEvent.click(screen.getByText("选择主界面背景"));await decode();
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent","disk full");
+  expect(document.querySelector(".custom-background-app img")?.getAttribute("src")).toBe(image.url);
+  expect(invoke).toHaveBeenCalledWith("backgrounds_discard",{token:"chooser"});
+});
+it("invalid dimensions never write a path or replace the previous image",async()=>{
+  view();await vi.waitFor(()=>expect(screen.getByText("选择主界面背景").hasAttribute("disabled")).toBe(false));
+  fireEvent.click(screen.getByText("选择主界面背景"));await decode(9000,9000);
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent",expect.stringContaining("超限"));
+  expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="backgrounds_commit")).toBe(false);expect(disk.app).toBe(image);
+});
+it("cancelled picker and failed reset preserve both background choices",async()=>{
+  const base=vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command,args)=>command==="backgrounds_pick"?Promise.resolve(null):command==="backgrounds_reset"?Promise.reject("reset failed"):base(command,args));
+  view();await vi.waitFor(()=>expect(screen.getByText("选择主界面背景").hasAttribute("disabled")).toBe(false));
+  await act(async()=>fireEvent.click(screen.getByText("选择主界面背景")));
+  expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="backgrounds_commit")).toBe(false);
+  fireEvent.click(screen.getAllByText("恢复默认")[0]);expect(await screen.findByRole("alert")).toHaveProperty("textContent","reset failed");expect(disk.app).toBe(image);
+});
+it("reduced motion replaces GIF animation with a static poster instead of leaving a hidden decoder",async()=>{
+  vi.stubGlobal("matchMedia",()=>({matches:true,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
+  vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({drawImage:vi.fn()} as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype,"toDataURL").mockReturnValue("data:image/png;base64,poster");
+  disk.app={...image,entry:{...image.entry,kind:"gif"},url:"http://asset.localhost/background.gif"};view();
+  await vi.waitFor(()=>expect(images).toHaveLength(1));const img=images[0];Object.defineProperties(img,{naturalWidth:{value:640},naturalHeight:{value:480}});
+  await act(async()=>{img.onload?.(new Event("load"));});
+  expect(document.querySelector(".custom-background-app img")?.getAttribute("src")).toBe("data:image/png;base64,poster");expect(img.hasAttribute("src")).toBe(false);
+  expect(document.querySelector(".custom-background-app")?.getAttribute("data-motion")).toBe("paused");
+});
+it("unmount aborts decoding, discards the token and never commits a late image",async()=>{
+  const el=view();await vi.waitFor(()=>expect(screen.getByText("选择主界面背景").hasAttribute("disabled")).toBe(false));
+  fireEvent.click(screen.getByText("选择主界面背景"));await vi.waitFor(()=>expect(images).toHaveLength(1));el.unmount();await act(async()=>{});
+  fireEvent.load(images[0]);expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="backgrounds_commit")).toBe(false);
+  expect(invoke).toHaveBeenCalledWith("backgrounds_discard",{token:"chooser"});expect(images[0].hasAttribute("src")).toBe(false);
+});
+it("video backgrounds stay muted, pause when hidden or blurred, and release their source on unmount",async()=>{
+  disk.app={...image,entry:{...image.entry,kind:"video"},url:"http://asset.localhost/background.mp4"};
+  const el=view();await vi.waitFor(()=>expect(document.querySelector("video")).not.toBeNull());
+  const video=document.querySelector("video")!;expect(video.muted).toBe(true);expect(video.loop).toBe(true);expect(video.preload).toBe("metadata");
+  await vi.waitFor(()=>expect(video.play).toHaveBeenCalled());vi.mocked(video.pause).mockClear();
+  fireEvent(window,new Event("blur"));expect(video.pause).toHaveBeenCalled();expect(document.querySelector(".custom-background-app")?.getAttribute("data-motion")).toBe("paused");
+  fireEvent(window,new Event("focus"));Object.defineProperty(document,"hidden",{configurable:true,value:true});fireEvent(document,new Event("visibilitychange"));
+  expect(document.querySelector(".custom-background-app")?.getAttribute("data-motion")).toBe("paused");el.unmount();expect(video.hasAttribute("src")).toBe(false);expect(video.load).toHaveBeenCalled();
+});
+it("probe timeout releases temporary video and does not construct Audio",async()=>{
+  vi.useFakeTimers();const audio=vi.fn();vi.stubGlobal("Audio",audio);
+  const result=probeBackground("http://asset.localhost/slow.mp4","video",new AbortController().signal);
+  const failure=expect(result).rejects.toThrow("超时");await vi.advanceTimersByTimeAsync(12000);await failure;
+  expect(audio).not.toHaveBeenCalled();expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();expect(vi.getTimerCount()).toBe(0);
+});
+it("StrictMode restores the video source after replayed cleanup and leaves no second player",async()=>{
+  disk.player={...image,entry:{...image.entry,kind:"video"},url:"http://asset.localhost/strict.mp4"};
+  const audio=vi.fn();vi.stubGlobal("Audio",audio);
+  const el=render(<StrictMode><BackgroundProvider><BackgroundSurface target="player" active/></BackgroundProvider></StrictMode>);
+  await vi.waitFor(()=>expect(document.querySelector("video")?.getAttribute("src")).toBe(disk.player!.url));
+  expect(document.querySelectorAll("video")).toHaveLength(1);expect(audio).not.toHaveBeenCalled();el.unmount();expect(document.querySelector("video")).toBeNull();
+});
+it("separates static and dynamic budgets and keeps wallpapers unfiltered and outside player flow",async()=>{
+  expect(validBackgroundSize("image",4000,4000)).toBe(true);expect(validBackgroundSize("image",4001,4000)).toBe(false);
+  expect(validBackgroundSize("gif",1920,1080)).toBe(true);expect(validBackgroundSize("video",1920,1081)).toBe(false);
+  const css=readFileSync("src/styles/personalization.css","utf8");
+  expect(css).not.toContain("custom-background-scrim");
+  expect(css).toMatch(/\.mp-mask > \.custom-background-player \{ position: absolute; inset: 0; z-index: -1;/);
+  const legacy=readFileSync("src/App.css","utf8");
+  expect(legacy).not.toMatch(/\.mp-mask\s*>\s*\*[^\{]*\{position:relative/);
+  disk.player=image;view();await vi.waitFor(()=>expect(document.querySelectorAll(".custom-background")).toHaveLength(2));
+  expect(document.querySelector(".custom-background-scrim")).toBeNull();
+  for(const surface of document.querySelectorAll(".custom-background")) expect(surface.children).toHaveLength(1);
+});

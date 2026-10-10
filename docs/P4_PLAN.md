@@ -206,3 +206,60 @@
 - 保留268项前端测试并新增8项范围/几何共享/资源释放/低透明/StrictMode/交互与Audio不重挂载/无逐进度计算/失败回退/当前背景对比度回归，26文件276项及npm run build通过。当前对比度测试针对既有浅背景和全屏暗化封面，不代表未来任意自定义背景。Rust134项、offline/locked严格Clippy与构建在本轮先前检查通过；收回范围后后端无修改，既有MSVC linker_messages等提示保留。
 - 收回范围后浏览器界面核对亮暗侧栏、普通/全屏播放胶囊使用SVG滤镜；button[data-liquid-glass]和使用SVG backdrop-filter的按钮均为0，侧栏返回键背景透明、全屏退出键保留原8px模糊。布局脚本仅更新获准材质断言并通过语法检查，未声称本轮完整脚本或400–1920px全矩阵重新运行。减少透明的双向行为由单元测试覆盖；浏览器无Tauri IPC，业务操作不作为原生验证。
 - 开发进程退出后确认无应用/1420监听，最终用隐藏后台启动器执行npm run tauri dev并确认应用响应和1420监听，日志保存在上述检查点tauri-dev.stdout.log/tauri-dev.stderr.log。曾只读确认原生全屏播放胶囊与原按钮显示正常、用户音乐正在播放；最终重启后主界面可见，随后窗口最小化，未自动恢复窗口或改变播放/队列。完整侧栏界面复核截图在上述检查点visual/scoped-glass-sidebar-browser.png（隔离浏览器）；原生截图在visual/scoped-glass-native.png。临时CDP19227和沿用WebView profile仅进程环境，未写项目配置。本轮改动未提交、未打包；最终材质观感由用户人工验收。
+
+
+## 三十六、P4.5 歌词拖动、列表封面与个性化背景（2026-10-11，待人工验收）
+
+- 用户要求继续未完成任务，批准续接P4.5任务3–5。修改前保存检查点42dd333（包含上一轮限定范围的SVG玻璃成果）；根文档备份、测试输出、开发日志和原生截图在.codex-checkpoints/p4-5-remaining-20261011/。液态玻璃仍仅用于左侧双轨侧栏、全局及播放器底部胶囊，所有按钮保持原样。
+- MusicLyrics增加Pointer Events拖动（兼容鼠标/触摸/触笔）：超过5px才捕获指针，手动滚动时暂停自动跟随，按歌词视口中心最近句显示时间，松开/取消/失焦立即恢复跟随；拖动不自动seek，普通点击及0秒歌词跳转保持。切歌、歌词替换、卸载清理捕获/监听/动画；滚轮/键盘浏览原2.5秒暂停保持。未改player.ts或Audio所有权。
+- TrackArtwork为搜索、三源队列、曲库、歌单歌曲与歌单摘要提供统一缩略图及无图/损坏占位。可视区域才解析本地library_resolve_cover，独立RequestScope过滤迟到结果并取消，封面不阻塞播放。在线歌单保留coverImgUrl；本地歌单摘要使用首曲，快照仅允许既有音乐图片服务公开封面URL（统一HTTPS、拒绝凭证/端口/其他主机），继续禁止音频直链/本地asset路径落盘。旧空封面快照使用占位，无数据库迁移。
+- backgrounds.rs提供read/pick/commit/reset/discard五个窄IPC，原生Rust选择器是新增路径唯一入口；窗口/目标绑定15分钟选择token，最多16个待提交，预览/正式背景分别授权单文件，替换/恢复撤销本槽位，不影响音乐/封面授权。配置存app_config_dir/backgrounds.json，记录规范路径、类型、尺寸和文件指纹，不保存asset URL；复用atomic_write，损坏配置/失败写入保留旧文件，两个目标独立更新，重启重新校验授权；失联/改变显示错误并回退默认。capabilities、CSP:null、asset scope=[]和锁文件均保持。
+- 支持JPG/JPEG/PNG（≤25MiB、≤1600万像素、单边≤8192），GIF（≤16MiB）及MP4（≤256MiB）；动态背景≤2073600像素、单边≤1920，支持竖屏。Rust检查扩展名/文件头/体积、图片尺寸；WebView在12秒预算内解码尺寸后才提交token（MP4不自写复杂容器解析器），不能解码/超限不提交。原始文件改动需重新选择；不转码、不承诺特定帧率或所有机器零卡顿，实际MP4编码支持和持续CPU/GPU表现需人工验收。
+- BackgroundProvider稳定包裹App；主界面/播放器背景独立，静态图片cover适配，MP4 muted/loop/metadata且不创建Audio。页面隐藏、窗口失焦、播放器关闭/打开遮蔽主界面以及prefers-reduced-motion时暂停视频；GIF移除动画src改用一次canvas静态帧。视频卸载释放src/load、StrictMode重放恢复src，异步probe卸载中止并丢弃token。亮暗蒙层及全屏深色蒙层对最黑/最白背景的指定文字色计算对比度≥4.5；这不是任意图片每个控件像素的原生合成保证。
+- 保留原276/134及原断言，新增14项前端和6项Rust回归，当前28文件290项前端、Rust140项通过。全量前端用npm test -- --maxWorkers=4（与Rust编译同时运行的默认高并发曾出现3项5秒超时，未放宽断言/超时）；npm run build、cargo test --offline --locked、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked通过。局部最终视频生命周期修正后重跑背景/歌词19项与构建，再跑全量290项通过；既有MSVC linker_messages提示保留。
+- npm run tauri dev已隐藏后台启动并保留，应用响应正常，原生设置页两套选择入口可用，实际原生选择器打开及取消后默认路径/按钮恢复已观察。截图native-background-settings.png、日志tauri-dev.stdout.log/tauri-dev.stderr.log位于检查点目录。沿用原WebView profile，无新增CDP参数，不操作播放/队列/曲库/账号；实际图片/GIF/MP4显示、重启恢复、歌词拖动听感和封面观感由用户在当前窗口人工验收。本轮无安装包，功能改动未提交。
+
+- 原生开发日志00:51:26出现一次ResizeObserver未投递通知提示；后续日志未重复，应用仍响应，来源尚未定位，不作为零控制台错误或完整原生视觉通过的证据。若验收可稳定复现，再据具体操作定位，未全局屏蔽error。
+
+
+## P4.5 背景遮挡/播放器占位与品牌图标修复（2026-10-11，待人工验收）
+
+- 用户明确授权立即修复。先保存完整工作区补丁、未跟踪文件和根文档，备份在 `.codex-checkpoints/p4-5-background-brand-fix-20261011/`，HEAD 仍为42dd333；没有提交或覆盖上一轮成果。上一轮7.27/第三十六节的全局蒙层方案已被本轮要求取代。
+- 根因：BackgroundSurface渲染86%亮暗全屏scrim；App.css两处 `.mp-mask > *:not(.mp-bg)` 将背景覆盖为relative并参与flex布局。移除scrim DOM/CSS，两处旧规则排除custom-background；app背景fixed/inset0/z-1，player背景absolute/inset0/z-1，宿主isolation:isolate保证负层仍可见。图片/视频保持opacity1、无filter/backdrop-filter、object-fit:cover，无全局染色或模糊。只对顶部标题、歌词/歌曲信息提供局部对比底色；默认背景和既有限定范围玻璃不变。
+- AppBrandIcon使用本地11品牌映射：爱奇艺/优酷/腾讯视频/QQ音乐/酷狗为官网彩色favicon；哔哩哔哩/网易云为Simple Icons SVG，DeepSeek/ChatGPT/Kimi/豆包为Lobe Icons SVG。来源、固定提交和许可在public/brands/README.md；不增加包依赖或运行时网络。Kimi白色标记配黑底、ChatGPT黑色标记配白底，原18/19px尺寸保持。新建同名常用应用也识别品牌；被替换的内置项仍走分类回退，损坏图片回退分类图标。
+- 管理应用的添加/编辑均可上传PNG/JPG/WebP（最多2MiB、4096单边），解码后居中缩至96×96 PNG（最多100000字符）保存为可选iconData；上传优先、可恢复默认，未知自定义应用保留分类图标。异步解码支持取消/超时/卸载清理，保存等待处理完成；wb_apps旧结构兼容，加载拒绝远端/主动SVG图标值。saveApps失败不提交React状态，表单保留并提示，防止图片触发存储配额后假成功。
+- 最终前端29文件296项（保留290项基线，更新与当前要求冲突的蒙层/线性图标断言并新增6项），npm run build通过；Rust140项、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked通过，既有MSVC linker_messages保留。本轮不改Rust/IPC/权限/数据库迁移/音乐引擎/锁文件。
+- scripts/background-brand-browser-smoke.mjs在隔离Edge/模拟IPC验证11个本地图标均解码成功，实际上传/保存/重载/恢复；亮暗主题、640/1280/1920宽度的普通/全屏，添加背景前后stage/record/lyric/bar几何完全一致，背景覆盖整个视口且无滤镜/透明度/额外子蒙层，Audio对象/src/12秒seek/暂停和队列不变。另以临时真实WebM验证同一video元素层级/静音循环/减少动态效果暂停；不等于后端MP4编码接受或真实用户文件验收。截图在备份visual/并已查看；原layout脚本仅同步品牌选择器，本轮不声称全量旧脚本重跑。
+- 复用正在运行的npm run tauri dev，Vite热更新展示当前修改；保留用户窗口/播放/曲库/账号，不自动操作原生界面。最终照片/GIF/MP4原图色彩、原生背景持久化与交互观感由用户验收。本轮未生成安装包。
+
+
+## P4.5 歌单/队列抽屉定位严重回归修复（2026-10-11，待人工验收）
+
+- 用户报告歌单与队列不论背景均落到左下，要求暂停其他任务优先修复；本轮只处理抽屉回归与相关验证。修改前完整补丁/未跟踪文件/根交接文档备份在 `.codex-checkpoints/p4-5-drawer-regression-20261011/`，HEAD仍42dd333，未提交现有工作。
+- 已确认是上一轮主代理CSS修改引发：App.css两处通用子项选择器新增:not(.custom-background)后，优先级从0,2,0变为0,3,0，超过ui.css的.mp-mask>.music-drawer，覆盖position:absolute/z-index:9为relative/1。修复前隔离Edge实测无背景640px普通模式抽屉top708.94、bottom900（视口840），正文流占位且右距40，断言明确失败；不是猜测，之前背景矩阵漏掉抽屉呼出。
+- 两处规则改为仅选普通流内容的.mp-mask > :where(.mp-top,.music-stage,.mp-bar,.mp-library,.mp-error,.mp-lyric-hint)，优先级0,1,0；不再对所有直属子项设置定位与层级，抽屉/背景/搜索结果各自拥有定位。保留原抽屉absolute/right16/top88/bottom按胶囊高度避让/z9，窄屏right10/top70。播放器原已createPortal到body，抽屉是覆盖全屏fixed/inset0/z300的.mp-mask直属子项，确认没有挂在App侧栏/正文，无需再次Portal丢失主题和高度变量。背景仍无全局蒙层；不改业务或Audio引擎。
+- 更新已有背景CSS防线与队列/歌单Portal挂载断言，前端29文件296项、npm run build、git diff --check通过。扩展background-brand-browser-smoke：48组（队列/歌单×有无背景×亮暗×普通全屏×640/1280/1920）逐次真实呼出，验证计算样式absolute/z>=9、父容器fixed且直接挂body、右距/顶部/底部/可点击命中/动画、单抽屉/关闭与Audio/src/seek/暂停/队列保持。16张1280px抽屉截图在visual/，已查看有无背景代表图；before/保留修复前错误截图。
+- scripts/playlists-browser-smoke.mjs重跑通过：亮暗歌单详情/右键菜单Portal/从详情新建/添加歌曲/M3U预览与确认/全屏/减少透明效果，使用隔离内存IPC且不触碰个人数据。Rust未修改，本轮未重跑140项/Clippy；最新后端验证仍为7.28结果，未宣称本轮新完成。
+- 本轮起始已无Tauri进程和1420监听，重新以隐藏后台启动器执行npm run tauri dev，沿用p4-4-step1的WebView profile且未新增CDP参数。确认原生窗口标题个人工作台、Responding=true、Vite1420与当前App.css热更新；开发日志/启动器位于备份目录。保留窗口供用户人工验收，不自动操作原生播放/队列/曲库/账号，未打包。
+
+
+## 三十九、P4.5 歌词通透、亮色侧栏/胶囊对比度与DEV入口清理（2026-10-11，待人工验收）
+
+- 用户要求移除普通/全屏歌词矩形遮罩、增强亮色侧栏对比度、删除液态玻璃DEV按钮，并追加亮色全局胶囊对比度。修改前补丁/未跟踪文件/根交接文档备份在.codex-checkpoints/p4-5-immersive-contrast-cleanup-20261011/，HEAD仍42dd333；保留既有背景、品牌及抽屉修复，不提交或打包。
+- 原因是personalization.css在自定义背景下给普通歌词与全屏mp-full-copy添加了深/浅底色；已删除这两条底色规则。mp-lyric-panel/mp-full-copy/mp-lyric统一transparent，无边框/投影/背景模糊。自定义背景下歌词使用浅色、当前句暖色及局部text-shadow；亮色默认背景原深色歌词仅在无自定义背景时应用，避免旧高优先级规则将文字染暗。不改容器尺寸、歌词mask渐隐/滚动spacer、Pointer拖动/点击seek/自动跟随逻辑，不新增全局遮罩。
+- 亮色两轨侧栏、普通/全屏播放器胶囊、收起播放器后的全局player-dock使用82%中性浅色局部填充及不透明深色文字/图标；次要文字加深，进度/音量轨道与滑块增强分离。保留3px blur/saturation1/SVG折射、RGB分离、边缘高光及原布局；暗色玻璃参数不改，减少透明效果时仍使用实底。全屏亮色胶囊也统一深色控件，避免浅底配白字。
+- main.tsx移除DEV懒加载与挂载；删除LiquidGlassPreview.tsx和liquid-glass-preview.css，清理globalGlass的lg-preview实验页专属排除。保留生产GlobalLiquidGlass/通用LiquidGlass及显式data-liquid-glass-off语义。过时预览交互测试替换为通用玻璃blur与Canvas失败降级测试；原几何/生命周期/播放/歌词回归保留，光学测试补黑白背景及选中填充对比度。
+- 前端29文件296项与npm run build通过。background-brand-browser-smoke完成48组队列/歌单×有无背景×亮暗×普通全屏×640/1280/1920右侧定位、遮挡/关闭/动画矩阵，增加歌词各层计算样式透明与实际文字色、无DEV按钮/旧preview=liquid-glass参数不启用调试页、亮色纯白/纯黑/彩色花纹背景合成像素对比度；包含可见工作台辅助轨与全局胶囊，最低5.13:1，普通/全屏播放器胶囊最低7.85:1（采样检查，不宣称任意用户壁纸全像素保证）。保留图标上传/动态背景及同Audio/src/12秒seek/暂停/队列检查。
+- layout-browser-smoke全量复验通过：400–1920px普通/全屏、长中英文歌词换行与当前句居中、封面异步/唱针、同Audio播放暂停与关闭重开、抽屉避让、亮暗及减少透明/动态效果。代表截图在visual/与layout/且已查看，包含亮色歌词/花纹侧栏与胶囊/暗色全屏。未修改Rust，本轮不重复Rust140/Clippy，最新后端结果见7.28。
+- 本轮开始无workbench-tauri进程或1420监听，使用备份目录start-tauri.ps1隐藏启动npm run tauri dev，沿用p4-4-step1 WebView profile，无新增CDP参数。原生个人工作台窗口Responding=true，Vite1420及CSS热更新正常；保留窗口供用户验收。测试使用隔离Edge与模拟IPC，不操作原生播放/队列/背景/曲库/账号；真实图片/GIF/MP4、原生手感和观感待人工验收，既有MSVC linker_messages提示保留。
+
+
+## 四十、P4.5 恢复通透玻璃、仅增强前景与歌曲信息显示（2026-10-11，待人工验收）
+
+- 用户纠正上一轮82%浅色填充使液态玻璃变为实底，明确只允许调整文字，并说明歌曲信息是原有内容消失而非要求重新设计位置。本轮备份在.codex-checkpoints/p4-5-glass-foreground-repair-20261011/；此前7.30的82%填充方案已撤回，历史采样数字不代表当前透明材质结果。
+- global-liquid-glass.css恢复原材质：亮色侧栏/普通播放器胶囊/全局dock为7%浅黄叠加10%白色，亮色全屏沿用原18%深色玻璃；保留3px blur、saturation1、SVG折射/RGB分离、边框高光及投影。ui.css恢复胶囊8%浅色fallback，撤销侧栏82%变量覆盖和上一轮轨道/滑块改色。暗色材质保持。
+- 亮色仅更改前景：文字/图标用不透明浅色字、深色text-shadow与0.3px字边，SVG图标只在自身加drop-shadow；不在整岛上施加前景filter、不加全局遮罩。Chromium按钮默认不继承text-shadow，已在这些表面的按钮显式继承；暖色播放按钮维持深色图标且无字边。减少透明效果仍为原有实底偏好，并修复全屏实底时间文字继承白色的问题。
+- 歌曲信息没有新增或移动DOM；普通模式仍在唱片下方，全屏仍在歌词上方。用户截图中的普通模式歌名/作者节点可见，未复现数据丢失；检查发现自定义背景下普通作者仍被旧亮色选择器染暗，已用限定父级的更明确选择器修复，歌名/作者统一浅色+文字阴影，并取消旧背景标签。两模式原有信息加flex-shrink:0防止挤压折叠，不修改歌曲状态、播放或歌词交互。曾临时尝试普通模式新增歌词上方包装，但按用户纠正完全撤回，PlayerParts最终布局与修改前一致，不以此冒充恢复。
+- 保留296项并新增歌曲信息普通/全屏切换回归，前端29文件297项、npm run build通过。光学回归断言材质alpha确切为.18/.1，文字边缘对比度独立计算；不再用白色实底保证任意壁纸平面文字4.5对比度。visual-contrast增加前景字边/阴影/图标核对，减少透明效果仍实际采样背景并保持4.5门禁。
+- background-brand-browser-smoke在白/黑/彩色花纹背景确认原玻璃alpha与SVG，前景阴影/字边及图标可用；歌曲信息非空、有可见尺寸/视口位置、全屏位于歌词上方、自定义背景实际文字色正确。48组有无背景×亮暗×普通全屏×队列/歌单×640/1280/1920矩阵及图标/图片视频/同Audio/src/seek/暂停/队列检查保持。layout-browser-smoke全量复验通过400–1920、歌词居中/长句、封面/唱针、关闭重开、抽屉避让、主题及减少透明/动态。代表截图已查看，visual/与layout/位于备份目录；不能声称用户实际消失场景已原生复现。
+- 复用正在运行的npm run tauri dev，通过Vite更新；未操作原生播放/队列/背景/曲库/账号，保留供用户复验原有歌曲信息和玻璃观感。Rust无修改，本轮不重跑Rust140/Clippy，无新安装包。

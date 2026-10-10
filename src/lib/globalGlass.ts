@@ -2,7 +2,7 @@ import { createLensMap } from "./liquidGlass";
 import type { GlassGeometry } from "../components/ui/LiquidGlassFilter";
 
 const selector = ".sidebar-shell>.island-surface,.mp-mask>.mp-bar,.player-dock";
-const excluded = ".lg-preview,[data-liquid-glass-off]";
+const excluded = "[data-liquid-glass-off]";
 type Target = { visible: boolean; key: string | null };
 
 /** One observer pair for the whole app, including portals. Only navigation islands and playback capsules opt in. React continues to own all children.

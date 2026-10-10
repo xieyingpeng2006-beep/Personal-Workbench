@@ -42,6 +42,30 @@ fn entry(id: &str) -> Entry {
     }
 }
 #[test]
+fn public_artwork_survives_playlist_reopen_and_summary_uses_first_track() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        let mut track = entry("cover");
+        track.song.pic = "http://p1.music.126.net/album.jpg".into();
+        let result = commit(&pool, None, Some("封面歌单".into()), vec![track], 0)
+            .await
+            .unwrap();
+        let rows = items(&pool, &result.id).await.unwrap();
+        assert_eq!(rows[0].song.pic, "https://p1.music.126.net/album.jpg");
+        let summaries = list(&pool).await.unwrap();
+        assert_eq!(summaries[0].artwork.as_ref().unwrap().id, "cover");
+        for value in [
+            "asset://localhost/C:/music.mp3",
+            "file:///C:/cover.png",
+            "https://unknown.test/cover.png",
+            "https://p1.music.126.net:99/a.jpg",
+            "https://user:secret@p1.music.126.net/a.jpg",
+        ] {
+            assert!(artwork_url(value).is_none());
+        }
+    });
+}
+#[test]
 fn crud_deduplicates_and_keeps_order_without_persisting_urls() {
     tauri::async_runtime::block_on(async {
         let pool = pool().await;

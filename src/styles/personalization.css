@@ -1,0 +1,45 @@
+.app-shell { isolation: isolate; }
+.custom-background { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: -1; }
+.custom-background-app { position: fixed; z-index: -1; }
+.custom-background > img, .custom-background > video { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* Isolate the negative background layer above the parent's paint and below UI.
+   Keep this selector stronger than legacy direct-child player positioning. */
+.mp-mask { isolation: isolate; }
+.mp-mask > .custom-background-player { position: absolute; inset: 0; z-index: -1; }
+/* Readability belongs to individual content regions, never to the wallpaper. */
+.app-shell:has(> .custom-background-app) .topbar > div:first-child { padding: 8px 14px; border-radius: 16px; background: var(--card); }
+/* Lyrics keep their scroll geometry, but never paint a panel over the image. */
+.mp-mask :is(.mp-lyric-panel, .mp-full-copy, .mp-lyric) { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.mp-mask:has(> .custom-background-player) :is(.mp-lyric-panel, .mp-full-copy) { color: #f5f8fc; --wb-on-island: #f5f8fc; --wb-island-muted: #e0e9f2; }
+.mp-mask:has(> .custom-background-player) :is(.mp-line, .mp-lyric-empty, .mp-lyric-hint, .mp-lyric-actions button) { color: #f5f8fc; text-shadow: 0 1px 2px #000, 0 2px 6px #000, 0 0 12px #000b; }
+.mp-mask:has(> .custom-background-player) .music-stage :is(.mp-left, .mp-full-copy) > :is(.mp-song-name, .mp-song-artist) { color: #f5f8fc; background: transparent; text-shadow: 0 1px 2px #000, 0 2px 6px #000, 0 0 12px #000b; }
+.mp-mask:has(> .custom-background-player) .mp-lyric .mp-line { opacity: .65; }
+.mp-mask:has(> .custom-background-player) .mp-lyric .mp-line.near { opacity: .85; }
+.mp-mask:has(> .custom-background-player) .mp-lyric .mp-line.on { color: #ffdda8; opacity: 1; }
+.mp-mask:has(> .custom-background-player) > .mp-top { border-radius: 16px; background: var(--card); }
+.mp-mask.mp-pure:has(> .custom-background-player) > .mp-top { background: transparent; }
+.background-help { padding: 0 20px; line-height: 1.7; }
+.brand-icon { display: inline-block; object-fit: contain; flex: none; opacity: 1; border-radius: 4px; }
+.brand-icon-kimi { background: #111; padding: 2px; }
+.brand-icon-chatgpt { background: #fff; padding: 1px; }
+.brand-icon-custom { background: #f6f8fa; }
+.app-icon-picker, .app-brand-title { display: flex; align-items: center; gap: 8px; }
+.app-icon-picker { flex-wrap: wrap; margin-block: 8px; grid-column: 1 / -1; }
+.app-icon-picker label { position: relative; overflow: hidden; }
+.app-icon-picker input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.app-icon-picker small { color: var(--text-2); }
+.background-path { max-width: 480px; overflow-wrap: anywhere; }
+.background-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+.track-artwork { display: inline-grid; place-items: center; position: relative; width: 40px; height: 40px; flex: 0 0 40px; border-radius: 8px; overflow: hidden; background: linear-gradient(135deg, #b6d8db, #d6d2e8); color: #244453; box-shadow: inset 0 0 0 1px #ffffff55; }
+.track-artwork img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.track-artwork-placeholder { font-size: 21px; line-height: 1; }
+.mp-list-name, .mp-library-title, .mp-playlist-row > button:first-child { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mp-list-name > span:last-child, .mp-library-title > span:last-child, .mp-playlist-row > button:first-child > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.mp-playlist-summary { display: flex; align-items: center; gap: 12px; }
+.mp-playlist-summary strong { flex: 1; }
+.mp-lyric-panel { position: relative; }
+.mp-lyric { touch-action: none; cursor: grab; }
+.mp-lyric.dragging { cursor: grabbing; user-select: none; scroll-behavior: auto; }
+.mp-lyric-preview-time { position: absolute; right: 18px; top: 50%; transform: translateY(-50%); z-index: 3; padding: 5px 12px; border-radius: 999px; color: #102c40; background: #f2f7fb; border: 1px solid #a4b7c6; font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; box-shadow: 0 2px 10px #071c2930; }
+[data-theme="dark"] .mp-lyric-preview-time, .mp-pure .mp-lyric-preview-time { color: #edf5fb; background: #142b41; border-color: #607b91; }
+@media (max-width: 700px) { .background-actions { flex-shrink: 1; } .track-artwork { width: 32px; height: 32px; flex-basis: 32px; } }

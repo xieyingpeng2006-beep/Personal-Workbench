@@ -63,16 +63,16 @@ it("keeps categories and applications at separate levels and preserves category 
   expect(invoke).toHaveBeenCalledWith("launch_app", expect.objectContaining({ localName: "爱奇艺" }));
 });
 
-it("renders distinct local SVGs for built-in apps and semantic category icons without changing accessible names", () => {
+it("renders distinct bundled brand logos and semantic category icons without changing accessible names", () => {
   render(<Navigation />); fireEvent.click(mainNav().getByRole("button", { name: "应用" }));
   const software = screen.getByRole("navigation", { name: "应用子项" });
   expect([...software.querySelectorAll(".nav-cat-label .icon")].map(node => node.getAttribute("data-icon"))).toEqual(["film", "music", "ai"]);
   const icons = DEFAULT_APPS.map(app => {
     const button = within(software).getByRole("button", { name: app.name, exact: true });
-    const icon = button.querySelector("svg")!;
-    expect(icon.children.length).toBeGreaterThan(0);
+    const icon = button.querySelector("img.brand-icon")!;
+    expect(icon.getAttribute("src")).toMatch(/^\/brands\/.*\.(svg|ico)$/);
     expect(icon.getAttribute("aria-hidden")).toBe("true");
-    expect(button.querySelector("img")).toBeNull();
+    expect(icon.getAttribute("alt")).toBe("");
     return icon.getAttribute("data-icon");
   });
   expect(new Set(icons).size).toBe(DEFAULT_APPS.length);
@@ -142,8 +142,12 @@ it("mutually excludes queue/playlists and restores focus on Escape without touch
   render(<MusicPlayer open onClose={vi.fn()} />); await act(async () => {});
   const queue = screen.getByTitle("列表"); queue.focus(); fireEvent.click(queue);
   expect(screen.getByRole("dialog", { name: "播放队列" })).toBeTruthy();
+  const portalPlayer = document.querySelector(".mp-mask")!;
+  expect(portalPlayer.parentElement).toBe(document.body);
+  expect(screen.getByRole("dialog", { name: "播放队列" }).parentElement).toBe(portalPlayer);
   fireEvent.click(screen.getByText("我的歌单"));
   expect(screen.queryByRole("dialog", { name: "播放队列" })).toBeNull(); expect(document.querySelectorAll(".music-drawer")).toHaveLength(1);
+  expect(screen.getByRole("dialog", { name: "我的歌单" }).parentElement).toBe(portalPlayer);
   fireEvent.click(queue); fireEvent.keyDown(window, { key: "Escape" });
   expect(document.querySelector(".music-drawer")).toBeNull(); expect(document.activeElement).toBe(queue);
   expect(player.audio).toBe(audio); expect(audio.currentTime).toBe(35); expect(audio.paused).toBe(false);

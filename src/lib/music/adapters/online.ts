@@ -47,7 +47,7 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
     clearAccount: () => saveAccount(""),
     playlists: id === "netease" ? {
       async list(ctx) {
-        const rows = await musicInvoke<Array<{ id: number | string; name: string; trackCount: number }>>(ctx, "music_my_playlists", {});
+        const rows = await musicInvoke<Array<{ id: number | string; name: string; trackCount: number; coverImgUrl?: string }>>(ctx, "music_my_playlists", {});
         return rows.map(row => ({ ...row, id: String(row.id) }));
       },
       async tracks(pid, ctx) {

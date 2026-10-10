@@ -1,3 +1,4 @@
+import { TrackArtwork } from "./TrackArtwork";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { RequestCancelled, RequestScope } from "../../lib/requests";
 import { musicContext } from "../../lib/music/context";
@@ -66,10 +67,10 @@ export function LocalPlaylists() {
       {(["m3u8","m3u"] as const).map(format=><button key={format} disabled={busy||loading||!items.some(i=>i.valid)} onClick={()=>void run(async()=>{const result=await playlists.export(selected.id,format);if(mounted.current&&result)setNotice(`已导出 ${result.written} 首，跳过失效 ${result.skipped} 首`);})}>导出 .{format}</button>)}</div>
       <p className="mp-lyric-hint">按所点歌曲的音源播放，保留其他音源队列。失效歌曲会自动跳过。</p>
       <div className="mp-playlist-items">{items.map(item=><div key={item.id} className={"mp-playlist-row"+(!item.valid?" invalid":"")} onContextMenu={event=>requestAddToPlaylist(event,item.song)} onDoubleClick={()=>play(item)}>
-        <button disabled={!item.valid||busy||loading} onClick={()=>play(item)}>{item.song.name}<small>{item.song.artist||"未知歌手"} · {item.song.source} · {fmtTime(item.song.durationMs/1000)}</small></button>
+        <button disabled={!item.valid||busy||loading} onClick={()=>play(item)}><TrackArtwork song={item.song} /><span>{item.song.name}<small>{item.song.artist||"未知歌手"} · {item.song.source} · {fmtTime(item.song.durationMs/1000)}</small></span></button>
         {!item.valid&&<span title={item.reason??""}>失效</span>}<button disabled={busy} aria-label={`从歌单移除${item.song.name}`} onClick={()=>void run(async()=>{await playlists.remove(selected.id,item.id);if(mounted.current)await read();})}>移除</button>
       </div>)}</div>{!loading&&!items.length&&<p>歌单还是空的，可右键歌曲添加。</p>}
-    </>:<div className="mp-playlist-items">{list.map(p=><button className="mp-playlist-summary" disabled={busy} key={p.id} onClick={()=>choose(p)}><strong>{p.name}</strong><span>{p.track_count} 首</span></button>)}{!loading&&!list.length&&<p>暂无本地歌单，创建一个或导入 M3U。</p>}</div>}
+    </>:<div className="mp-playlist-items">{list.map(p=><button className="mp-playlist-summary" disabled={busy} key={p.id} onClick={()=>choose(p)}><TrackArtwork song={p.artwork??undefined} /><strong>{p.name}</strong><span>{p.track_count} 首</span></button>)}{!loading&&!list.length&&<p>暂无本地歌单，创建一个或导入 M3U。</p>}</div>}
     {edit&&<LibraryDialog title={edit.id?"重命名歌单":"新建歌单"} locked={busy} onClose={()=>setEdit(null)}><form onSubmit={event=>{event.preventDefault();void run(async()=>{const id=await playlists.save(edit.id,edit.name);if(mounted.current){setEdit(null);await read(edit.id?{id,name:edit.name,track_count:selected?.track_count??0}:null);}});}}>
       <input className="input" aria-label="歌单名称" maxLength={100} value={edit.name} disabled={busy} onChange={event=>setEdit({...edit,name:event.target.value})}/>{error&&<div className="mp-error" role="alert">{error}</div>}
       <div className="modal-actions"><button type="button" disabled={busy} className="btn btn-soft" onClick={()=>setEdit(null)}>取消</button><button className="btn btn-primary" disabled={busy||!edit.name.trim()}>保存</button></div></form></LibraryDialog>}

@@ -1,3 +1,4 @@
+import { BackgroundSettings } from "../Backgrounds";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AppState, RecordInput, todayStr } from "../../lib/types";
@@ -125,6 +126,7 @@ export function SettingsView(props: { state: AppState; setBudget: (v: number) =>
   };
   return (
     <>
+      <BackgroundSettings />
       <div className="card">
         <div className="card-h"><h2><Icon name="gear" size={20} />数据与备份</h2></div>
         <div className="settings-list">

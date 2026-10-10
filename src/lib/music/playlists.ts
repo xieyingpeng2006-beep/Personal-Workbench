@@ -1,7 +1,7 @@
 import { libraryInvoke } from "./library";
 import { musicInvoke } from "./context";
 import type { RequestContext, Song } from "./types";
-export interface LocalPlaylist { id:string; name:string; track_count:number }
+export interface LocalPlaylist { id:string; name:string; track_count:number; artwork?:Song|null }
 export interface PlaylistItem { id:string; song:Song; valid:boolean; reason:string|null }
 export interface PlaylistPreview { token:string; name:string; valid_count:number; invalid_count:number; issues:string[] }
 export interface PlaylistCommit { id:string; added:number; duplicates:number; skipped:number; persisted:true }

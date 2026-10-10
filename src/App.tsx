@@ -1,3 +1,4 @@
+import { BackgroundSurface } from "./components/Backgrounds";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -28,6 +29,7 @@ import { usePlayerValue } from "./hooks/usePlayerValue";
 import { player } from "./lib/player";
 import "./App.css";
 import "./styles/ui.css";
+import "./styles/personalization.css";
 
 export default function App() {
   const {
@@ -109,6 +111,7 @@ export default function App() {
 
   return (
     <div className={"app-shell" + (navigation.auxiliaryOpen ? " auxiliary-open" : "") + (hasDock ? " player-docked" : "") + (agentOpen && view !== "agent" ? " agent-open" : "")}>
+      <BackgroundSurface target="app" active={!musicPlayerOpen} />
       <Sidebar navigation={navigation} applications={applications} onManageApps={() => dialogs.setAppsManage(true)} onOpenPlayer={() => setMusicPlayerOpen(true)} />
 
       <main className="main">

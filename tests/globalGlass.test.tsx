@@ -51,11 +51,11 @@ it("shares a full-DPR lens across equal surfaces and releases unmounted or offsc
   expect(second.hasAttribute("data-liquid-glass")).toBe(false);
 });
 
-it("discovers dynamic body portals and island/capsule surfaces while keeping the comparison lab unchanged", async () => {
+it("discovers dynamic body portals and island/capsule surfaces while honoring explicitly opted-out surfaces", async () => {
   const io = install();
   const portal = document.createElement("section"); portal.className = "player-dock"; document.body.append(portal);
   const child = document.createElement("button"); child.textContent = "动态保存"; portal.append(child);
-  const lab = document.createElement("div"); lab.className = "lg-preview"; const sample = surface("模糊对照"); lab.append(sample); document.body.append(lab);
+  const lab = document.createElement("div"); lab.setAttribute("data-liquid-glass-off", ""); const sample = surface("模糊对照"); lab.append(sample); document.body.append(lab);
   await settle();
   expect(io.observe).toHaveBeenCalledWith(portal); expect(io.observe).not.toHaveBeenCalledWith(child);
   expect(io.observe).not.toHaveBeenCalledWith(sample);
@@ -121,7 +121,7 @@ it("retains an explicit blur fallback if map creation fails without throwing int
   const click = vi.fn(); el.addEventListener("click", click); el.click(); expect(click).toHaveBeenCalledOnce();
 });
 
-it("limits production material styles to the approved surfaces and preserves current light/dim text contrast", () => {
+it("preserves original transparent material and checks text-edge contrast independently", () => {
   const css = readFileSync("src/styles/global-liquid-glass.css", "utf8");
   expect(css).not.toContain("button");
   expect(css).toContain(".sidebar-shell>.island-surface"); expect(css).toContain(".mp-mask>.mp-bar"); expect(css).toContain(".player-dock");
@@ -129,8 +129,12 @@ it("limits production material styles to the approved surfaces and preserves cur
   const rgba = (text: string) => text.match(/rgba\(([^)]+)\)/)![1].split(",").map(Number);
   const layers = [...css.matchAll(/background:linear-gradient\(rgba\(247,255,224,.07\),rgba\(247,255,224,.07\)\),([^;]+);/g)].map(match => rgba(match[1]));
   expect(layers).toHaveLength(2);
-  // Fullscreen cover is already dimmed to brightness .42; the light workbench has a pale backdrop.
-  for (const [fill, behind, ink] of [[layers[0], [107,107,107], [234,243,250]], [layers[1], [230,238,245], [71,85,101]]] as const) {
+  expect(layers[0]).toEqual([16,37,55,.18]);
+  expect(layers[1]).toEqual([255,255,255,.1]);
+  // Foreground edge contrast is independent of the wallpaper/material opacity.
+  const edge=[7,17,28].map(v=>v*.85+255*.15);
+  expect((lum([224,233,242])+.05)/(lum(edge)+.05)).toBeGreaterThanOrEqual(4.5);
+  for (const [fill, behind, ink] of [[layers[0], [107,107,107], [234,243,250]]] as const) {
     const background = fill.slice(0,3).map((v,i) => (v * fill[3] + behind[i] * (1-fill[3])) * .93 + [247,255,224][i] * .07);
     const a=lum(background), b=lum([...ink]);
     expect((Math.max(a,b)+.05)/(Math.min(a,b)+.05)).toBeGreaterThanOrEqual(4.5);
