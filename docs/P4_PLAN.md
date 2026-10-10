@@ -196,3 +196,13 @@
 - 预览为body portal，工作台/播放器保持挂载，背景所有body portal临时inert；关闭还原原状态/焦点。未导入player或创建Audio，未修改引擎、Rust、IPC、数据库、权限、依赖或lockfiles。预览标题文字独立对比底色，不随背景折射；正式页面原24/30px材质保持。
 - 保留262/134并新增6项前端回归：中心/相反边对称、圆角法线、独立关闭色差/参数边界、实例唯一ID/resize/dispose、预览关闭保持挂载/Audio/焦点/inert、背景同步/重置。前端25文件268项、Rust134项、前后端构建、严格Clippy均通过；既有MSVC linker_messages/增量缓存hardlink复制提示保留。
 - 浏览器界面检查确认实际背景文字/网格沿边弯折、色差随轮廓分离、同步scrollTop、两种尺寸、侧栏按钮与完整SVG、明暗背景、移动开关和关闭恢复。tauri dev已启动并保留，Windows原生窗口可见且响应；原生视觉最终由用户验收，未自动操作用户播放/队列。无打包，本轮实现未提交。
+
+
+## 三十五、P4.5 SVG 玻璃限定接入（2026-10-11，待人工视觉验收）
+
+- 用户确认预览方案后曾要求全部按钮接入，随后明确收回为“只应用于左侧侧边栏和全局胶囊”。最终范围仅.sidebar-shell直属.island-surface、.mp-mask直属.mp-bar及.player-dock；所有按钮、对话框和抽屉保持原样。第三十四节的正式接入等待限制已被本次授权取代，其他P4.5功能不扩展。
+- 实施前检查点03aa8ce；根文档及收回范围前的文件备份在.codex-checkpoints/p4-5-global-glass-20261010/。提取共享LiquidGlassFilter，复用已验收的真实背景采样、原生DPR轮廓位移/RGB三通道分离：blur(3px)、saturate(1)、distortion=3、aberration=1、#f7ffe0染色7%。原24px侧栏圆角、999px胶囊、760px全屏宽度和40px底部留边不变；文字不经过filter，减少透明和系统强制颜色仍可覆盖。
+- GlobalLiquidGlass稳定挂在App旁，以共享ResizeObserver/IntersectionObserver及MutationObserver发现可见材质；同几何共享位移图，隐藏/卸载释放，尺寸/DPR变化才重建，每帧最多创建3张图，无滚动/播放进度轮询或常驻动画循环。只写容器标记/CSS变量，不插入或重排React子节点，不触碰player/唯一Audio、IPC、数据库、权限、依赖和锁文件；独立DEV对比预览保留。
+- 保留268项前端测试并新增8项范围/几何共享/资源释放/低透明/StrictMode/交互与Audio不重挂载/无逐进度计算/失败回退/当前背景对比度回归，26文件276项及npm run build通过。当前对比度测试针对既有浅背景和全屏暗化封面，不代表未来任意自定义背景。Rust134项、offline/locked严格Clippy与构建在本轮先前检查通过；收回范围后后端无修改，既有MSVC linker_messages等提示保留。
+- 收回范围后浏览器界面核对亮暗侧栏、普通/全屏播放胶囊使用SVG滤镜；button[data-liquid-glass]和使用SVG backdrop-filter的按钮均为0，侧栏返回键背景透明、全屏退出键保留原8px模糊。布局脚本仅更新获准材质断言并通过语法检查，未声称本轮完整脚本或400–1920px全矩阵重新运行。减少透明的双向行为由单元测试覆盖；浏览器无Tauri IPC，业务操作不作为原生验证。
+- 开发进程退出后确认无应用/1420监听，最终用隐藏后台启动器执行npm run tauri dev并确认应用响应和1420监听，日志保存在上述检查点tauri-dev.stdout.log/tauri-dev.stderr.log。曾只读确认原生全屏播放胶囊与原按钮显示正常、用户音乐正在播放；最终重启后主界面可见，随后窗口最小化，未自动恢复窗口或改变播放/队列。完整侧栏界面复核截图在上述检查点visual/scoped-glass-sidebar-browser.png（隔离浏览器）；原生截图在visual/scoped-glass-native.png。临时CDP19227和沿用WebView profile仅进程环境，未写项目配置。本轮改动未提交、未打包；最终材质观感由用户人工验收。

@@ -1,0 +1,138 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { StrictMode, useEffect } from "react";
+import { createPortal } from "react-dom";
+import { GlobalLiquidGlass } from "../src/components/ui/GlobalLiquidGlass";
+import { installGlobalGlass } from "../src/lib/globalGlass";
+import type { GlassGeometry } from "../src/components/ui/LiquidGlassFilter";
+import * as material from "../src/lib/liquidGlass";
+import { readFileSync } from "node:fs";
+
+class Resize {
+  static all: Resize[] = [];
+  observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn();
+  constructor(readonly callback: ResizeObserverCallback) { Resize.all.push(this); }
+}
+class Intersection {
+  static all: Intersection[] = [];
+  observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn();
+  constructor(readonly callback: IntersectionObserverCallback) { Intersection.all.push(this); }
+  show(el: Element, visible = true) { this.callback([{ target: el, isIntersecting: visible }] as IntersectionObserverEntry[], this as unknown as IntersectionObserver); }
+}
+let frames: Map<number, FrameRequestCallback>, serial: number, published: GlassGeometry[], dispose: (() => void) | undefined;
+const settle = async () => {
+  await act(async () => { await Promise.resolve(); for (let i = 0; frames.size && i < 20; i++) { const work = [...frames.values()]; frames.clear(); work.forEach(callback => callback(1)); await Promise.resolve(); } });
+};
+function surface(label = "播放控制", width = 80, height = 34) {
+  const el = document.createElement("div"); el.className = "player-dock"; el.textContent = label; el.style.borderRadius = "12px"; el.style.borderTopLeftRadius = "12px";
+  Object.defineProperties(el, { offsetWidth: { value: width, configurable: true }, offsetHeight: { value: height, configurable: true } });
+  document.body.append(el); return el;
+}
+beforeEach(() => {
+  frames = new Map(); serial = 0; published = []; Resize.all = []; Intersection.all = [];
+  vi.stubGlobal("ResizeObserver", Resize); vi.stubGlobal("IntersectionObserver", Intersection);
+  vi.stubGlobal("requestAnimationFrame", vi.fn((callback: FrameRequestCallback) => { frames.set(++serial, callback); return serial; }));
+  vi.stubGlobal("cancelAnimationFrame", vi.fn((id: number) => frames.delete(id)));
+  vi.spyOn(material, "createLensMap").mockReturnValue("data:image/png;base64,map");
+});
+afterEach(() => {
+  dispose?.(); dispose = undefined; cleanup(); document.body.replaceChildren(); document.body.className = "";
+  document.documentElement.removeAttribute("data-theme"); vi.restoreAllMocks(); vi.unstubAllGlobals();
+});
+const install = () => { dispose = installGlobalGlass(value => { published = value; }, "test"); return Intersection.all.at(-1)!; };
+
+it("shares a full-DPR lens across equal surfaces and releases unmounted or offscreen geometry", async () => {
+  const first = surface(), second = surface(); const io = install();
+  io.show(first); io.show(second); await settle();
+  expect(material.createLensMap).toHaveBeenCalledTimes(1); expect(published).toHaveLength(1);
+  expect(first.style.getPropertyValue("--liquid-filter")).toBe(second.style.getPropertyValue("--liquid-filter"));
+  first.remove(); await settle(); expect(published).toHaveLength(1);
+  io.show(second, false); await settle(); expect(published).toHaveLength(0);
+  expect(second.hasAttribute("data-liquid-glass")).toBe(false);
+});
+
+it("discovers dynamic body portals and island/capsule surfaces while keeping the comparison lab unchanged", async () => {
+  const io = install();
+  const portal = document.createElement("section"); portal.className = "player-dock"; document.body.append(portal);
+  const child = document.createElement("button"); child.textContent = "动态保存"; portal.append(child);
+  const lab = document.createElement("div"); lab.className = "lg-preview"; const sample = surface("模糊对照"); lab.append(sample); document.body.append(lab);
+  await settle();
+  expect(io.observe).toHaveBeenCalledWith(portal); expect(io.observe).not.toHaveBeenCalledWith(child);
+  expect(io.observe).not.toHaveBeenCalledWith(sample);
+  Object.defineProperties(portal, { offsetWidth: { value: 760 }, offsetHeight: { value: 88 } });
+  io.show(portal); await settle(); expect(portal.dataset.liquidGlass).toBe("ready"); expect(child.dataset.liquidGlass).toBeUndefined(); expect(sample.dataset.liquidGlass).toBeUndefined();
+});
+
+it("regenerates only on geometry/DPR changes and honors reduced transparency in both directions", async () => {
+  const el = surface(); const io = install(); io.show(el); await settle();
+  document.documentElement.dataset.theme = "dark"; await settle();
+  expect(material.createLensMap).toHaveBeenCalledTimes(1);
+  Object.defineProperty(el, "offsetWidth", { value: 120 });
+  Resize.all[0].callback([{ target: el }] as ResizeObserverEntry[], Resize.all[0] as unknown as ResizeObserver); await settle();
+  expect(published[0].width).toBe(120);
+  vi.stubGlobal("devicePixelRatio", 2); window.dispatchEvent(new Event("resize")); await settle();
+  expect(material.createLensMap).toHaveBeenLastCalledWith(120, 34, 12, 2);
+  document.body.classList.add("reduce-transparency"); await settle(); expect(published).toHaveLength(0); expect(el.dataset.liquidGlass).toBeUndefined();
+  document.body.classList.remove("reduce-transparency"); await settle(); expect(el.dataset.liquidGlass).toBe("ready");
+});
+
+it("keeps checked/disabled/click/focus semantics and the workbench/Audio lifetime under StrictMode", async () => {
+  let mounted = 0;
+  function Workbench() { useEffect(() => { mounted++; }, []); return <div className="player-dock"><button aria-pressed="true" onClick={click}>当前入口</button>{createPortal(<button disabled>保存中</button>, document.body)}</div>; }
+  const click = vi.fn(), audio = vi.fn(); vi.stubGlobal("Audio", audio);
+  const view = render(<><Workbench /><StrictMode><GlobalLiquidGlass /></StrictMode></>);
+  const first = screen.getByRole("button", { name: "当前入口" });
+  Object.defineProperties(first.parentElement!, { offsetWidth: { value: 80 }, offsetHeight: { value: 34 } });
+  Intersection.all.at(-1)!.show(first.parentElement!); await settle();
+  expect(first.dataset.liquidGlass).toBeUndefined();
+  first.focus(); fireEvent.click(first); expect(click).toHaveBeenCalledOnce(); expect(document.activeElement).toBe(first);
+  expect(first.getAttribute("aria-pressed")).toBe("true"); expect((screen.getByText("保存中") as HTMLButtonElement).disabled).toBe(true);
+  expect(first.childNodes).toHaveLength(1); expect(mounted).toBe(1); expect(audio).not.toHaveBeenCalled();
+  expect(document.querySelectorAll("feColorMatrix")).toHaveLength(3);
+  view.unmount(); await settle();
+  expect(Resize.all.every(observer => observer.disconnect.mock.calls.length === 1)).toBe(true);
+  expect(Intersection.all.every(observer => observer.disconnect.mock.calls.length === 1)).toBe(true);
+  expect(document.querySelector(".global-liquid-glass-defs")).toBeNull(); expect(frames.size).toBe(0);
+});
+
+it("bounds work per frame and cancels all pending work on dispose", async () => {
+  const controls = Array.from({ length: 12 }, (_, i) => surface(String(i), 80 + i)); const io = install();
+  controls.forEach(el => io.show(el));
+  const initial = [...frames.values()]; frames.clear(); initial.forEach(callback => callback(1));
+  expect(material.createLensMap).toHaveBeenCalledTimes(3); expect(frames.size).toBe(1);
+  dispose!(); dispose = undefined; await settle();
+  expect(material.createLensMap).toHaveBeenCalledTimes(3); expect(controls.every(el => !el.hasAttribute("data-liquid-glass"))).toBe(true);
+});
+
+it("ignores playback time text updates instead of scheduling material work on every tick", async () => {
+  const el = surface(); const time = document.createElement("span"); time.textContent = "0:01"; document.body.append(time);
+  const io = install(); io.show(el); await settle();
+  const count = vi.mocked(material.createLensMap).mock.calls.length;
+  time.textContent = "0:02"; await settle();
+  expect(frames.size).toBe(0); expect(material.createLensMap).toHaveBeenCalledTimes(count);
+  expect(requestAnimationFrame).toHaveBeenCalledTimes(1);
+});
+
+it("retains an explicit blur fallback if map creation fails without throwing into application actions", async () => {
+  vi.mocked(material.createLensMap).mockImplementation(() => { throw new Error("No canvas"); });
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const el = surface(); const io = install(); io.show(el); await settle();
+  expect(el.dataset.liquidGlass).toBe("fallback"); expect(published).toHaveLength(0); expect(warning).toHaveBeenCalledOnce();
+  const click = vi.fn(); el.addEventListener("click", click); el.click(); expect(click).toHaveBeenCalledOnce();
+});
+
+it("limits production material styles to the approved surfaces and preserves current light/dim text contrast", () => {
+  const css = readFileSync("src/styles/global-liquid-glass.css", "utf8");
+  expect(css).not.toContain("button");
+  expect(css).toContain(".sidebar-shell>.island-surface"); expect(css).toContain(".mp-mask>.mp-bar"); expect(css).toContain(".player-dock");
+  const lum = (rgb: number[]) => rgb.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0);
+  const rgba = (text: string) => text.match(/rgba\(([^)]+)\)/)![1].split(",").map(Number);
+  const layers = [...css.matchAll(/background:linear-gradient\(rgba\(247,255,224,.07\),rgba\(247,255,224,.07\)\),([^;]+);/g)].map(match => rgba(match[1]));
+  expect(layers).toHaveLength(2);
+  // Fullscreen cover is already dimmed to brightness .42; the light workbench has a pale backdrop.
+  for (const [fill, behind, ink] of [[layers[0], [107,107,107], [234,243,250]], [layers[1], [230,238,245], [71,85,101]]] as const) {
+    const background = fill.slice(0,3).map((v,i) => (v * fill[3] + behind[i] * (1-fill[3])) * .93 + [247,255,224][i] * .07);
+    const a=lum(background), b=lum([...ink]);
+    expect((Math.max(a,b)+.05)/(Math.min(a,b)+.05)).toBeGreaterThanOrEqual(4.5);
+  }
+});

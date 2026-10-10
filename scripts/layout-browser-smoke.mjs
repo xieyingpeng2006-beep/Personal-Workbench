@@ -36,14 +36,15 @@ page.on("pageerror", error => errors.push(error.message));
 const output = process.env.WB_LAYOUT_OUTPUT_DIR;
 if (output) await mkdir(output, { recursive:true });
 const assertGlass = async selector => {
+  await page.locator(`${selector}[data-liquid-glass="ready"]`).waitFor();
   const surface = await page.locator(selector).evaluate(node => {
     const style=getComputedStyle(node);
     return {theme:document.documentElement.dataset.theme,background:style.backgroundColor,image:style.backgroundImage,filter:style.backdropFilter,shadow:style.boxShadow};
   });
   const light=surface.theme==="light";
-  assert.equal(surface.background,light?"rgba(255, 255, 255, 0.08)":"rgba(255, 255, 255, 0.07)"); assert.equal(surface.image,"none");
-  assert(surface.filter.includes("blur(30px)")&&surface.filter.includes("saturate(1.8)"),JSON.stringify(surface));
-  assert(surface.shadow.includes("inset")&&surface.shadow.includes("50px"),JSON.stringify(surface));
+  assert(surface.image.includes("247, 255, 224"),JSON.stringify(surface));
+  assert(surface.filter.includes("blur(3px)")&&surface.filter.includes("saturate(1)")&&surface.filter.includes("url("),JSON.stringify(surface));
+  assert(surface.shadow.includes("inset")&&surface.shadow.includes("48px"),JSON.stringify(surface));
   if(light&&selector!=='.player-dock')console.log('Light player capsule minimum sampled contrast:',await assertReadableGlass(page,`${selector} .mp-time,${selector} .mp-ctrl button,${selector} .mp-bar-playlists`));
 };
 try {
@@ -71,16 +72,16 @@ try {
     await page.mouse.move(0,0);await page.waitForTimeout(220);
     const appearance=await page.locator('.auxiliary-rail').evaluate(node=>{const s=getComputedStyle(node),b=getComputedStyle(node.querySelector('[aria-label="收起辅助轨"]'));return {background:s.backgroundImage,filter:s.backdropFilter,color:s.color,arrowBackground:b.backgroundColor,arrowColor:b.color};});
     if(theme==="light"){
-      assert(appearance.background.includes('255, 255, 255, 0.46')&&appearance.background.includes('255, 255, 255, 0.24'),JSON.stringify(appearance));
+      assert(appearance.background.includes('247, 255, 224'),JSON.stringify(appearance));
       assert.equal(appearance.color,'rgb(41, 51, 62)');assert.equal(appearance.arrowBackground,'rgba(0, 0, 0, 0)');assert.equal(appearance.arrowColor,appearance.color);
-      assert(appearance.filter.includes('blur(24px)')&&appearance.filter.includes('saturate(1.8)'),JSON.stringify(appearance));
+      assert(appearance.filter.includes('blur(3px)')&&appearance.filter.includes('saturate(1)')&&appearance.filter.includes('url('),JSON.stringify(appearance));
       const rim=await page.locator('.auxiliary-rail').evaluate(node=>{const s=getComputedStyle(node,'::before');return {content:s.content,pointer:s.pointerEvents,mask:s.maskComposite,filter:getComputedStyle(node).filter};});
       assert.equal(rim.pointer,'none');assert(rim.mask.split(',').every(value=>value.trim()==='exclude'));assert.equal(rim.filter,'none');assert.notEqual(rim.content,'none');
       console.log('Light sidebar minimum sampled contrast:',await assertReadableGlass(page,'.sidebar-shell .brand-name,.sidebar-shell .brand-sub,.sidebar-shell .nav-item,.sidebar-shell .nav-cat-label,.sidebar-shell .nav-cat-n,.sidebar-shell .rail-entry:not(:has(img)),.auxiliary-player'));
       await page.getByLabel('收起辅助轨',{exact:true}).hover();
       assert.equal(await page.getByLabel('收起辅助轨',{exact:true}).evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(0, 0, 0, 0)');
       await page.mouse.move(0,0);await page.waitForTimeout(220);
-    }else assert(appearance.background.includes('18, 44, 65, 0.95'),JSON.stringify(appearance));
+    }else assert(appearance.background.includes('247, 255, 224'),JSON.stringify(appearance));
     if(output)await page.screenshot({path:path.join(output,`clear-sidebar-${theme}.png`)});
     await page.getByLabel('收起辅助轨',{exact:true}).click();assert.equal(await page.locator('.auxiliary-rail').count(),0);
     await rail.getByRole('button',{name:'应用',exact:true}).click();
@@ -300,5 +301,5 @@ try {
   assert(await page.locator(".mp-mask:not(.hidden)").isVisible());
   assert.equal(await page.evaluate(()=>window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio&&window.__wbBrowserLayout.audio.currentTime===12),true);
   assert.deepEqual(errors,[]);
-  console.log("PASS: hierarchy/pencil/reorder and local category/application SVGs; glass contrast >=4.5 on sampled composited backgrounds, masked non-interactive rim, sidebar 24px and capsules 30px blur; dark theme, reduced transparency/motion; existing cover/needle/lyrics/400-1920px/drawer clearance/fullscreen/dock checks; one real Audio, seek, close/reopen.");
+  console.log("PASS: hierarchy/pencil/reorder and local category/application SVGs; glass contrast >=4.5 on sampled composited backgrounds, masked non-interactive rim, sidebar/capsules share 3px SVG refraction and RGB separation; original button styles; dark theme, reduced transparency/motion; existing cover/needle/lyrics/400-1920px/drawer clearance/fullscreen/dock checks; one real Audio, seek, close/reopen.");
 } finally { await browser.close(); }
