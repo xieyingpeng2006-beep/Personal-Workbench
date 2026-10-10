@@ -3,7 +3,7 @@
 > 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
 > 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
 
-> **2026-10-10 最新交接：P4.5第一步检查点5dcf49b；亮色24px侧栏/30px胶囊玻璃和二/三级应用SVG图标已实施。前端262/Rust134、构建/严格Clippy及亮暗浏览器检查通过；tauri dev保留待人工验收。先阅读根PROJECT_SUMMARY.md7.24和第三十三节。**
+> **2026-10-10 最新交接：SVG液态玻璃预览检查点07a241e；独立DEV预览含385×170胶囊/80×440侧栏、真实背景折射/RGB色散与同步滚动对比。前端268/Rust134、构建/严格Clippy通过；tauri dev保留待人工验收，验收前不接入正式侧栏/胶囊。先阅读根PROJECT_SUMMARY.md7.25和第三十四节。**
 
 ## 一、常用命令
 
@@ -373,3 +373,11 @@ src-tauri/（Rust 后端）
 - 保留全部260/134，新增2项前端图标/自定义回退/名称及常用标记回归，现24文件262项前端、Rust134项全部通过。npm run build、cargo test --offline --locked、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked通过；既有MSVC linker_messages和增量缓存hardlink复制提示仍保留。最终兼容修正后布局12项和构建通过，未修改TS target或依赖。
 - layout-browser-smoke加入合成背景对比度、24/30px模糊、非交互masked边缘、分类/应用SVG及减少透明效果验证，沿用亮暗400–1920px、歌词/抽屉/单真实Audio/src/seek检查；playlists-browser-smoke亮暗歌单/右键/全屏检查通过，截图在检查点visual/并已查看。visual-contrast.mjs使用已捆绑pngjs，不新增package依赖。
 - npm run tauri dev已启动并保留，进程响应正常；原生只读确认六入口和空闲状态，未自动改变用户播放/队列/界面。复用原P4.4 WebView profile，临时CDP19227仅进程环境，不写项目配置。未更改Rust/IPC/数据库/播放器所有权/权限/lockfiles，未打包，本步实现未提交；等待人工验收后再获准推进下一步。
+## 三十四、P4.5 SVG 液态玻璃独立预览（2026-10-10，待人工验收）
+
+- 用户批准首轮独立预览，检查点07a241e（父提交ac51c1a）；根文档备份在.codex-checkpoints/p4-5-svg-preview-20261010/。尚未接入正式侧栏/播放胶囊，必须等本轮人工验收后再推广；歌词拖动、列表封面、自定义背景不在本轮范围。
+- LiquidGlass使用backdrop-filter:blur(3px) saturate(1) url(#实例ID)采样真实背景；按胶囊轮廓/边缘法线生成原生DPR的PNG位移图，feImage→静态feTurbulence微扰→中性值校正→三组feDisplacementMap→feColorMatrix提取RGB→feComposite加法重组。中心零位移，噪声不作用于整片背景，内容/高光层独立。逻辑distortion=3映射胶囊scale90、80px侧栏57.6；aberration=1对应通道scale差±2（最大约1px边缘色散），是本项目视觉校准，不宣称提取到Figma Canvas的内部算法。
+- main.tsx用import.meta.env.DEV+lazy加载独立入口；右下角“液态玻璃预览 DEV”或?preview=liquid-glass打开。385×170/80×440两组基础模糊与液态玻璃对比，背景含网格/彩色块/文字条纹，同组同步滚动，支持自动移动、明暗背景和参数重置。减少动态效果时关闭背景动画；位移图只在尺寸/DPR变化重建，observer/帧/键盘/背景inert与焦点均清理。正式构建已确认不包含预览组件/样式/文案。
+- 预览为body portal，工作台/播放器保持挂载，背景所有body portal临时inert；关闭还原原状态/焦点。未导入player或创建Audio，未修改引擎、Rust、IPC、数据库、权限、依赖或lockfiles。预览标题文字独立对比底色，不随背景折射；正式页面原24/30px材质保持。
+- 保留262/134并新增6项前端回归：中心/相反边对称、圆角法线、独立关闭色差/参数边界、实例唯一ID/resize/dispose、预览关闭保持挂载/Audio/焦点/inert、背景同步/重置。前端25文件268项、Rust134项、前后端构建、严格Clippy均通过；既有MSVC linker_messages/增量缓存hardlink复制提示保留。
+- 浏览器界面检查确认实际背景文字/网格沿边弯折、色差随轮廓分离、同步scrollTop、两种尺寸、侧栏按钮与完整SVG、明暗背景、移动开关和关闭恢复。tauri dev已启动并保留，Windows原生窗口可见且响应；原生视觉最终由用户验收，未自动操作用户播放/队列。无打包，本轮实现未提交。

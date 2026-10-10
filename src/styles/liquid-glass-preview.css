@@ -1,0 +1,46 @@
+.lg-dev-entry { position: fixed; right: 18px; bottom: 18px; z-index: 900; display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-radius: 999px; border: 1px solid #d2dee2; background: #f9fdfc; color: #243c46; box-shadow: 0 4px 18px #142d4526; font: 600 13px system-ui; cursor: pointer; }
+.lg-dev-entry span { font-size: 9px; letter-spacing: 1px; color: #657c85; }
+.lg-preview { position: fixed; inset: 0; z-index: 30000; overflow-y: auto; background: #f1f4f2; color: #233b42; font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif; color-scheme: light; }
+.lg-preview *, .lg-preview *::before, .lg-preview *::after { box-sizing: border-box; }
+.lg-preview button, .lg-preview input { font: inherit; }
+.lg-preview button { cursor: pointer; color: #29434a; }
+.lg-preview button:focus-visible, .lg-preview input:focus-visible, .lg-preview [tabindex]:focus-visible { outline: 3px solid #197d99; outline-offset: 4px; }
+.lg-preview-header { max-width: 1344px; margin: auto; padding: 34px 40px 24px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.lg-eyebrow { font-size: 11px; letter-spacing: 2.5px; color: #63817c; font-weight: 700; }
+.lg-preview h1 { margin: 9px 0 9px; font-size: clamp(24px, 3vw, 34px); font-weight: 650; letter-spacing: -1px; color: #233b42; }
+.lg-preview-header p { margin: 0; font-size: 13px; color: #536c6c; }
+.lg-preview .lg-close { display: flex; align-items: center; gap: 12px; border: 1px solid #cbd8d2; background: #ffffff9e; padding: 11px 17px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+.lg-preview-body { max-width: 1344px; padding: 0 40px 32px; margin: auto; }
+.lg-controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 150px; gap: 28px; padding: 22px 24px; border: 1px solid #d8e1db; border-radius: 20px; background: #ffffff94; }
+.lg-control { display: flex; flex-direction: column; gap: 13px; font-size: 12px; }
+.lg-control > span { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.lg-control output { font-family: Consolas, monospace; font-weight: 700; }
+.lg-control input { width: 100%; margin: 0; accent-color: #31635a; cursor: pointer; }
+.lg-fixed-values { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; font: 11px Consolas, monospace; color: #61746d; }
+.lg-fixed-values span { display: flex; justify-content: space-between; }.lg-fixed-values b { color: #324d45; font-weight: 500; }
+.lg-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px 0 26px; font-size: 12px; }
+.lg-toolbar > div { display: flex; align-items: center; gap: 10px; }.lg-toolbar label { display: flex; align-items: center; gap: 7px; margin-left: 8px; cursor: pointer; }.lg-toolbar input { accent-color: #31635a; }
+.lg-preview .lg-toolbar button { border: 1px solid #cddad3; background: #f8faf7; padding: 8px 13px; border-radius: 999px; font-size: 12px; }.lg-preview .lg-toolbar button[aria-pressed="true"] { background: #dcebe0; border-color: #9db9a5; }
+.lg-example { margin-bottom: 32px; }.lg-example-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }.lg-example-title h2 { margin: 0; font-size: 15px; font-weight: 600; }.lg-example-title > span { font: 11px Consolas, monospace; color: #647970; }
+.lg-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.lg-sample { position: relative; height: 390px; min-width: 0; border-radius: 24px; overflow: hidden; background: #dfe7df; border: 1px solid #cddbd1; }
+.lg-sample-sidebar { height: 550px; }
+.lg-scene-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #72958a80 transparent; }
+.lg-scene { position: relative; min-height: 2050px; overflow: hidden; background-color: #e5e9e2; background-image: linear-gradient(120deg, #f9f1be80, #cce6e880 46%, #ccd8ed80); }
+.lg-scene.has-grid { background-image: repeating-linear-gradient(0deg, transparent 0 29px, #203b524f 29px 30px), repeating-linear-gradient(90deg, transparent 0 29px, #203b524f 29px 30px), linear-gradient(120deg, #f9f1be80, #cce6e880 46%, #ccd8ed80); }
+.lg-colour { position: absolute; width: 240px; height: 500px; top: 10px; border-radius: 48%; transform: rotate(-32deg); opacity: .85; }
+.lg-colour-one { left: -80px; background: linear-gradient(0deg, #f7bb3a, #ef8950); }.lg-colour-two { right: -100px; top: 130px; background: linear-gradient(20deg, #7796eb, #56cbcc); }.lg-colour-three { left: 45%; top: 630px; background: linear-gradient(20deg, #f0a3d0, #d7f56f); }
+.lg-scene-mark { position: relative; padding: 20px 25px 30px; height: 225px; color: #23455f; }.lg-scene-mark > span { font: 10px Consolas, monospace; letter-spacing: 3px; }.lg-scene-mark > strong { display: block; margin-top: 42px; white-space: nowrap; font: 700 40px/1.1 "Segoe UI", sans-serif; letter-spacing: -2px; opacity: .8; }.lg-scene-mark > div { height: 10px; margin-top: 20px; background: repeating-linear-gradient(90deg, #243744 0 4px, #fff 4px 8px); }
+.lg-sample[data-mode="dark"] .lg-scene { background-color: #243c52; background-image: linear-gradient(120deg, #1e394dbb, #32516266 46%, #252c4f99); }.lg-sample[data-mode="dark"] .lg-scene.has-grid { background-image: repeating-linear-gradient(0deg, transparent 0 29px, #f0faff55 29px 30px), repeating-linear-gradient(90deg, transparent 0 29px, #f0faff55 29px 30px), linear-gradient(120deg, #1e394dbb, #32516266 46%, #252c4f99); }.lg-sample[data-mode="dark"] .lg-scene-mark { color: #edfaff; }
+.lg-scene.is-moving { animation: lg-background-drift 12s ease-in-out infinite alternate; }
+@keyframes lg-background-drift { to { transform: translateY(-180px); } }
+.lg-sample-label { position: absolute; top: 16px; left: 16px; z-index: 2; display: flex; align-items: center; gap: 10px; background: #ffffffe8; color: #243c44; border: 1px solid #ffffff80; padding: 8px 13px; border-radius: 999px; font-size: 12px; pointer-events: none; }.lg-sample-label > span { font-weight: 650; }.lg-sample-label small { font: 10px Consolas, monospace; color: #61766e; }
+.lg-specimen { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #17333e; }.lg-specimen-capsule { width: 385px; height: 170px; }.lg-specimen-sidebar { width: 80px; height: 440px; }
+.lg-capsule-content { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; text-shadow: 0 1px 3px #ffffffd9; }.lg-capsule-content strong { font-size: 20px; font-weight: 650; letter-spacing: -.4px; }.lg-caption { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 5px 12px 7px; border-radius: 14px; background: #ffffffe0; }.lg-caption > span { font-size: 11px; }
+.lg-sidebar-content { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px; }.lg-preview .lg-sidebar-content button { width: 46px; height: 46px; display: grid; place-items: center; border-radius: 50%; color: #17333e; background: #ffffff52; border: 1px solid #ffffff57; }.lg-preview .lg-sidebar-content .is-selected { background: #ffffffb3; box-shadow: 0 2px 7px #182c3326; }
+.lg-sample[data-mode="dark"] .lg-specimen { color: #fff; }.lg-sample[data-mode="dark"] .lg-capsule-content { text-shadow: 0 1px 3px #102636; }.lg-sample[data-mode="dark"] .lg-caption { background: #102636db; }.lg-sample[data-mode="dark"] .lg-sidebar-content button { color: #fff; background: #193248c9; }.lg-sample[data-mode="dark"] .lg-sidebar-content .is-selected { background: #193248ee; }
+.lg-scroll-hint { position: absolute; right: 18px; bottom: 14px; color: #203e50; background: #ffffffe0; padding: 6px 11px; border-radius: 999px; font-size: 10px; pointer-events: none; }
+.lg-preview-footer { text-align: center; font-size: 11px; color: #657c71; letter-spacing: .5px; }
+@media (max-width: 1000px) { .lg-preview-header { padding: 26px 22px 22px; }.lg-preview-body { padding: 0 22px 24px; }.lg-controls { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }.lg-fixed-values { grid-column: 1 / -1; flex-direction: row; justify-content: start; gap: 24px; }.lg-fixed-values span { gap: 12px; } }
+@media (max-width: 860px) { .lg-comparison { grid-template-columns: 1fr; }.lg-sample { min-width: 410px; }.lg-example { overflow-x: auto; }.lg-toolbar, .lg-toolbar > div { flex-wrap: wrap; }.lg-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }.lg-preview-header { align-items: start; }.lg-close { margin-top: 3px; } }
+@media (prefers-reduced-motion: reduce) { .lg-scene.is-moving { animation: none; } }

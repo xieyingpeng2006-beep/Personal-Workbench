@@ -1,0 +1,19 @@
+.liquid-glass {
+  position: relative;
+  border-radius: 9999px;
+  /* Keep ancestors free of filter/opacity/mask: they would cut off backdrop sampling. */
+  box-shadow: 0 18px 40px rgb(22 38 52 / .18), 0 4px 10px rgb(22 38 52 / .08);
+}
+.liquid-glass-defs { position: absolute; width: 0; height: 0; pointer-events: none; }
+.liquid-glass-backdrop, .liquid-glass-finish {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+}
+.liquid-glass-backdrop { background: transparent; }
+.liquid-glass-finish {
+  background: rgb(247 255 224 / var(--lg-tint-alpha, .07));
+  box-shadow: inset 0 1.5px 1px rgb(255 255 255 / .9), inset 1px 0 1px rgb(255 255 255 / .4),
+    inset 0 -1.5px 1px rgb(255 255 255 / .65), inset -1px 0 2px rgb(22 38 52 / .2);
+  border: 1px solid rgb(255 255 255 / .42);
+}
+.liquid-glass-content { position: relative; height: 100%; border-radius: inherit; }
+.liquid-glass-error { position: absolute; inset: 0; padding: 16px; color: #841a19; background: #fff4e3; border-radius: inherit; }
