@@ -64,7 +64,11 @@ const assertLyrics=async()=>{
     assert.notEqual(await page.locator('.mp-line.on').evaluate(node=>getComputedStyle(node).textShadow),'none');
     assert.equal(await page.locator('.mp-line.on').evaluate(node=>getComputedStyle(node).color),'rgb(255, 221, 168)');
     for(const node of await page.locator('.music-stage .mp-song-name,.music-stage .mp-song-artist').all()){
-      assert.equal(await node.evaluate(n=>getComputedStyle(n).color),'rgb(245, 248, 252)');assert.notEqual(await node.evaluate(n=>getComputedStyle(n).textShadow),'none');
+      assert.equal(await node.evaluate(n=>getComputedStyle(n).color),'rgb(245, 248, 252)');
+      if(await node.evaluate(n=>n.classList.contains('mp-song-name'))){
+        const style=await node.evaluate(n=>{const s=getComputedStyle(n);return {shadow:s.textShadow,filter:s.filter,overflow:s.overflow,textOverflow:s.textOverflow};});
+        assert.equal(style.shadow,'none');assert(style.filter.includes('drop-shadow('));assert.equal(style.overflow,'hidden');assert.equal(style.textOverflow,'ellipsis');
+      }else assert.notEqual(await node.evaluate(n=>getComputedStyle(n).textShadow),'none');
     }
     assert.equal(await page.locator('.mp-line:not(.on)').first().evaluate(node=>getComputedStyle(node).color),'rgb(245, 248, 252)');
   }
@@ -101,6 +105,10 @@ const assertDrawers=async label=>{
     await (kind==='queue'?page.getByTitle('列表',{exact:true}):page.locator('.mp-bar-playlists')).click();
     const drawer=page.getByRole('dialog',{name:kind==='queue'?'播放队列':'我的歌单',exact:true});
     await drawer.waitFor();await page.waitForTimeout(260);
+    if(kind==='queue'&&await page.evaluate(()=>document.documentElement.dataset.theme==='light')){
+      const copy=await drawer.evaluate(node=>{const empty=node.querySelector('.mp-list-body>.mp-lyric-empty'),s=getComputedStyle(empty);return {color:s.color,heading:getComputedStyle(node.querySelector('h2')).color,shadow:s.textShadow};});
+      assert.equal(copy.color,copy.heading);assert.equal(copy.shadow,'none');
+    }
     const result=await drawer.evaluate(node=>{
       const s=getComputedStyle(node),parent=node.parentElement,p=getComputedStyle(parent),r=node.getBoundingClientRect();
       const bar=parent.querySelector('.mp-bar').getBoundingClientRect();

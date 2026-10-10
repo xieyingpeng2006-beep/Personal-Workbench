@@ -13,6 +13,10 @@
 .mp-mask:has(> .custom-background-player) :is(.mp-lyric-panel, .mp-full-copy) { color: #f5f8fc; --wb-on-island: #f5f8fc; --wb-island-muted: #e0e9f2; }
 .mp-mask:has(> .custom-background-player) :is(.mp-line, .mp-lyric-empty, .mp-lyric-hint, .mp-lyric-actions button) { color: #f5f8fc; text-shadow: 0 1px 2px #000, 0 2px 6px #000, 0 0 12px #000b; }
 .mp-mask:has(> .custom-background-player) .music-stage :is(.mp-left, .mp-full-copy) > :is(.mp-song-name, .mp-song-artist) { color: #f5f8fc; background: transparent; text-shadow: 0 1px 2px #000, 0 2px 6px #000, 0 0 12px #000b; }
+/* Paint the glyph shadow after ellipsis clipping so it has no rectangular edge. */
+.mp-mask:has(> .custom-background-player) .music-stage :is(.mp-left, .mp-full-copy) > .mp-song-name { text-shadow: none; filter: drop-shadow(0 2px 3px #000); }
+/* Queue copy belongs to its drawer palette, not the wallpaper lyric shadow. */
+[data-theme="light"] .mp-mask > .music-drawer .mp-list-body > .mp-lyric-empty { color: var(--wb-on-island); text-shadow: none; }
 .mp-mask:has(> .custom-background-player) .mp-lyric .mp-line { opacity: .65; }
 .mp-mask:has(> .custom-background-player) .mp-lyric .mp-line.near { opacity: .85; }
 .mp-mask:has(> .custom-background-player) .mp-lyric .mp-line.on { color: #ffdda8; opacity: 1; }

@@ -1,6 +1,6 @@
 # 个人工作台
 
-Tauri v2 + React 19 + TypeScript + Rust。交接记录见工作区根目录 PROJECT_SUMMARY.md，协作约定见 AGENTS.md。
+Tauri v2 + React 19 + TypeScript + Rust。全部已完成功能见 [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) 1.1，协作约定见 [AGENTS.md](AGENTS.md)。父目录交接副本同步维护；仓库副本纳入 Git。
 
 所有命令从本目录执行：
 
@@ -26,6 +26,6 @@ cargo build --offline --locked
 
 后端 lib.rs 负责组合与注册，snapshot/launcher/migrations/files 分别负责快照、启动器、迁移和文件访问；保留全部 IPC 和既有迁移。
 
-当前测试基线：前端 85 项（保留原有 72 项），Rust 13 项（保留原有 10 项）。P3 阶段一适配层已实施；播放器 HMR 所有权和事件生命周期修复已完成，等待完整重启后人工验收，后续功能暂停。详细职责与后续阶段见 docs/P3_PLAN.md。发布门禁验证使用隔离临时项目运行真实 npm/Tauri CLI，模拟前端失败；不代表已生成实际安装包。
+当前测试基线：前端 29 文件 / 297 项，Rust 140 项。P3 适配层与本地曲库已完成验收，P4.1–P4.4 的系统集成、元数据/封面、歌词、歌单/M3U 与播放器布局已纳入当前交付；P4.5 液态玻璃、独立背景、歌词拖动、列表封面、品牌图标及收尾修复已完成并全部验收通过。正式 release 构建结果、安装包路径和校验值见 PROJECT_SUMMARY.md 7.32。历史暂停描述不再代表当前状态。
 
 播放器直链解析复用 HTTP 连接池，酷狗单接口最多 2 秒、总解析预算 5 秒。同曲加载合并，直链缓存 60 秒（失败/账号变化失效），进度/歌词/队列独立订阅；暂停恢复不重新请求直链。网络预算不等于点击到出声时长。
