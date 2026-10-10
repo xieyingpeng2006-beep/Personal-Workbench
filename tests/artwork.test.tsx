@@ -70,15 +70,43 @@ it("keeps the default disc until decoding completes and cleans replaced image ha
   const pending = deferred<void>(); const view = render(<CoverImage url="a.png" identity="a" />);
   const first = ImageStub.instances[0]; first.decode.mockReturnValue(pending.promise); await act(async () => first.onload?.());
   expect(screen.queryByAltText("专辑封面")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain("封面加载中");
   view.rerender(<CoverImage url="b.png" identity="b" />); expect(first.onload).toBeNull(); expect(first.onerror).toBeNull(); expect(first.src).toBe("");
   await act(async () => { pending.resolve(); await flush(); }); expect(screen.queryByAltText("专辑封面")).toBeNull();
   await act(async () => { ImageStub.instances[1].onload?.(); await flush(); }); expect(screen.getByAltText("专辑封面").getAttribute("src")).toBe("b.png");
   view.rerender(<CoverImage url="" identity="none" />); expect(screen.queryByAltText("专辑封面")).toBeNull();
+  expect(view.container.querySelector('[data-artwork-state="empty"]')).toBeTruthy();
 });
 it("failed image decoding retains the default disc", async () => {
   const { CoverImage } = await import("../src/components/music/CoverImage"); const view = render(<CoverImage url="bad.png" identity="a" />);
   await act(async () => { ImageStub.instances[0].decode.mockRejectedValueOnce(new Error("bad")); ImageStub.instances[0].onload?.(); await flush(); });
   expect(screen.queryByAltText("专辑封面")).toBeNull(); expect(view.container.querySelector(".mp-disc-holes")).toBeTruthy();
+  expect(view.container.querySelector('[data-artwork-state="error"]')?.textContent).toContain("封面暂不可用");
+  expect(screen.queryByRole("status")).toBeNull();
+});
+it("clears stale album backgrounds immediately and ignores replaced or failed decode without touching playback", async () => {
+  const { player } = await import("../src/lib/player"); await player.setQueue([song("a")], 0); await flush(); player.seek(42); player.toggle();
+  const audio = player.audio, src = audio.src, queue = player.queue, loads = vi.mocked(audio.load).mock.calls.length;
+  const { AlbumBackdrop } = await import("../src/components/music/CoverImage");
+  const view = render(<AlbumBackdrop url="first.png" identity="a" />);
+  await act(async () => { ImageStub.instances[0].onload?.(); await flush(); });
+  expect((view.container.firstChild as HTMLElement).style.backgroundImage).toContain("first.png");
+  view.rerender(<AlbumBackdrop url="old.png" identity="b" />);
+  expect((view.container.firstChild as HTMLElement).style.backgroundImage).toBe("");
+  const old = ImageStub.instances[1], pending = deferred<void>(); old.decode.mockReturnValue(pending.promise);
+  await act(async () => old.onload?.());
+  view.rerender(<AlbumBackdrop url="next.png" identity="c" />);
+  expect(old.onload).toBeNull(); expect(old.src).toBe("");
+  await act(async () => { ImageStub.instances[2].onload?.(); await flush(); pending.resolve(); await flush(); });
+  expect((view.container.firstChild as HTMLElement).style.backgroundImage).toContain("next.png");
+  view.rerender(<AlbumBackdrop url="bad.png" identity="d" />);
+  await act(async () => ImageStub.instances[3].onerror?.());
+  expect(view.container.querySelector('[data-artwork-state="error"]')).toBeTruthy();
+  expect((view.container.firstChild as HTMLElement).style.backgroundImage).toBe("");
+  view.rerender(<AlbumBackdrop url="" identity="e" />);
+  expect(view.container.querySelector('[data-artwork-state="empty"]')).toBeTruthy();
+  expect(player.audio).toBe(audio); expect(audio.src).toBe(src); expect(audio.currentTime).toBe(42); expect(audio.paused).toBe(true);
+  expect(player.queue).toBe(queue); expect(vi.mocked(audio.load)).toHaveBeenCalledTimes(loads);
 });
 it("manual cover selection remains pending until metadata save and failure retains the selection", async () => {
   const { LibraryMetadataEditor } = await import("../src/components/music/LibraryDialog");

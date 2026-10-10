@@ -123,6 +123,25 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
   );
 });
 
+function VinylRecord({full,playing,url,identity}:{full:boolean;playing:boolean;url:string;identity:string}) {
+  return <div className={"mp-record"+(full?" mp-record-full":"")}>
+    <div className={"mp-disc"+(full?" mp-disc-big":"")+(playing?"":" paused")}>
+      <CoverImage url={url} identity={identity}/><div className="mp-disc-center"/>
+    </div>
+    <svg className="mp-tonearm" viewBox="0 0 300 300" aria-hidden="true">
+      <circle cx="278" cy="24" r="13" fill="#22364b" stroke="#a7bacb" strokeWidth="2"/>
+      <g className={"mp-tonearm-arm "+(playing?"engaged":"parked")}>
+        <path d="M278 24 L284 118 Q286 132 272 144 L262 160" fill="none" stroke="#34485b" strokeWidth="9" strokeLinecap="round"/>
+        <path d="M278 24 L284 118 Q286 132 272 144 L262 160" fill="none" stroke="#c5d5e3" strokeWidth="5" strokeLinecap="round"/>
+        <path d="M277 25 L282 118 Q284 130 270 142" fill="none" stroke="#f1f6fb" strokeWidth="1.5" strokeLinecap="round"/>
+        <path d="M257 155 L269 160 L264 175 L254 171 Z" fill="#e1ebf3" stroke="#8196a8" strokeWidth="1.5"/>
+        <path d="M258 172 L258 179" stroke="#a7bacb" strokeWidth="2"/>
+      </g>
+      <circle cx="278" cy="24" r="6" fill="#e1ebf3"/>
+    </svg>
+  </div>;
+}
+
 export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
   const song = usePlayerValue(() => player.displaySong);
   const coverUrl = usePlayerValue(() => player.coverUrl);
@@ -133,10 +152,7 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
       {full ? (
         <div className="mp-full">
           <div className="mp-full-left">
-            <div className={"mp-disc mp-disc-big" + (p.playing ? "" : " paused")}>
-              <CoverImage url={coverUrl} identity={`${song?.source}:${song?.id}`} />
-              <div className="mp-disc-center" />
-            </div>
+            <VinylRecord full playing={p.playing} url={coverUrl} identity={`${song?.source}:${song?.id}`}/>
           </div>
           <div className="mp-full-copy">
             <div className="mp-song-name">{song ? song.name : "还没有播放歌曲"}</div>
@@ -148,10 +164,7 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
       ) : (
         <div className="mp-main">
           <div className="mp-left">
-            <div className={"mp-disc" + (p.playing ? "" : " paused")}>
-              <CoverImage url={coverUrl} identity={`${song?.source}:${song?.id}`} />
-              <div className="mp-disc-center" />
-            </div>
+            <VinylRecord full={false} playing={p.playing} url={coverUrl} identity={`${song?.source}:${song?.id}`}/>
             <div className="mp-song-name">{song ? song.name : "还没有播放歌曲"}</div>
             <div className="mp-song-artist">{song ? `${song.artist}${song.album ? " · " + song.album : ""}` : "搜索或从本地曲库添加，双击列表播放"}</div>
             {song && <span className="mp-source-label" aria-label="当前播放音源">{sourceLabel}</span>}

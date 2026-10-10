@@ -156,3 +156,15 @@
 - npm run tauri dev此前已退出且无桌面进程，本轮重启并保留当前窗口；临时CDP19227/独立profile只在进程环境。只读确认用户47首本地队列正在播放、当前高亮可见，不自动切页/切歌或修改用户数据；原生视觉/听感仍由用户验收。未打包、回归修复未提交；第三步及本轮修复待验收后再推进第四步。
 
 人工复验：亮主题打开Agent抽屉确认历史按钮清晰；音乐播放器切换本地曲库/网易云、展开队列/歌单，检查白色玻璃与面板边界；普通/全屏分别拖动到歌曲开头、中段、末尾，确认高亮位于歌词容器中心，缩放窗口和开关抽屉后仍可见；暗主题复查，手动滚歌词2.5秒后恢复跟随。保持原播放/队列/歌词交互。
+
+
+## P4.4 第四步：全屏封面氛围与唱片视觉收尾（2026-10-10，待最终人工验收）
+
+- 用户要求亮色全屏恢复与暗模式相同的封面氛围，并明确授权完成后继续剩余任务；本轮先保存上一轮回归检查点cc00d45，再实施第四步。此前等待第四步授权的描述由本次继续指令取代；P4.4四步功能均已实施，最终原生视觉/听感仍待人工验收。
+- 亮主题白色玻璃规则仅作用于普通播放器；全屏亮暗统一封面背景blur(70px)/brightness(.42)/saturate(1.3)、浅色文字和深色玻璃抽屉。此决定取代7.21中亮色全屏白底/12%封面背景；普通模式、曲库及音乐portal弹窗的白色玻璃保持。底部760px/999px胶囊、40px留边、30px玻璃和50px柔影保持。
+- AlbumBackdrop使用player.coverUrl，与唱片共享实际封面来源，本地受控asset也参与氛围适配。独立Image.decode后才显示，切换身份立即移除旧背景，迟到结果忽略；无图/坏图回退深海蓝背景。CoverImage明确loading/ready/empty/error，加载期间显示蓝色呼吸渐变与提示，失败/无图显示柔和占位；尊重reduced-motion，解码和动画不等待或重载音频。
+- VinylRecord增加同心沟槽、边缘高光、固定反光层与中心轴阴影，唱片/封面旋转，外侧反光和唱针保持独立。SVG唱针播放时1.1秒落针并轻微回弹、暂停时0.7秒抬针；装饰层pointer-events:none，不新增Audio/IPC/定时器。补齐普通唱片容器宽度，避免百分比固有尺寸使唱片缩小。
+- 浏览器缩放补查发现旧半视口padding会撑住缩小前的高度，导致歌词视口越过舞台。改用滚动容器内::before/::after占位，保留首末句居中；极窄全屏去除600px固定最小高度。新增实际歌词视口必须位于舞台内的断言；保留rect相对坐标、ResizeObserver、360ms平滑滚动/2.5秒手动浏览及长句换行。
+- 保留259/134（含221/116），新增1项背景快速替换/迟到decode/失败降级及Audio/src/seek/暂停/队列保持回归，扩展封面加载/失败断言；当前前端24文件260项、Rust134项全通过。npm run build、cargo test --offline --locked、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked通过。首次沙箱校验因临时模块ENOENT/路径canonicalize及Tauri OUT_DIR缺失不能完成，使用批准的普通进程重跑通过；既有MSVC linker_messages与增量缓存hardlink复制提示如实保留，未屏蔽警告。
+- scripts/layout-browser-smoke.mjs真实Edge隔离模拟IPC验证加载/失败占位、落针/抬针与reduced-motion、唱片尺寸、亮暗400–1920px封面背景、长句/歌词视口边界、抽屉/胶囊/单Audio/seek；scripts/playlists-browser-smoke.mjs亮暗歌单与portal检查通过，截图已查看。npm run tauri dev此前进程退出，本轮确认无应用/1420后重启并保留；只读曾确认用户47首本地队列正在亮色全屏播放、封面ready/唱针engaged、当前歌词可见且中心误差小于1px，随后用户收起并暂停，未自动操作用户界面或播放。
+- root/仓库AGENTS、PROJECT_SUMMARY与P4_PLAN已更新，修改前文档备份在.codex-checkpoints/p4-4-step4-20261010/docs-before。临时CDP19227/独立WebView profile仅进程环境，未新增后端行为、数据库迁移、依赖、lockfile或权限。本轮改动未提交，未生成安装包；最终人工检查亮色全屏随封面变化、普通白色玻璃、切歌加载与歌词缩放、暂停/恢复唱针及歌单/M3U原生对话框。

@@ -3,7 +3,7 @@
 > 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
 > 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
 
-> **2026-10-10 最新交接：第三步检查点c6e1b76；亮色Agent/白色玻璃播放器与歌词垂直居中回归修复已实施，前端259项/构建通过。Rust134为第三步已验证基线；tauri dev保留供人工复验。先阅读根PROJECT_SUMMARY.md7.21和第三十节；验收后再进入第四步。**
+> **2026-10-10 最新交接：检查点cc00d45；亮色全屏封面氛围、第四步黑胶/唱针/呼吸占位和窗口缩放歌词视口修复已实施。前端260/Rust134及完整构建/严格Clippy、隔离浏览器检查通过；tauri dev保留，P4.4四步均已实施待最终人工验收。先阅读根PROJECT_SUMMARY.md7.22与第三十一节。**
 
 ## 一、常用命令
 
@@ -342,3 +342,15 @@ src-tauri/（Rust 后端）
 - 保留原257项前端，增加普通/全屏2项真实坐标系和容器尺寸变化回归，现24文件259项全部通过；npm run build通过。既有布局观察器测试改为模拟所有observer回调，本地LRC滚动测试补真实rect/scrollHeight几何，原高度/190px滚动/唯一Audio/seek断言保持。Rust代码、数据库、IPC、队列和player.ts无行为改动；Rust134/严格Clippy/构建为第三步已通过基线，本轮无需重跑后端。
 - scripts/layout-browser-smoke.mjs先复现约147px偏移，再增加普通首/中/末句、全屏长中文/连续英文、亮暗400–1920px、抽屉、实际曲库面板及Agent历史可读性验证；当前行中心误差不超过2px。带封面亮色背景和歌单portal亮暗验证通过，截图已查看。此前浏览器测试只断言歌词水平边界，没有发现垂直偏移；本轮补齐该缺口。scripts/layout-dev-smoke.mjs read增加无歌词正文的可见性/中心偏差测量。
 - npm run tauri dev此前已退出且无桌面进程，本轮重启并保留当前窗口；临时CDP19227/独立profile只在进程环境。只读确认用户47首本地队列正在播放、当前高亮可见，不自动切页/切歌或修改用户数据；原生视觉/听感仍由用户验收。未打包、回归修复未提交；第三步及本轮修复待验收后再推进第四步。
+
+
+## 三十一、P4.4 第四步：全屏封面氛围与唱片视觉收尾（2026-10-10）
+
+- 用户要求亮色全屏恢复与暗模式相同的封面氛围，并明确授权完成后继续剩余任务；本轮先保存上一轮回归检查点cc00d45，再实施第四步。此前等待第四步授权的描述由本次继续指令取代；P4.4四步功能均已实施，最终原生视觉/听感仍待人工验收。
+- 亮主题白色玻璃规则仅作用于普通播放器；全屏亮暗统一封面背景blur(70px)/brightness(.42)/saturate(1.3)、浅色文字和深色玻璃抽屉。此决定取代7.21中亮色全屏白底/12%封面背景；普通模式、曲库及音乐portal弹窗的白色玻璃保持。底部760px/999px胶囊、40px留边、30px玻璃和50px柔影保持。
+- AlbumBackdrop使用player.coverUrl，与唱片共享实际封面来源，本地受控asset也参与氛围适配。独立Image.decode后才显示，切换身份立即移除旧背景，迟到结果忽略；无图/坏图回退深海蓝背景。CoverImage明确loading/ready/empty/error，加载期间显示蓝色呼吸渐变与提示，失败/无图显示柔和占位；尊重reduced-motion，解码和动画不等待或重载音频。
+- VinylRecord增加同心沟槽、边缘高光、固定反光层与中心轴阴影，唱片/封面旋转，外侧反光和唱针保持独立。SVG唱针播放时1.1秒落针并轻微回弹、暂停时0.7秒抬针；装饰层pointer-events:none，不新增Audio/IPC/定时器。补齐普通唱片容器宽度，避免百分比固有尺寸使唱片缩小。
+- 浏览器缩放补查发现旧半视口padding会撑住缩小前的高度，导致歌词视口越过舞台。改用滚动容器内::before/::after占位，保留首末句居中；极窄全屏去除600px固定最小高度。新增实际歌词视口必须位于舞台内的断言；保留rect相对坐标、ResizeObserver、360ms平滑滚动/2.5秒手动浏览及长句换行。
+- 保留259/134（含221/116），新增1项背景快速替换/迟到decode/失败降级及Audio/src/seek/暂停/队列保持回归，扩展封面加载/失败断言；当前前端24文件260项、Rust134项全通过。npm run build、cargo test --offline --locked、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked通过。首次沙箱校验因临时模块ENOENT/路径canonicalize及Tauri OUT_DIR缺失不能完成，使用批准的普通进程重跑通过；既有MSVC linker_messages与增量缓存hardlink复制提示如实保留，未屏蔽警告。
+- scripts/layout-browser-smoke.mjs真实Edge隔离模拟IPC验证加载/失败占位、落针/抬针与reduced-motion、唱片尺寸、亮暗400–1920px封面背景、长句/歌词视口边界、抽屉/胶囊/单Audio/seek；scripts/playlists-browser-smoke.mjs亮暗歌单与portal检查通过，截图已查看。npm run tauri dev此前进程退出，本轮确认无应用/1420后重启并保留；只读曾确认用户47首本地队列正在亮色全屏播放、封面ready/唱针engaged、当前歌词可见且中心误差小于1px，随后用户收起并暂停，未自动操作用户界面或播放。
+- root/仓库AGENTS、PROJECT_SUMMARY与P4_PLAN已更新，修改前文档备份在.codex-checkpoints/p4-4-step4-20261010/docs-before。临时CDP19227/独立WebView profile仅进程环境，未新增后端行为、数据库迁移、依赖、lockfile或权限。本轮改动未提交，未生成安装包；最终人工检查亮色全屏随封面变化、普通白色玻璃、切歌加载与歌词缩放、暂停/恢复唱针及歌单/M3U原生对话框。

@@ -16,6 +16,7 @@ import { useMeasuredHeight } from "../hooks/useMeasuredHeight";
 import { MyPlaylists } from "./music/LocalPlaylists";
 import { PlaylistContextMenu } from "./music/PlaylistContextMenu";
 import { requestAddToPlaylist } from "../lib/music/playlists";
+import { AlbumBackdrop } from "./music/CoverImage";
 
 const SOURCES = [
   { key: "netease", label: "网易云" },
@@ -31,6 +32,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
   const bar = useRef<HTMLDivElement | null>(null), dock = useRef<HTMLDivElement | null>(null);
   usePlayerKeyboard(props.open, root);
   const song = usePlayerValue(() => player.displaySong);
+  const coverUrl = usePlayerValue(() => player.coverUrl);
   const [source, setSource] = useState<SourceId>("netease");
   const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), kugou: emptySearch(), local: emptySearch() }));
   const { kw, results, searchErr, showResults, resultKeyword } = searchStates[source];
@@ -201,9 +203,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
     </div>}
     <div ref={root} className={"mp-mask" + (lyricsMode ? " mp-pure" : "") + (drawer ? " mp-with-drawer" : "") + (props.open ? "" : " hidden")}
       style={{ "--music-bar-height": `${barHeight}px` } as CSSProperties}>
-      {lyricsMode && song?.pic && (
-        <div className="mp-bg" style={{ backgroundImage: `url(${song.pic})` }} />
-      )}
+      {lyricsMode && <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
       <div className="mp-top">
         {cookieError && <div role="alert" style={{ color: "var(--text-1)" }}>{cookieError}</div>}
         <div className="mp-brand"><Icon name="star" size={18} />音乐</div>
