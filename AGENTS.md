@@ -3,7 +3,7 @@
 > 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
 > 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
 
-> **2026-10-10 最新交接：检查点cc00d45；亮色全屏封面氛围、第四步黑胶/唱针/呼吸占位和窗口缩放歌词视口修复已实施。前端260/Rust134及完整构建/严格Clippy、隔离浏览器检查通过；tauri dev保留，P4.4四步均已实施待最终人工验收。先阅读根PROJECT_SUMMARY.md7.22与第三十一节。**
+> **2026-10-10 最新交接：第四步检查点dc84804；亮色侧栏返回键、全屏退出键/白色歌单与全局透明玻璃续修已实施，前端260项/构建及亮暗浏览器检查通过。Rust134为第四步基线；tauri dev保留供人工验收。先阅读根PROJECT_SUMMARY.md7.23和第三十二节。**
 
 ## 一、常用命令
 
@@ -354,3 +354,13 @@ src-tauri/（Rust 后端）
 - 保留259/134（含221/116），新增1项背景快速替换/迟到decode/失败降级及Audio/src/seek/暂停/队列保持回归，扩展封面加载/失败断言；当前前端24文件260项、Rust134项全通过。npm run build、cargo test --offline --locked、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked通过。首次沙箱校验因临时模块ENOENT/路径canonicalize及Tauri OUT_DIR缺失不能完成，使用批准的普通进程重跑通过；既有MSVC linker_messages与增量缓存hardlink复制提示如实保留，未屏蔽警告。
 - scripts/layout-browser-smoke.mjs真实Edge隔离模拟IPC验证加载/失败占位、落针/抬针与reduced-motion、唱片尺寸、亮暗400–1920px封面背景、长句/歌词视口边界、抽屉/胶囊/单Audio/seek；scripts/playlists-browser-smoke.mjs亮暗歌单与portal检查通过，截图已查看。npm run tauri dev此前进程退出，本轮确认无应用/1420后重启并保留；只读曾确认用户47首本地队列正在亮色全屏播放、封面ready/唱针engaged、当前歌词可见且中心误差小于1px，随后用户收起并暂停，未自动操作用户界面或播放。
 - root/仓库AGENTS、PROJECT_SUMMARY与P4_PLAN已更新，修改前文档备份在.codex-checkpoints/p4-4-step4-20261010/docs-before。临时CDP19227/独立WebView profile仅进程环境，未新增后端行为、数据库迁移、依赖、lockfile或权限。本轮改动未提交，未生成安装包；最终人工检查亮色全屏随封面变化、普通白色玻璃、切歌加载与歌词缩放、暂停/恢复唱针及歌单/M3U原生对话框。
+
+
+## 三十二、P4.4 亮色中性透明玻璃续修（2026-10-10）
+
+- 用户要求亮色侧栏返回键无底色、全屏退出键无蓝色且更透明、右侧歌单改白色玻璃、全局胶囊和侧栏更通透。本轮前保存第四步检查点dc84804；只修改ui.css与隔离浏览器验证脚本，不改播放器/歌词/队列/导航层级/应用自定义逻辑。
+- 参考https://github.com/rdev/liquid-glass-react的低雾度、边缘高光、柔影与内容保持清晰的视觉处理，用现有CSS实现；没有引入组件依赖或宣称具备其SVG折射/弹性效果。亮色双轨侧栏使用中性白色32%→14%玻璃、12px blur/140%饱和度、内侧高光和柔影，标题/图标/分类数量改深色；返回箭头默认及悬停均透明无底色、2px描边，铅笔功能和键盘焦点保留。
+- 亮色全屏退出键白色约4.5%底色/8px blur与中性边框，无蓝色填充；播放队列和我的歌单在普通/全屏共用白色82%→62%玻璃、18px blur和深色文字/次级灰字。全屏歌单入口也去蓝底。亮色普通/全屏/全局播放胶囊统一3.5%白色底色、14px blur/140%饱和度及50px高斯柔影；暗模式原有深海蓝、30px播放玻璃保持，24px抽屉/999px胶囊、40px底部间距及抽屉互斥/避让保持。
+- 减少透明效果时，新增侧栏/抽屉/全屏退出键使用实色并关闭模糊；只限定亮主题，未把白色覆盖到暗模式或全屏封面氛围。浏览器检查发现:is中的按钮分支提高了歌手文字选择器权重，已拆出歌手规则并核对次级对比度。
+- npm test -- --maxWorkers=4保留24文件260项全部通过，最终npm run build与git diff --check通过；Rust代码没有差异，134/严格Clippy为第四步已验证基线，本轮不重复后端全量检查。scripts/layout-browser-smoke.mjs补亮色中性材质、返回键透明/悬停/折叠、全屏退出键、白色队列和低透明设置断言，亮暗400–1920px/歌词几何/抽屉避让/真实单Audio与seek全部通过；scripts/playlists-browser-smoke.mjs补全屏白色我的歌单与减少透明效果验证，亮暗CRUD/右键/M3U预览通过，截图已查看。
+- npm run tauri dev已重新启动（此前无应用/1420端口），进程响应正常，保留人工验收。原生只读确认六入口顺序及空闲状态，没有自动切页/播放或改用户数据；视觉和听感最终由用户验收。临时CDP19227/独立WebView profile只在本次进程环境，未新增依赖/lockfile/迁移/权限，未打包。本轮材质续修尚未提交，修改前文档备份在.codex-checkpoints/p4-4-clear-glass-20261010/docs-before。

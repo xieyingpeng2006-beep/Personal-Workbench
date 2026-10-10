@@ -37,10 +37,11 @@ if (output) await mkdir(output, { recursive:true });
 const assertGlass = async selector => {
   const surface = await page.locator(selector).evaluate(node => {
     const style=getComputedStyle(node);
-    return {background:style.backgroundColor,image:style.backgroundImage,filter:style.backdropFilter,shadow:style.boxShadow};
+    return {theme:document.documentElement.dataset.theme,background:style.backgroundColor,image:style.backgroundImage,filter:style.backdropFilter,shadow:style.boxShadow};
   });
-  assert.equal(surface.background,"rgba(255, 255, 255, 0.07)"); assert.equal(surface.image,"none");
-  assert(surface.filter.includes("blur(30px)")&&surface.filter.includes("saturate(1.8)"),JSON.stringify(surface));
+  const light=surface.theme==="light";
+  assert.equal(surface.background,light?"rgba(255, 255, 255, 0.035)":"rgba(255, 255, 255, 0.07)"); assert.equal(surface.image,"none");
+  assert(surface.filter.includes(light?"blur(14px)":"blur(30px)")&&surface.filter.includes(light?"saturate(1.4)":"saturate(1.8)"),JSON.stringify(surface));
   assert(surface.shadow.includes("inset")&&surface.shadow.includes("50px"),JSON.stringify(surface));
 };
 try {
@@ -60,6 +61,25 @@ try {
   await modal.getByRole("button", { name:"下移爱奇艺" }).click();
   assert.equal(await modal.locator(".item-title").first().textContent(), "优酷");
   await modal.getByRole("button", { name:"完成" }).click();
+  for(const theme of ["light","dark"]){
+    await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+    await page.mouse.move(0,0);await page.waitForTimeout(220);
+    const appearance=await page.locator('.auxiliary-rail').evaluate(node=>{const s=getComputedStyle(node),b=getComputedStyle(node.querySelector('[aria-label="收起辅助轨"]'));return {background:s.backgroundImage,filter:s.backdropFilter,color:s.color,arrowBackground:b.backgroundColor,arrowColor:b.color};});
+    if(theme==="light"){
+      assert(appearance.background.includes('255, 255, 255, 0.32')&&appearance.background.includes('255, 255, 255, 0.14'),JSON.stringify(appearance));
+      assert.equal(appearance.color,'rgb(41, 51, 62)');assert.equal(appearance.arrowBackground,'rgba(0, 0, 0, 0)');assert.equal(appearance.arrowColor,appearance.color);
+      assert(appearance.filter.includes('blur(12px)'),JSON.stringify(appearance));
+      await page.getByLabel('收起辅助轨',{exact:true}).hover();
+      assert.equal(await page.getByLabel('收起辅助轨',{exact:true}).evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(0, 0, 0, 0)');
+      await page.mouse.move(0,0);await page.waitForTimeout(220);
+    }else assert(appearance.background.includes('18, 44, 65, 0.95'),JSON.stringify(appearance));
+    if(output)await page.screenshot({path:path.join(output,`clear-sidebar-${theme}.png`)});
+    await page.getByLabel('收起辅助轨',{exact:true}).click();assert.equal(await page.locator('.auxiliary-rail').count(),0);
+    await rail.getByRole('button',{name:'应用',exact:true}).click();
+  }
+  await page.evaluate(()=>{document.documentElement.dataset.theme='light';document.body.classList.add('reduce-transparency');});
+  assert.equal(await page.locator('.auxiliary-rail').evaluate(node=>getComputedStyle(node).backdropFilter),'none');
+  await page.evaluate(()=>document.body.classList.remove('reduce-transparency'));
   await page.evaluate(()=>document.documentElement.dataset.theme="light");
   await page.getByTitle("Agent 抽屉",{exact:true}).click();
   await page.mouse.move(0,0);await page.waitForTimeout(220);
@@ -184,8 +204,18 @@ try {
       await page.evaluate(value => { document.documentElement.dataset.theme=value; },theme);
       const atmosphere=await page.locator('.mp-bg').evaluate(node=>{const s=getComputedStyle(node),p=getComputedStyle(node.parentElement);return {opacity:s.opacity,filter:s.filter,palette:p.backgroundImage,text:p.getPropertyValue('--wb-on-island').trim()};});
       assert.equal(atmosphere.opacity,"1");assert(atmosphere.filter.includes('brightness(0.42)')&&atmosphere.filter.includes('saturate(1.3)'),JSON.stringify(atmosphere));assert.equal(atmosphere.text,"#eaf3fa");
+      if(theme==='light'){
+        const exit=await page.getByRole('button',{name:'退出全屏',exact:true}).evaluate(node=>{const s=getComputedStyle(node);return {background:s.backgroundColor,filter:s.backdropFilter,color:s.color};});
+        assert(exit.background.startsWith('rgba(255, 255, 255,')&&Math.abs(Number(exit.background.match(/[\d.]+/g)[3])-.045)<.005,JSON.stringify(exit));
+        assert.equal(exit.color,'rgb(245, 247, 250)');assert(exit.filter.includes('blur(8px)'));
+      }
       for (const withDrawer of (width >= 960 ? [false,true] : [false])) {
         if(withDrawer) await page.getByTitle("列表",{exact:true}).click();
+        if(withDrawer&&theme==='light'){
+          const white=await page.locator('.music-drawer').evaluate(node=>{const s=getComputedStyle(node),a=getComputedStyle(node.querySelector('.mp-list-artist'));return {background:s.backgroundImage,color:s.color,artist:a.color,filter:s.backdropFilter};});
+          assert(white.background.includes('255, 255, 255, 0.82')&&white.background.includes('255, 255, 255, 0.62'),JSON.stringify(white));
+          assert.equal(white.color,'rgb(41, 51, 62)');assert.equal(white.artist,'rgb(89, 102, 116)');assert(white.filter.includes('blur(18px)'));
+        }
         // Include both enlarged Chinese lines and unbroken English text in clipping checks.
         for(const position of [12,22]) {
           await page.evaluate(value => window.__wbBrowserLayout.player.seek(value), position);
@@ -248,5 +278,5 @@ try {
   assert(await page.locator(".mp-mask:not(.hidden)").isVisible());
   assert.equal(await page.evaluate(()=>window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio&&window.__wbBrowserLayout.audio.currentTime===12),true);
   assert.deepEqual(errors,[]);
-  console.log("PASS: isolated real-browser IPC-mocked hierarchy/pencil/reorder; cover loading/error fallback, independent needle landing/lifting and reduced motion; record dimensions and lyric viewport containment after shrinking; normal/fullscreen/dock clear glass, 30px blur, inset highlight and 50px soft shadow; centered 760px capsules with 40px bottom gap; light/dark 400-1920px; long Chinese/English highlight bounds; drawers and measured clearance; top-left fullscreen exit; no outer scrollbar, inner lyric scrolling and page-scroll restoration; one real Audio, seek, close/reopen.");
+  console.log("PASS: isolated real-browser IPC-mocked hierarchy/pencil/reorder; cover loading/error fallback, independent needle landing/lifting and reduced motion; record dimensions and lyric viewport containment after shrinking; normal/fullscreen/dock clear glass, light 14px / dark 30px blur, neutral clear back/exit buttons, light white drawers, reduced-transparency fallback, inset highlight and 50px soft shadow; centered 760px capsules with 40px bottom gap; light/dark 400-1920px; long Chinese/English highlight bounds; drawers and measured clearance; top-left fullscreen exit; no outer scrollbar, inner lyric scrolling and page-scroll restoration; one real Audio, seek, close/reopen.");
 } finally { await browser.close(); }

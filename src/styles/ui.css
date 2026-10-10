@@ -202,6 +202,62 @@ html:has(.mp-mask:not(.hidden)), body:has(.mp-mask:not(.hidden)) { overflow:hidd
 [data-theme="light"] .mp-mask:not(.mp-pure) :is(.mp-error,.mp-cookie-clear) { color:#a8304d; }
 [data-theme="light"] .mp-library-dialog select option { background:#f4f8fb; color:var(--wb-on-island); }
 [data-theme="light"] body.reduce-transparency :is(.mp-mask:not(.mp-pure) .island-surface,.mp-mask:not(.mp-pure) .mp-cookie,.mp-library-dialog,.mp-song-menu) { background:#f4f8fb; }
+/* Clear neutral glass keeps content sharp; the rim and soft shadow separate
+   a low-opacity surface from the background without a blue fill. */
+[data-theme="light"] :is(.sidebar-shell>.island-surface,.mp-mask>.music-drawer) {
+  --wb-island-background:linear-gradient(155deg,rgba(255,255,255,.32),rgba(255,255,255,.14));
+  --wb-island-border:1px solid rgba(255,255,255,.7);
+  --wb-island-shadow:inset 0 1px 1px rgba(255,255,255,.85),inset 0 -1px 1px rgba(32,39,48,.06),0 18px 48px rgba(23,31,40,.16),0 4px 14px rgba(23,31,40,.07);
+  --wb-island-blur:12px;
+  --wb-on-island:#29333e; --wb-island-muted:#596674;
+  --wb-island-hover:rgba(35,43,52,.06); --wb-island-selected:rgba(35,43,52,.12);
+  --text:var(--wb-on-island); --text-2:var(--wb-island-muted); --text-3:var(--wb-island-muted);
+  --accent-ink:#344555; --accent-soft:var(--wb-island-selected);
+  background:var(--wb-island-background); color:var(--wb-on-island);
+  backdrop-filter:blur(var(--wb-island-blur)) saturate(140%);
+  -webkit-backdrop-filter:blur(var(--wb-island-blur)) saturate(140%);
+}
+[data-theme="light"] .sidebar-shell :is(.brand-name,.nav-item) { color:var(--wb-on-island); }
+[data-theme="light"] .sidebar-shell .brand-sub { color:var(--wb-island-muted); }
+[data-theme="light"] .sidebar-shell .nav-item.active { background:var(--wb-island-selected); }
+[data-theme="light"] .sidebar-shell .nav-item:hover { background:var(--wb-island-hover); }
+[data-theme="light"] .sidebar-shell .nav-third-level { border-color:rgba(35,43,52,.16); }
+[data-theme="light"] .sidebar-shell .nav-cat-n { color:var(--wb-island-muted); background:var(--wb-island-hover); }
+[data-theme="light"] .auxiliary-heading .icon-btn { background:transparent; color:var(--wb-on-island); }
+[data-theme="light"] .auxiliary-heading .icon-btn:hover { background:var(--wb-island-hover); }
+[data-theme="light"] .auxiliary-heading .icon-btn[aria-label="收起辅助轨"] { background:transparent; border:0; box-shadow:none; }
+[data-theme="light"] .auxiliary-heading .icon-btn[aria-label="收起辅助轨"]:hover { color:#111820; }
+[data-theme="light"] .auxiliary-heading .icon-btn[aria-label="收起辅助轨"] .icon { stroke-width:2px; }
+
+[data-theme="light"] .mp-mask>.music-drawer {
+  --wb-island-background:linear-gradient(155deg,rgba(255,255,255,.82),rgba(255,255,255,.62));
+  --wb-island-blur:18px;
+}
+[data-theme="light"] .music-drawer :is(.mp-list-name,.mp-list-item button,.mp-list-tools button,.mp-list-head>button) { color:var(--wb-on-island); }
+[data-theme="light"] .music-drawer .mp-list-artist { color:var(--wb-island-muted); }
+[data-theme="light"] .music-drawer .mp-list-item.on { color:var(--wb-on-island); background:var(--wb-island-selected); }
+[data-theme="light"] .music-drawer .mp-list-item:hover { background:var(--wb-island-hover); }
+[data-theme="light"] .music-drawer .mp-list-item button:hover { color:#a83043; }
+
+[data-theme="light"] .mp-pure>.mp-top .mp-full-toggle {
+  color:#f5f7fa; background:rgba(255,255,255,.045); border:1px solid rgba(255,255,255,.35);
+  box-shadow:inset 0 1px 1px rgba(255,255,255,.4),0 5px 18px rgba(0,0,0,.16);
+  backdrop-filter:blur(8px) saturate(140%); -webkit-backdrop-filter:blur(8px) saturate(140%);
+}
+[data-theme="light"] .mp-pure>.mp-top .mp-full-toggle:hover { background:rgba(255,255,255,.12); border-color:rgba(255,255,255,.65); }
+[data-theme="light"] .mp-pure .mp-bar-playlists { background:rgba(255,255,255,.06); }
+[data-theme="light"] .mp-pure .mp-bar-playlists:hover { background:rgba(255,255,255,.12); }
+[data-theme="light"] body:not(.reduce-transparency) :is(.mp-mask>.mp-bar,.player-dock) {
+  background:rgba(255,255,255,.035); border-color:rgba(255,255,255,.42);
+  backdrop-filter:blur(14px) saturate(140%); -webkit-backdrop-filter:blur(14px) saturate(140%);
+  box-shadow:inset 0 1px 1px rgba(255,255,255,.6),inset 0 -1px 1px rgba(0,0,0,.12),0 18px 50px rgba(0,0,0,.3);
+}
+/* Preserve the user's reduced-transparency preference. */
+[data-theme="light"] body.reduce-transparency :is(.sidebar-shell>.island-surface,.mp-mask>.music-drawer) {
+  background:#f3f5f7; backdrop-filter:none; -webkit-backdrop-filter:none;
+}
+[data-theme="light"] body.reduce-transparency .mp-pure>.mp-top .mp-full-toggle { background:#e9edf1; color:#29333e; backdrop-filter:none; -webkit-backdrop-filter:none; }
+
 /* The sleeve stays fixed while the record rotates under a separate tonearm. */
 .mp-left { width:min(300px,34vh); }
 .mp-record { position:relative; flex:none; width:min(300px,34vh,100%); aspect-ratio:1; }

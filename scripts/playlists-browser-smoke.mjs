@@ -55,6 +55,19 @@ try {
   const preview=page.getByRole("dialog",{name:"M3U 导入预览"});await preview.getByText("第 4 行：失效，文件缺失或未登记").waitFor();
   await preview.getByRole("button",{name:"确认导入",exact:true}).click();
   await drawer.getByText("导入完成：新增 1 首，重复 0 首，跳过失效 1 首").waitFor();
+  await page.getByRole('button',{name:'全屏',exact:true}).click();
+  await page.mouse.move(0,0);await page.waitForTimeout(220);
+  const fullPalette=await drawer.evaluate(node=>{const s=getComputedStyle(node);return {background:s.backgroundImage,color:s.color};});
+  if(theme==='light'){
+   assert(fullPalette.background.includes('255, 255, 255, 0.82')&&fullPalette.background.includes('255, 255, 255, 0.62'),JSON.stringify(fullPalette));
+   assert.equal(fullPalette.color,'rgb(41, 51, 62)');
+   await page.evaluate(()=>document.body.classList.add('reduce-transparency'));
+   assert.equal(await drawer.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(243, 245, 247)');
+   assert.equal(await drawer.evaluate(node=>getComputedStyle(node).backdropFilter),'none');
+   await page.evaluate(()=>document.body.classList.remove('reduce-transparency'));
+  }else assert(fullPalette.background.includes('18, 44, 65, 0.95'),JSON.stringify(fullPalette));
+  if(output)await page.screenshot({path:path.join(output,`playlist-fullscreen-${theme}.png`)});
+  await page.getByRole('button',{name:'退出全屏',exact:true}).click();
  }
  assert.deepEqual(errors,[]);console.log("PASS: local playlist drawer, context menu, create from detail, import preview, light/dark; isolated IPC");
 } catch(error) {console.error(await page.locator('body').innerText());throw error;}
