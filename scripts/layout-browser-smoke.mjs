@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import {assertReadableGlass} from "./visual-contrast.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.WB_PLAYWRIGHT_PATH || "playwright");
 const browser = await chromium.launch({ channel:"msedge", headless:true });
@@ -40,9 +41,10 @@ const assertGlass = async selector => {
     return {theme:document.documentElement.dataset.theme,background:style.backgroundColor,image:style.backgroundImage,filter:style.backdropFilter,shadow:style.boxShadow};
   });
   const light=surface.theme==="light";
-  assert.equal(surface.background,light?"rgba(255, 255, 255, 0.035)":"rgba(255, 255, 255, 0.07)"); assert.equal(surface.image,"none");
-  assert(surface.filter.includes(light?"blur(14px)":"blur(30px)")&&surface.filter.includes(light?"saturate(1.4)":"saturate(1.8)"),JSON.stringify(surface));
+  assert.equal(surface.background,light?"rgba(255, 255, 255, 0.08)":"rgba(255, 255, 255, 0.07)"); assert.equal(surface.image,"none");
+  assert(surface.filter.includes("blur(30px)")&&surface.filter.includes("saturate(1.8)"),JSON.stringify(surface));
   assert(surface.shadow.includes("inset")&&surface.shadow.includes("50px"),JSON.stringify(surface));
+  if(light&&selector!=='.player-dock')console.log('Light player capsule minimum sampled contrast:',await assertReadableGlass(page,`${selector} .mp-time,${selector} .mp-ctrl button,${selector} .mp-bar-playlists`));
 };
 try {
   await page.goto(process.env.WB_LAYOUT_URL || "http://localhost:1420");
@@ -61,14 +63,20 @@ try {
   await modal.getByRole("button", { name:"下移爱奇艺" }).click();
   assert.equal(await modal.locator(".item-title").first().textContent(), "优酷");
   await modal.getByRole("button", { name:"完成" }).click();
+  assert.deepEqual(await page.locator('.nav-cat-label>.icon').evaluateAll(nodes=>nodes.map(node=>node.dataset.icon)),['film','music','ai']);
+  assert.equal(await page.locator('.nav-third-level .app-item>.icon').count(),11);
+  assert.equal(await page.locator('.nav-third-level .app-item>.icon[data-icon="arrow-r"]').count(),0);
   for(const theme of ["light","dark"]){
     await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
     await page.mouse.move(0,0);await page.waitForTimeout(220);
     const appearance=await page.locator('.auxiliary-rail').evaluate(node=>{const s=getComputedStyle(node),b=getComputedStyle(node.querySelector('[aria-label="收起辅助轨"]'));return {background:s.backgroundImage,filter:s.backdropFilter,color:s.color,arrowBackground:b.backgroundColor,arrowColor:b.color};});
     if(theme==="light"){
-      assert(appearance.background.includes('255, 255, 255, 0.32')&&appearance.background.includes('255, 255, 255, 0.14'),JSON.stringify(appearance));
+      assert(appearance.background.includes('255, 255, 255, 0.46')&&appearance.background.includes('255, 255, 255, 0.24'),JSON.stringify(appearance));
       assert.equal(appearance.color,'rgb(41, 51, 62)');assert.equal(appearance.arrowBackground,'rgba(0, 0, 0, 0)');assert.equal(appearance.arrowColor,appearance.color);
-      assert(appearance.filter.includes('blur(12px)'),JSON.stringify(appearance));
+      assert(appearance.filter.includes('blur(24px)')&&appearance.filter.includes('saturate(1.8)'),JSON.stringify(appearance));
+      const rim=await page.locator('.auxiliary-rail').evaluate(node=>{const s=getComputedStyle(node,'::before');return {content:s.content,pointer:s.pointerEvents,mask:s.maskComposite,filter:getComputedStyle(node).filter};});
+      assert.equal(rim.pointer,'none');assert(rim.mask.split(',').every(value=>value.trim()==='exclude'));assert.equal(rim.filter,'none');assert.notEqual(rim.content,'none');
+      console.log('Light sidebar minimum sampled contrast:',await assertReadableGlass(page,'.sidebar-shell .brand-name,.sidebar-shell .brand-sub,.sidebar-shell .nav-item,.sidebar-shell .nav-cat-label,.sidebar-shell .nav-cat-n,.sidebar-shell .rail-entry:not(:has(img)),.auxiliary-player'));
       await page.getByLabel('收起辅助轨',{exact:true}).hover();
       assert.equal(await page.getByLabel('收起辅助轨',{exact:true}).evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(0, 0, 0, 0)');
       await page.mouse.move(0,0);await page.waitForTimeout(220);
@@ -79,6 +87,8 @@ try {
   }
   await page.evaluate(()=>{document.documentElement.dataset.theme='light';document.body.classList.add('reduce-transparency');});
   assert.equal(await page.locator('.auxiliary-rail').evaluate(node=>getComputedStyle(node).backdropFilter),'none');
+  assert.equal(await page.locator('.auxiliary-rail').evaluate(node=>getComputedStyle(node,'::before').content),'none');
+  await assertReadableGlass(page,'.sidebar-shell .brand-name,.sidebar-shell .brand-sub,.sidebar-shell .nav-item,.sidebar-shell .nav-cat-label,.sidebar-shell .nav-cat-n');
   await page.evaluate(()=>document.body.classList.remove('reduce-transparency'));
   await page.evaluate(()=>document.documentElement.dataset.theme="light");
   await page.getByTitle("Agent 抽屉",{exact:true}).click();
@@ -205,6 +215,13 @@ try {
       const atmosphere=await page.locator('.mp-bg').evaluate(node=>{const s=getComputedStyle(node),p=getComputedStyle(node.parentElement);return {opacity:s.opacity,filter:s.filter,palette:p.backgroundImage,text:p.getPropertyValue('--wb-on-island').trim()};});
       assert.equal(atmosphere.opacity,"1");assert(atmosphere.filter.includes('brightness(0.42)')&&atmosphere.filter.includes('saturate(1.3)'),JSON.stringify(atmosphere));assert.equal(atmosphere.text,"#eaf3fa");
       if(theme==='light'){
+        if(width===1280){
+          await assertGlass('.mp-mask>.mp-bar');
+          await page.evaluate(()=>document.body.classList.add('reduce-transparency'));
+          assert.equal(await page.locator('.mp-mask>.mp-bar').evaluate(node=>getComputedStyle(node).backdropFilter),'none');
+          await assertReadableGlass(page,'.mp-bar .mp-time,.mp-bar .mp-ctrl button,.mp-bar .mp-bar-playlists');
+          await page.evaluate(()=>document.body.classList.remove('reduce-transparency'));
+        }
         const exit=await page.getByRole('button',{name:'退出全屏',exact:true}).evaluate(node=>{const s=getComputedStyle(node);return {background:s.backgroundColor,filter:s.backdropFilter,color:s.color};});
         assert(exit.background.startsWith('rgba(255, 255, 255,')&&Math.abs(Number(exit.background.match(/[\d.]+/g)[3])-.045)<.005,JSON.stringify(exit));
         assert.equal(exit.color,'rgb(245, 247, 250)');assert(exit.filter.includes('blur(8px)'));
@@ -214,7 +231,7 @@ try {
         if(withDrawer&&theme==='light'){
           const white=await page.locator('.music-drawer').evaluate(node=>{const s=getComputedStyle(node),a=getComputedStyle(node.querySelector('.mp-list-artist'));return {background:s.backgroundImage,color:s.color,artist:a.color,filter:s.backdropFilter};});
           assert(white.background.includes('255, 255, 255, 0.82')&&white.background.includes('255, 255, 255, 0.62'),JSON.stringify(white));
-          assert.equal(white.color,'rgb(41, 51, 62)');assert.equal(white.artist,'rgb(89, 102, 116)');assert(white.filter.includes('blur(18px)'));
+          assert.equal(white.color,'rgb(41, 51, 62)');assert.equal(white.artist,'rgb(71, 85, 101)');assert(white.filter.includes('blur(18px)'));
         }
         // Include both enlarged Chinese lines and unbroken English text in clipping checks.
         for(const position of [12,22]) {
@@ -270,6 +287,11 @@ try {
     if(theme==="light") {
       const channels=timeColor.match(/[\d.]+/g).slice(0,3).map(Number);
       assert(channels.length===3&&channels.every(channel=>channel<100),`Light glass needs dark readable text: ${timeColor}`);
+      console.log('Light dock minimum sampled contrast:',await assertReadableGlass(page,'.player-dock-song strong,.player-dock-song span,.player-dock .mp-time,.player-dock .mp-ctrl button'));
+      await page.evaluate(()=>document.body.classList.add('reduce-transparency'));
+      assert.equal(await page.locator('.player-dock').evaluate(node=>getComputedStyle(node).backdropFilter),'none');
+      await assertReadableGlass(page,'.player-dock-song strong,.player-dock-song span,.player-dock .mp-time,.player-dock .mp-ctrl button');
+      await page.evaluate(()=>document.body.classList.remove('reduce-transparency'));
     }
     if(output) await page.screenshot({path:path.join(output,`browser-dock-${theme}.png`)});
   }
@@ -278,5 +300,5 @@ try {
   assert(await page.locator(".mp-mask:not(.hidden)").isVisible());
   assert.equal(await page.evaluate(()=>window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio&&window.__wbBrowserLayout.audio.currentTime===12),true);
   assert.deepEqual(errors,[]);
-  console.log("PASS: isolated real-browser IPC-mocked hierarchy/pencil/reorder; cover loading/error fallback, independent needle landing/lifting and reduced motion; record dimensions and lyric viewport containment after shrinking; normal/fullscreen/dock clear glass, light 14px / dark 30px blur, neutral clear back/exit buttons, light white drawers, reduced-transparency fallback, inset highlight and 50px soft shadow; centered 760px capsules with 40px bottom gap; light/dark 400-1920px; long Chinese/English highlight bounds; drawers and measured clearance; top-left fullscreen exit; no outer scrollbar, inner lyric scrolling and page-scroll restoration; one real Audio, seek, close/reopen.");
+  console.log("PASS: hierarchy/pencil/reorder and local category/application SVGs; glass contrast >=4.5 on sampled composited backgrounds, masked non-interactive rim, sidebar 24px and capsules 30px blur; dark theme, reduced transparency/motion; existing cover/needle/lyrics/400-1920px/drawer clearance/fullscreen/dock checks; one real Audio, seek, close/reopen.");
 } finally { await browser.close(); }

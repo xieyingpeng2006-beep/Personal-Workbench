@@ -1,6 +1,7 @@
 import { Icon } from "../../lib/icons";
 import { NAV_GROUPS, VIEW_TITLES } from "../../lib/constants";
 import { appCategories } from "../../lib/apps";
+import { applicationIcon, categoryIcon } from "../../lib/appIcons";
 import { AppsController } from "../../hooks/useApps";
 import { useNavigation } from "../../hooks/useNavigation";
 
@@ -53,7 +54,7 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
           <Icon name={ICON_OF[key]} size={19} />{VIEW_TITLES[key]}
         </button>)}
         {navSection === "常用应用" && (apps.some(app => app.star) ? apps.filter(app => app.star).map(app =>
-          <button className="nav-item app-item" key={app.id} title={app.note || app.target} onClick={() => launch(app)}><Icon name="star" size={16} />{app.name}</button>)
+          <button className="nav-item app-item" key={app.id} title={app.note || app.target} onClick={() => launch(app)}><Icon name={applicationIcon(app)} size={19} /><span className="app-label">{app.name}</span><span className="app-star" aria-hidden="true"><Icon name="star" size={11}/></span></button>)
           : <p className="auxiliary-empty">在「应用」的管理窗口中点 ★ 加入常用</p>)}
         {navSection === "应用" && appCategories(apps).map((category, index) => {
           const open = catOpen[category] !== false;
@@ -61,11 +62,11 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
           return <div className="nav-category" key={category}>
             <button className="nav-cat" aria-expanded={open} aria-controls={`app-category-${index}`}
               onClick={() => setCatOpen(previous => ({ ...previous, [category]: !open }))}>
-              <span>{category}</span><span className="nav-cat-n">{items.length}</span><Icon name={open ? "arrow-l" : "arrow-r"} size={13} />
+              <span className="nav-cat-label"><Icon name={categoryIcon(category)} size={18}/>{category}</span><span className="nav-cat-n">{items.length}</span><Icon name={open ? "arrow-l" : "arrow-r"} size={13} />
             </button>
             {open && <div className="nav-third-level" id={`app-category-${index}`}>{items.map(app =>
               <button className="nav-item sub app-item" key={app.id} title={app.note || app.target} onClick={() => launch(app)}>
-                <Icon name="arrow-r" size={13} />{app.name}
+                <Icon name={applicationIcon(app)} size={18} /><span className="app-label">{app.name}</span>
               </button>)}</div>}
           </div>;
         })}

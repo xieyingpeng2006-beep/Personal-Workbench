@@ -6,6 +6,8 @@ import { AppsManagerDialog } from "../src/components/AppsManagerDialog";
 import { useNavigation } from "../src/hooks/useNavigation";
 import { useApps } from "../src/hooks/useApps";
 import { useState } from "react";
+import { applicationIcon, categoryIcon } from "../src/lib/appIcons";
+import { DEFAULT_APPS } from "../src/lib/apps";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const openPlayer = vi.fn();
@@ -59,6 +61,40 @@ it("keeps categories and applications at separate levels and preserves category 
   expect(screen.queryByText("爱奇艺")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /影视/ })); fireEvent.click(screen.getByText("爱奇艺"));
   expect(invoke).toHaveBeenCalledWith("launch_app", expect.objectContaining({ localName: "爱奇艺" }));
+});
+
+it("renders distinct local SVGs for built-in apps and semantic category icons without changing accessible names", () => {
+  render(<Navigation />); fireEvent.click(mainNav().getByRole("button", { name: "应用" }));
+  const software = screen.getByRole("navigation", { name: "应用子项" });
+  expect([...software.querySelectorAll(".nav-cat-label .icon")].map(node => node.getAttribute("data-icon"))).toEqual(["film", "music", "ai"]);
+  const icons = DEFAULT_APPS.map(app => {
+    const button = within(software).getByRole("button", { name: app.name, exact: true });
+    const icon = button.querySelector("svg")!;
+    expect(icon.children.length).toBeGreaterThan(0);
+    expect(icon.getAttribute("aria-hidden")).toBe("true");
+    expect(button.querySelector("img")).toBeNull();
+    return icon.getAttribute("data-icon");
+  });
+  expect(new Set(icons).size).toBe(DEFAULT_APPS.length);
+});
+
+it("uses category fallbacks for edited built-ins and custom apps, including unknown categories", () => {
+  expect(applicationIcon({ ...DEFAULT_APPS[0], name: "替换应用", category: "开发" })).toBe("code");
+  expect(applicationIcon({ ...DEFAULT_APPS[0], target: "C:\\Tools\\app.exe", category: "工具" })).toBe("gear");
+  expect(categoryIcon(" ai ")).toBe("ai");
+  expect(categoryIcon("__proto__")).toBe("apps");
+  expect(categoryIcon("constructor")).toBe("apps");
+  localStorage.setItem("wb_apps", JSON.stringify([
+    { id: "custom", name: "我的工具", target: "C:\\Tools\\app.exe", category: "工具", star: true },
+    { id: "unknown", name: "自定义软件", target: "https://example.com", category: "自定分类" },
+  ]));
+  render(<Navigation />); fireEvent.click(mainNav().getByRole("button", { name: "应用" }));
+  expect(screen.getByRole("button", { name: "我的工具", exact: true }).querySelector("svg")?.getAttribute("data-icon")).toBe("gear");
+  expect(screen.getByRole("button", { name: "自定义软件", exact: true }).querySelector("svg")?.getAttribute("data-icon")).toBe("apps");
+  fireEvent.click(mainNav().getByRole("button", { name: "常用应用" }));
+  const pinned = screen.getByRole("button", { name: "我的工具", exact: true });
+  expect(pinned.querySelector("svg")?.getAttribute("data-icon")).toBe("gear");
+  expect(pinned.querySelector(".app-star [data-icon='star']")).toBeTruthy();
 });
 
 it("remembers each auxiliary expansion and directly routes Agent/settings/music", () => {

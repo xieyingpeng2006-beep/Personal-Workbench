@@ -178,3 +178,13 @@
 - 减少透明效果时，新增侧栏/抽屉/全屏退出键使用实色并关闭模糊；只限定亮主题，未把白色覆盖到暗模式或全屏封面氛围。浏览器检查发现:is中的按钮分支提高了歌手文字选择器权重，已拆出歌手规则并核对次级对比度。
 - npm test -- --maxWorkers=4保留24文件260项全部通过，最终npm run build与git diff --check通过；Rust代码没有差异，134/严格Clippy为第四步已验证基线，本轮不重复后端全量检查。scripts/layout-browser-smoke.mjs补亮色中性材质、返回键透明/悬停/折叠、全屏退出键、白色队列和低透明设置断言，亮暗400–1920px/歌词几何/抽屉避让/真实单Audio与seek全部通过；scripts/playlists-browser-smoke.mjs补全屏白色我的歌单与减少透明效果验证，亮暗CRUD/右键/M3U预览通过，截图已查看。
 - npm run tauri dev已重新启动（此前无应用/1420端口），进程响应正常，保留人工验收。原生只读确认六入口顺序及空闲状态，没有自动切页/播放或改用户数据；视觉和听感最终由用户验收。临时CDP19227/独立WebView profile只在本次进程环境，未新增依赖/lockfile/迁移/权限，未打包。本轮材质续修尚未提交，修改前文档备份在.codex-checkpoints/p4-4-clear-glass-20261010/docs-before。
+
+## P4.5 第一步：亮色玻璃材质与侧栏图标（2026-10-10，待人工验收）
+
+- 用户明确授权先保存检查点，再实施亮色玻璃CSS变量和二/三级及自定义应用SVG图标。本步前保存检查点5dcf49b（父提交4021829），工作区根交接文档备份在.codex-checkpoints/p4-5-glass-icons-20261010/。本步不进入歌词拖动、列表封面或自定义背景。
+- ui.css建立--glass-bg/blur/saturation/border/inner-highlight/shadow/text/muted/rim变量；亮色侧栏24px、普通/全屏/全局胶囊30px模糊和180%饱和度，较上一轮12/14px不降模糊质量。中性透明背景、内侧高光、多方向边缘反光和柔影分层，masked伪元素pointer-events:none，文字不经过filter。采用CSS材质，不宣称SVG/Shader真实折射；暗模式材质、导航层级、胶囊尺寸/40px间距及抽屉互斥避让保持。
+- 复用icons.tsx补影视/音乐/AI等分类和11个内置应用的本地线性SVG；appIcons按内置ID及原名称/目标识别，替换条目和自定义应用使用分类回退，未知分类用apps。常用项复用应用图标并显示小星标；SVG为装饰且不抢键盘焦点，分类展开箭头仍独立。无需图标包/远端favicon，也不修改wb_apps格式和应用编辑/排序/启动逻辑。
+- 真实浏览器采样隐藏文字后的合成背景，包含渐变/背景模糊/阴影/透明度，校验文字对比度>=4.5；当前场景最低侧栏6.33、普通胶囊9.16、全屏胶囊6.01、全局胶囊7.16。发现并修复亮色全屏时间半透明及减少透明效果时全局时间继承浅色的问题；低透明偏好关闭模糊/边缘反光，保留可读底色。采样验证不等于任意未来自定义背景的全像素保证，背景功能实施时需追加覆盖。
+- 保留全部260/134，新增2项前端图标/自定义回退/名称及常用标记回归，现24文件262项前端、Rust134项全部通过。npm run build、cargo test --offline --locked、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked通过；既有MSVC linker_messages和增量缓存hardlink复制提示仍保留。最终兼容修正后布局12项和构建通过，未修改TS target或依赖。
+- layout-browser-smoke加入合成背景对比度、24/30px模糊、非交互masked边缘、分类/应用SVG及减少透明效果验证，沿用亮暗400–1920px、歌词/抽屉/单真实Audio/src/seek检查；playlists-browser-smoke亮暗歌单/右键/全屏检查通过，截图在检查点visual/并已查看。visual-contrast.mjs使用已捆绑pngjs，不新增package依赖。
+- npm run tauri dev已启动并保留，进程响应正常；原生只读确认六入口和空闲状态，未自动改变用户播放/队列/界面。复用原P4.4 WebView profile，临时CDP19227仅进程环境，不写项目配置。未更改Rust/IPC/数据库/播放器所有权/权限/lockfiles，未打包，本步实现未提交；等待人工验收后再获准推进下一步。

@@ -1,0 +1,39 @@
+// Sample the composited glass background in the isolated browser, with only
+// text hidden. This includes backdrop blur, gradients, highlights and opacity.
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import path from "node:path";
+const require=createRequire(import.meta.url);
+const {PNG}=require(process.env.WB_PNGJS_PATH || (process.env.WB_PLAYWRIGHT_PATH
+  ? path.join(path.dirname(process.env.WB_PLAYWRIGHT_PATH),"pngjs") : "pngjs"));
+const luminance=rgb=>rgb.map(value=>value/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4)
+  .reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
+export async function assertReadableGlass(page,selectors) {
+  const samples=await page.locator(selectors).evaluateAll(nodes=>nodes.flatMap(node=>{
+    const rect=node.getBoundingClientRect(),style=getComputedStyle(node);
+    if(rect.width<1||rect.height<1||rect.bottom<=0||rect.top>=innerHeight)return [];
+    let opacity=1;for(let parent=node;parent;parent=parent.parentElement)opacity*=Number(getComputedStyle(parent).opacity);
+    const color=style.color.match(/[\d.]+/g).map(Number);opacity*=color[3]??1;
+    node.setAttribute("data-contrast-sample","");
+    return [{label:node.getAttribute("aria-label")||node.textContent.trim().slice(0,30),color,opacity,
+      left:Math.max(0,rect.left),top:Math.max(0,rect.top),right:Math.min(innerWidth,rect.right),bottom:Math.min(innerHeight,rect.bottom)}];
+  }));
+  assert(samples.length>0,`No contrast samples: ${selectors}`);
+  const hidden=await page.addStyleTag({content:"[data-contrast-sample],[data-contrast-sample] * {color:transparent!important;text-shadow:none!important;}"});
+  let png;
+  try{png=PNG.sync.read(await page.screenshot({scale:"css"}));}
+  finally{await hidden.evaluate(node=>node.remove());await page.locator("[data-contrast-sample]").evaluateAll(nodes=>nodes.forEach(node=>node.removeAttribute("data-contrast-sample")));}
+  let minimum=Infinity;
+  for(const sample of samples){
+    for(const xFraction of [.2,.5,.8])for(const yFraction of [.3,.5,.7]){
+      const x=Math.min(png.width-1,Math.floor(sample.left+(sample.right-sample.left)*xFraction));
+      const y=Math.min(png.height-1,Math.floor(sample.top+(sample.bottom-sample.top)*yFraction));
+      const background=[...png.data.subarray((y*png.width+x)*4,(y*png.width+x)*4+3)];
+      const foreground=sample.color.slice(0,3).map((value,index)=>value*sample.opacity+background[index]*(1-sample.opacity));
+      const a=luminance(background),b=luminance(foreground),ratio=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+      assert(ratio>=4.5,`${sample.label}: contrast ${ratio.toFixed(2)} on ${background}, foreground ${sample.color}, opacity ${sample.opacity}`);
+      minimum=Math.min(minimum,ratio);
+    }
+  }
+  return Number(minimum.toFixed(2));
+}
