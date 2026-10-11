@@ -12,7 +12,7 @@
 
 - Tauri v2 + React 19 + TypeScript 6 + Vite 8；SQLite 经 tauri-plugin-sql 管理。
 - P0/P1 的持久化、事务、取消与错误隔离已完成；P2 结构拆分和发布门禁已完成；P3 音乐适配层和本地曲库已完成并验收；P4.1–P4.4 的系统集成、元数据/封面、歌词和歌单已实现并纳入当前交付；P4.5 已完成并全部验收通过。
-- 原发布自动化基线为 **29 文件 / 297 项前端测试、140 项 Rust 测试**；最新源码为30文件304前端/147 Rust常规回归，另3个专项按需显式运行（见7.33–7.34）。发布前重新运行前端测试、Rust test/严格 Clippy/build；前端生产构建由 npm run release 的 hook 强制执行。发布产物记录见 7.32。
+- 原发布自动化基线为 **29 文件 / 297 项前端测试、140 项 Rust 测试**；最新源码为30文件304前端/170 Rust常规回归，另4个专项按需显式运行（见7.35）。发布前重新运行前端测试、Rust test/严格 Clippy/build；前端生产构建由 npm run release 的 hook 强制执行。发布产物记录见 7.32。
 - 用户的 P4.5 人工验收与自动化证据分开记录。模拟 IPC、浏览器和本地 Rust 测试不代表所有在线账号/CDN、全部 MP4 编码、所有物理媒体键或所有设备均已逐项端到端测试。
 - 发布入口已建立：package.json 的 `release` 为 `tauri build`，`beforeBuildCommand` 为 `npm run build`；直接打包也经过构建门禁，`frontendDist` 仍为 `../dist`。
 - Git 仓库位于 workbench-tauri，工作区父目录不是仓库。稳定功能基线为 319ba0a；本轮纳入末尾两处文字细节与完整交接文档，随后正式发布。提交与工作树状态以实际 Git 为准。
@@ -630,6 +630,18 @@ cargo build --offline --locked
 - 验证：前端30文件304项、npm run build；Rust147项常规回归/3个专项默认忽略、严格offline/locked Clippy及build全部通过。新增引用SVG像素/透明边缘/越界与错误内容、引号路径、重试和窗口保留回归。本轮明确运行WorkBuddy真实网站与用户EXE两个专项均通过（EXE含带/不带引号）；原先Shell失败已由直接资源提取修复。MSVC既有linker_messages提示保留。
 - background-brand-browser-smoke的48组亮暗/尺寸/普通全屏/抽屉矩阵通过，并用真实鼠标验证移出/点击外侧/拖动释放保留草稿、图标失败重试、两类目标添加及重载缓存（UI的IPC为隔离fixture）。同时确认用户HEVC动态照片画面像素变化、声音开关后同video/src且loadstart=0、音乐Audio/12秒seek保持。代表管理窗口截图已查看。
 - npm run tauri dev已启动并保留，原生窗口Responding=true。真实WebView2 application_icon调用分别获取官网、裸EXE与带引号EXE，全部解码96×96；EXE两种路径PNG完全一致，官网/本地两份图标已目视核对。只读探针保持用户音乐Audio/src/queue/暂停状态，不改应用列表、账号或背景偏好。临时localhost CDP沿用本次环境参数，不写配置；隔离Vite1421已结束，1420桌面开发版保留供用户验收。两份AGENTS/SUMMARY同步，本轮未提交Git或重新打包release。
+
+### 7.35 QQ音乐第一阶段：后端框架、严格凭证与有限降级（2026-10-11）
+
+- 用户批准先保存恢复检查点，仅实施后端第一阶段，并要求复杂签名/空搜索时先框架和提示，不继续死磕VIP直链。修改前HEAD为2abe7facc3ab0e4015e65fa656f9577b49ff3fa5，完整历史bundle/补丁/文档在`.codex-checkpoints/qqmusic-phase1-20261011/`，bundle已校验。
+- 新增`music/qqmusic.rs`和credentials/request/response/diagnostics/tests；`music.rs`增量接入现有search/lyric/play_url，account.rs增加QQ验证及独立字段。复用共享HTTP Client和外层window/requestId取消；单接口2秒、整操作5秒，含响应体读取/解析，最大2MiB。
+- 搜索DoSearchForQQMusicDesktop、歌词GetPlayLyricInfo、Vkey CgiGetVkey；最多一次历史zzb签名，签名与发送JSON同一字节。新版复杂签名、VIP音质和第三方解析未扩展。搜索双空明确提示可能暂无匹配或接口/签名受限；空地址/业务拒绝保留分类并显示“该歌曲暂无版权/需VIP，或解析失败”。HTTP/顶层/模块/data状态分开校验，错误不吞成空成功。
+- 歌曲使用songmid身份、毫秒时长和原MusicItem DTO；歌词支持明文/Base64 UTF-8/实体/0秒，缺失/损坏/不支持加密报错。凭证格式与候选登录身份验证成功后才经原Mutex原子保存，失败保留原文件和其他平台；昵称不作为有效凭证证据，clear不联网。日志只含操作/签名模式/耗时/码/数量/长度，不含用户内容或凭证。
+- 验证：前端304项和build通过，Rust原147项保留并增加23项，170常规项通过/4专项默认忽略，严格offline/locked Clippy及build通过。既有MSVC linker_messages保留。覆盖元数据/歌词/空URL/状态分类/签名字节一致性/脱敏/账号失败保留/有限重试/真实本地HTTP响应体超时与超限/RequestId取消及重用。
+- QQ匿名官方网络专项已显式通过：unsigned/legacy_zzb搜索HTTP200、code0但列表为空，返回upstream_rejected；歌词成功解码，Vkey104009按service保留并显示播放失败提示，匿名账号1000按auth_required拒绝。首次冷连接2秒超时已保留日志；没有为通过测试放宽预算。
+- npm run tauri dev已启动，原生窗口Responding=true并保留供人工验收。真实WebView2 IPC验证非法输入、早取消、无效Cookie拒绝且不保存；未配置QQ时搜索降级、歌词2548 UTF-8字节/68行、Vkey空地址返回unavailable。现场接口可返回业务拒绝或空地址，均未取得可播直链。同Audio对象/src/队列/暂停状态保持，不修改账号/业务数据/背景偏好。
+- 使用原P4.4 WebView profile；临时CDP127.0.0.1:19227仅本次进程环境，不写项目配置。检查点含Cargo日志、官方网络日志、native-qqmusic-smoke.mjs/json。详细边界与只读验收命令见`docs/QQMUSIC_PHASE1.md`。
+- V13、前端QQ适配器/标签/第四队列和侧栏/UI均未开始。没有真实QQ凭证成功验证或VIP播放证据，尚待用户人工验收；本轮不自动提交Git或打包。P4.5原验收和7.32正式发布状态保持。
 
 ## 附录：迁移前的历史归档（个人工作台）
 

@@ -2,6 +2,7 @@ mod account;
 mod http;
 mod kugou;
 mod netease;
+mod qqmusic;
 /* 音乐聚合源（APP5/6/7/8）：网易云 + 酷狗，Rust 侧请求绕过 CORS
 APP8：cookie 分平台存储（netease/kugou），酷狗三级直链链路，fee 徽标 */
 
@@ -41,6 +42,7 @@ async fn music_search_impl(
     match source.as_str() {
         "netease" => netease::netease_search(&app, &keyword).await,
         "kugou" => kugou::kugou_search(&keyword).await,
+        "qqmusic" => qqmusic::search(&app, &keyword).await,
         _ => Err("未知音源".into()),
     }
 }
@@ -273,6 +275,7 @@ async fn music_play_url_impl(
     match source.as_str() {
         "netease" => netease::netease_play_url(&app, &id).await,
         "kugou" => kugou::kugou_play_url(&app, &id).await,
+        "qqmusic" => qqmusic::play_url(&app, &id).await,
         _ => Err("未知音源".into()),
     }
 }
@@ -284,6 +287,7 @@ async fn music_lyric_impl(
 ) -> Result<String, String> {
     match source.as_str() {
         "netease" => netease::netease_lyric(&app, &id).await,
+        "qqmusic" => qqmusic::lyric(&app, &id).await,
         _ => Ok(String::new()),
     }
 }

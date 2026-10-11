@@ -55,8 +55,13 @@ pub(super) async fn set_music_cookie_impl(
     cookie: String,
 ) -> Result<(), String> {
     let path = cookie_file(&app)?;
+    let is_qqmusic = platform == "qqmusic";
     save_cookie_with(&path, &platform, &cookie, |candidate| async move {
-        super::netease::validate_account_cookie(&candidate).await
+        if is_qqmusic {
+            super::qqmusic::validate_account_cookie(&candidate).await
+        } else {
+            super::netease::validate_account_cookie(&candidate).await
+        }
     })
     .await
 }
@@ -66,7 +71,7 @@ fn invalid_cookie() -> String {
 }
 
 fn candidate_cookie(platform: &str, cookie: &str) -> Result<String, String> {
-    if !matches!(platform, "netease" | "kugou") {
+    if !matches!(platform, "netease" | "kugou" | "qqmusic") {
         return Err("[unsupported] 未知音源".into());
     }
     let cookie = cookie.trim();
@@ -75,6 +80,10 @@ fn candidate_cookie(platform: &str, cookie: &str) -> Result<String, String> {
     }
     if cookie.len() > 16384 || cookie.bytes().any(|byte| !(32..=126).contains(&byte)) {
         return Err(invalid_cookie());
+    }
+    if platform == "qqmusic" {
+        super::qqmusic::validate_cookie_format(cookie)?;
+        return Ok(cookie.into());
     }
     let bare_token = cookie.trim_end_matches('=');
     if platform == "netease"
@@ -344,6 +353,80 @@ mod tests {
             .unwrap_err();
             assert!(error.starts_with("[storage]"));
             assert_eq!(fixture.read(), b"{broken");
+        });
+    }
+
+    #[test]
+    fn qqmusic_validation_failure_preserves_file_and_success_preserves_other_accounts() {
+        let fixture = Fixture::new();
+        let old = fixture.read();
+        tauri::async_runtime::block_on(async {
+            for kind in [
+                "auth_required",
+                "unsupported",
+                "timeout",
+                "network",
+                "service",
+                "invalid_response",
+            ] {
+                let failure = format!("[{kind}] QQ validation fixture");
+                let error = save_cookie_with(
+                    &fixture.path(),
+                    "qqmusic",
+                    "uin=123456; qqmusic_key=test-secret",
+                    |_| async { Err(failure.clone()) },
+                )
+                .await
+                .unwrap_err();
+                assert_eq!(error, failure);
+                assert_eq!(fixture.read(), old);
+            }
+            save_cookie_with(
+                &fixture.path(),
+                "qqmusic",
+                "uin=123456; qqmusic_key=test-secret",
+                |candidate| async move {
+                    assert!(candidate.starts_with("uin=123456"));
+                    drop(COOKIE_WRITE.lock().unwrap());
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+            let saved: serde_json::Value = serde_json::from_slice(&fixture.read()).unwrap();
+            assert_eq!(saved["netease"], "old-test-only");
+            assert_eq!(saved["kugou"], "old-kugou");
+            assert_eq!(saved["qqmusic"], "uin=123456; qqmusic_key=test-secret");
+            save_cookie_with(&fixture.path(), "qqmusic", "", |_| async {
+                panic!("QQ clear tried network")
+            })
+            .await
+            .unwrap();
+            let cleared: serde_json::Value = serde_json::from_slice(&fixture.read()).unwrap();
+            assert_eq!(cleared["qqmusic"], "");
+            assert_eq!(cleared["netease"], saved["netease"]);
+        });
+    }
+
+    #[test]
+    fn invalid_qqmusic_cookie_never_reaches_verifier_or_mutates_file() {
+        let fixture = Fixture::new();
+        let old = fixture.read();
+        tauri::async_runtime::block_on(async {
+            for candidate in [
+                "tracking=value",
+                "uin=123456",
+                "uin=123456; qqmusic_key=test-secret\r\nHeader: bad",
+            ] {
+                assert!(
+                    save_cookie_with(&fixture.path(), "qqmusic", candidate, |_| async {
+                        panic!("invalid QQ input reached network")
+                    })
+                    .await
+                    .is_err()
+                );
+                assert_eq!(fixture.read(), old);
+            }
         });
     }
 
