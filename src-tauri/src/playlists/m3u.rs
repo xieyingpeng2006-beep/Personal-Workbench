@@ -214,7 +214,8 @@ pub(super) fn render(entries: &[Entry]) -> Result<String, String> {
             }
             "netease" => format!("https://music.163.com/#/song?id={}", song.id),
             "kugou" => format!("https://www.kugou.com/song/#hash={}", song.id),
-            _ => unreachable!(),
+            // QQ M3U links are a later stage; newly persisted QQ rows must not panic.
+            _ => return Err("[unsupported] QQ音乐歌单暂不支持 M3U 导出".into()),
         };
         if location.contains(['\r', '\n']) {
             return Err("[invalid_response] 歌曲路径包含换行".into());

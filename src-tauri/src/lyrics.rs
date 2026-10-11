@@ -28,7 +28,7 @@ pub struct Target {
 }
 impl Target {
     fn validate(&self) -> Result<(), String> {
-        if !["local", "netease", "kugou"].contains(&self.source.as_str())
+        if !["local", "netease", "kugou", "qqmusic"].contains(&self.source.as_str())
             || self.id.trim().is_empty()
             || self.id.len() > 512
         {

@@ -8,11 +8,13 @@
 
 > **后续源码增强：动态照片JPG、独立背景声音与自动应用图标见7.33；WorkBuddy图标与添加窗口关闭回归修复见7.34。本轮原生人工验收待确认，7.32安装包未重打。**
 
+> **QQ音乐第二阶段源码已完成：V13、四源MusicService/队列/搜索/HMR与QQ标签，侧栏复用官方图标；312前端/175 Rust、构建及严格Clippy通过。tauri dev保留待人工验收，真实搜索仍有接口/签名限制。当前续接见7.36、AGENTS.md第四十五节及docs/QQMUSIC_PHASE2.md。**
+
 ## 1. 当前状态与重要边界
 
 - Tauri v2 + React 19 + TypeScript 6 + Vite 8；SQLite 经 tauri-plugin-sql 管理。
 - P0/P1 的持久化、事务、取消与错误隔离已完成；P2 结构拆分和发布门禁已完成；P3 音乐适配层和本地曲库已完成并验收；P4.1–P4.4 的系统集成、元数据/封面、歌词和歌单已实现并纳入当前交付；P4.5 已完成并全部验收通过。
-- 原发布自动化基线为 **29 文件 / 297 项前端测试、140 项 Rust 测试**；最新源码为30文件304前端/170 Rust常规回归，另4个专项按需显式运行（见7.35）。发布前重新运行前端测试、Rust test/严格 Clippy/build；前端生产构建由 npm run release 的 hook 强制执行。发布产物记录见 7.32。
+- 原发布自动化基线为 **29 文件 / 297 项前端测试、140 项 Rust 测试**；最新源码为31文件312前端/175 Rust常规回归，另4个专项按需显式运行（见7.36）。发布前重新运行前端测试、Rust test/严格 Clippy/build；前端生产构建由 npm run release 的 hook 强制执行。发布产物记录见 7.32。
 - 用户的 P4.5 人工验收与自动化证据分开记录。模拟 IPC、浏览器和本地 Rust 测试不代表所有在线账号/CDN、全部 MP4 编码、所有物理媒体键或所有设备均已逐项端到端测试。
 - 发布入口已建立：package.json 的 `release` 为 `tauri build`，`beforeBuildCommand` 为 `npm run build`；直接打包也经过构建门禁，`frontendDist` 仍为 `../dist`。
 - Git 仓库位于 workbench-tauri，工作区父目录不是仓库。稳定功能基线为 319ba0a；本轮纳入末尾两处文字细节与完整交接文档，随后正式发布。提交与工作树状态以实际 Git 为准。
@@ -32,7 +34,7 @@
 | 应用与全局操作 | 内置/自定义应用、分类层级、常用收藏、编辑/排序/启动、全局业务搜索、快速记账快捷键、快捷键帮助、Toast 与提醒。 |
 | 偏好与数据 | 亮暗主题、减少透明/动态效果、启动锁；JSON 备份恢复、CSV 账单、ICS 日程及 JSON-LD 导入，CSV/iCal/Markdown/JSON-LD 导出；最近 7 份日期快照与确认清空。启动锁是本地口令门禁，不是数据库加密。 |
 | 一致性与架构 | SQLite 成功后才提交 UI；批量操作真实事务、失败保留原数据；模块化 hooks/呈现组件、IPC 注册、参数化 SQL、原子文件替换、窗口/requestId 取消和 SSE 正确解码。 |
-| 三源音乐与播放 | 网易云/酷狗搜索播放、本地曲库，独立音源队列、进度/音量、上一首/下一首/循环、切页与收起不断播；MusicService 适配、共享 HTTP、同曲合并/直链缓存/失败回退和分类提示。酷狗 VIP/高级 API 暂停投入，非已完成能力。 |
+| 四源音乐与播放 | 网易云/酷狗搜索播放、QQ音乐框架及受限降级、本地曲库，独立音源队列、进度/音量、上一首/下一首/循环、切页与收起不断播；MusicService 适配、共享 HTTP、同曲合并/直链缓存/失败回退和分类提示。酷狗 VIP/高级 API 暂停投入，非已完成能力。 |
 | 播放器生命周期 | 全局唯一 HTMLAudio、HMR owner/释放、媒体代际和播放意图、迟到结果过滤、暂停不续播；队列删除非当前项不重启音频。 |
 | 本地曲库 | V9 索引、目录选择/扫描/取消/进度、标签提取、单事务导入/重扫、路径及完整元数据去重、重叠目录/失联状态、登记文件受控 asset/Range/seek；移除仅移除索引，不删原文件。 |
 | 元数据与封面 | V10 手动元数据编辑和重扫保留；V11 内嵌/同名/cover/folder/手动封面，原子落盘、异步解码/骨架/损坏占位；搜索、队列、曲库和歌单列表统一缩略图与摘要封面。 |
@@ -642,6 +644,18 @@ cargo build --offline --locked
 - npm run tauri dev已启动，原生窗口Responding=true并保留供人工验收。真实WebView2 IPC验证非法输入、早取消、无效Cookie拒绝且不保存；未配置QQ时搜索降级、歌词2548 UTF-8字节/68行、Vkey空地址返回unavailable。现场接口可返回业务拒绝或空地址，均未取得可播直链。同Audio对象/src/队列/暂停状态保持，不修改账号/业务数据/背景偏好。
 - 使用原P4.4 WebView profile；临时CDP127.0.0.1:19227仅本次进程环境，不写项目配置。检查点含Cargo日志、官方网络日志、native-qqmusic-smoke.mjs/json。详细边界与只读验收命令见`docs/QQMUSIC_PHASE1.md`。
 - V13、前端QQ适配器/标签/第四队列和侧栏/UI均未开始。没有真实QQ凭证成功验证或VIP播放证据，尚待用户人工验收；本轮不自动提交Git或打包。P4.5原验收和7.32正式发布状态保持。
+
+### 7.36 QQ音乐第二阶段：安全V13、MusicService与独立四源UI（2026-10-11）
+
+- 用户明确授权第二阶段；修改前工作树干净，HEAD dba0c160ec18017592733908fef4db583f47c97b。检查点`.codex-checkpoints/qqmusic-phase2-20261011/`含已校验完整Git bundle、补丁/根文档和通过SQLite backup API生成的一致性数据库。完整交接、回退与验收路径在docs/QQMUSIC_PHASE2.md。
+- V13只重建playlist_tracks、music_lyric_cache、music_lyric_overrides，source/target_source/matched_source增加qqmusic，V1–V12 SQL/元数据不变。显式复制所有字段，原SQLx迁移事务内做计数/外键保护、替换表和恢复索引；保留UUID、JSON、位置、时间、唯一约束、其他CHECK和外键。manual_search选中来源仍只网易云，不借迁移扩大歌词匹配范围。真实SQLx测试验证故障在DROP/RENAME后也完整回滚，版本记录不提交。
+- SourceId/TrackRef/桥接/默认服务/online adapter新增QQ；独立请求ID、取消、缓存身份和错误分类保持。QQ歌词启用、URL best_effort、平台歌单unsupported；混源结果拒绝，空/空白/nullURL明确降级不缓存，QQ失败不走酷狗回退。四队列/索引/HMR纯数据快照独立，旧三源快照兼容，释放旧Audio且不自动续播。
+- 顶部标签按网易云/酷狗/QQ音乐/本地曲库，各自保留搜索输入、结果与错误，切换过滤旧请求。QQ当前音源/队列/本地歌单提示正确。Rust歌单/歌词目标校验同步QQ，官方y.gtimg.cn封面以确切域名加入白名单；M3U QQ暂明确unsupported，防止原unreachable分支panic及破坏导出文件。
+- 侧栏QQ音乐项与官方favicon本地资源原已存在，本阶段复用并补验证，不创建重名项、不重置自定义应用、图标优先级或三级导航。QQ账号UI、侧栏切源和QQ M3U链接留后续，不继续复杂签名/VIP投入。
+- 自动回归保留原304/170并新增8/5：31文件312项前端、175项Rust通过（4个既有按需专项默认忽略），npm build、Cargo offline/locked完整test/严格Clippy/build全部通过。两个lockfiles不变。真实SQLx磁盘升级/重开/约束/来源去重/FK/索引与故障回滚均覆盖。
+- scripts/qqmusic-browser-smoke.mjs通过四源顺序/独立搜索和错误/官方图标解码/空地址分类及400/736/1024/1600px亮暗检查，代表截图已目视核对；隔离生成WAV验证真实HTMLAudio的QQ播放/暂停/seek/非当前队列/HMR单owner，测试不访问个人DB/账号，也不冒充QQ真实直链通过。
+- npm run tauri dev原会话已重编译并保留可见/响应正常原生窗口；真实DB已迁移V13 success=1，全部业务表行内容与检查点一致，integrity/FK检查通过。原生只读MusicService探针确认四标签、QQ歌词available；搜索仍upstream_rejected并正确提示暂无匹配或接口/签名受限，Audio/src/四队列/暂停状态保持。开发日志既有ResizeObserver通知提示保留，专项隔离浏览器无pageerror。
+- 本阶段代码完成，停在人工验收边界，未自动开始下一阶段、未提交或生成新安装包。7.32正式发布仍为旧验收产物；真实QQ账号/VIP直链、原生交互手感尚未确认。父目录/仓库交接文档同步。
 
 ## 附录：迁移前的历史归档（个人工作台）
 

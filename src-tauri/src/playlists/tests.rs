@@ -41,6 +41,40 @@ fn entry(id: &str) -> Entry {
         path: None,
     }
 }
+
+#[test]
+fn qq_snapshot_keeps_identity_cover_and_separate_duplicates_and_export_fails_gracefully() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        let mut qq = entry("same");
+        qq.song.source = "qqmusic".into();
+        qq.song.pic = "https://y.gtimg.cn/music/photo_new/cover.jpg".into();
+        let result = commit(
+            &pool,
+            None,
+            Some("四源".into()),
+            vec![entry("same"), qq.clone(), qq.clone()],
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!((result.added, result.duplicates), (2, 1));
+        let rows = items(&pool, &result.id).await.unwrap();
+        assert_eq!(rows[0].song.source, "netease");
+        assert_eq!(rows[1].song.source, "qqmusic");
+        assert_eq!(rows[1].song.pic, qq.song.pic);
+        assert!(rows.iter().all(|row| row.valid));
+        assert!(m3u::render(&[qq]).unwrap_err().starts_with("[unsupported]"));
+        for url in [
+            "https://y.gtimg.cn.evil.test/a",
+            "https://evil.gtimg.cn/a",
+            "https://y.gtimg.cn:99/a",
+            "https://user:pass@y.gtimg.cn/a",
+        ] {
+            assert!(artwork_url(url).is_none());
+        }
+    });
+}
 #[test]
 fn public_artwork_survives_playlist_reopen_and_summary_uses_first_track() {
     tauri::async_runtime::block_on(async {

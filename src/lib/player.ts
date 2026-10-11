@@ -13,8 +13,8 @@ const songKey = (song: Song) => trackKey(fromSong(song));
 
 export class PlayerEngine {
   audio = new Audio();
-  private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], local: [] };
-  private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, local: -1 };
+  private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], qqmusic: [], local: [] };
+  private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, qqmusic: -1, local: -1 };
   private playbackSource: SourceId = "netease";
   private restoredQueue = false;
   get queue() { return this.queues[this.playbackSource]; }

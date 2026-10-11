@@ -23,6 +23,7 @@ import { AlbumBackdrop } from "./music/CoverImage";
 const SOURCES = [
   { key: "netease", label: "网易云" },
   { key: "kugou", label: "酷狗" },
+  { key: "qqmusic", label: "QQ音乐" },
   { key: "local", label: "本地曲库" },
 ];
 
@@ -37,9 +38,10 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
   const { choices: backgrounds } = useBackgrounds();
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const [source, setSource] = useState<SourceId>("netease");
-  const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), kugou: emptySearch(), local: emptySearch() }));
-  const { kw, results, searchErr, showResults, resultKeyword } = searchStates[source];
-  const updateSearch = (patch: Partial<SearchState>) => setSearchStates(states => ({ ...states, [source]: { ...states[source], ...patch } }));
+  const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), kugou: emptySearch(), qqmusic: emptySearch(), local: emptySearch() }));
+  // Fast Refresh may retain a pre-QQ component state during a live upgrade.
+  const { kw, results, searchErr, showResults, resultKeyword } = searchStates[source] ?? emptySearch();
+  const updateSearch = (patch: Partial<SearchState>) => setSearchStates(states => ({ ...states, [source]: { ...(states[source] ?? emptySearch()), ...patch } }));
   const setKw = (kw: string) => updateSearch({ kw, searchErr: "", showResults: false });
   const setResults = (results: Song[]) => updateSearch({ results });
   const setSearchErr = (searchErr: string) => updateSearch({ searchErr });

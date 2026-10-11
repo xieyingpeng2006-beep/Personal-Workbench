@@ -44,7 +44,7 @@ pub struct Song {
 }
 impl Song {
     fn validate(&mut self) -> Result<(), String> {
-        if !["local", "netease", "kugou"].contains(&self.source.as_str())
+        if !["local", "netease", "kugou", "qqmusic"].contains(&self.source.as_str())
             || self.id.trim().is_empty()
             || self.id.len() > 512
             || self.id.chars().any(char::is_control)

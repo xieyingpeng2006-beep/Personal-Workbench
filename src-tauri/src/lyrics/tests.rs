@@ -64,12 +64,49 @@ async fn state(pool: &SqlitePool, id: &str) -> LyricState {
 }
 
 #[test]
+fn qq_targets_cache_and_bind_independently_from_same_id_on_other_sources() {
+    tauri::async_runtime::block_on(async {
+        let pool = open(None).await;
+        schema(&pool).await;
+        let qq = Target {
+            source: "qqmusic".into(),
+            id: "same".into(),
+        };
+        let mut cached = row("qq-cache");
+        cached.target = qq.clone();
+        cached.matched = qq.clone();
+        assert!(write_cache(&pool, cached).await.unwrap());
+        assert!(read_state(&pool, &qq, "qq-cache", "metadata")
+            .await
+            .unwrap()
+            .cache
+            .is_some());
+        assert!(read_state(&pool, &target("same"), "qq-cache", "metadata")
+            .await
+            .unwrap()
+            .cache
+            .is_none());
+        bind(&pool, &qq, Some(manual())).await.unwrap();
+        assert!(read_state(&pool, &qq, "qq-cache", "metadata")
+            .await
+            .unwrap()
+            .binding
+            .is_some());
+        assert!(read_state(&pool, &target("same"), "qq-cache", "metadata")
+            .await
+            .unwrap()
+            .binding
+            .is_none());
+    });
+}
+
+#[test]
 fn v12_preserves_business_and_library_and_enforces_snapshot_lifecycle() {
     tauri::async_runtime::block_on(async {
         let pool = open(None).await;
         let all = crate::migrations::migrations();
         assert_eq!(
-            all.iter().map(|m| m.version).collect::<Vec<_>>(),
+            all.iter().take(12).map(|m| m.version).collect::<Vec<_>>(),
             (1..=12).collect::<Vec<_>>()
         );
         for m in all.iter().take(11) {

@@ -205,6 +205,71 @@ CREATE TABLE music_lyric_overrides (
 );
 "#;
 
+const MIGRATION_V13: &str = r#"
+CREATE TABLE playlist_tracks_v13 (
+    id TEXT PRIMARY KEY NOT NULL,
+    playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    source TEXT NOT NULL CHECK(source IN ('local','netease','kugou','qqmusic')),
+    source_id TEXT NOT NULL,
+    local_track_id TEXT REFERENCES music_local_track(id) ON DELETE SET NULL,
+    snapshot_json TEXT NOT NULL,
+    local_path_snapshot TEXT,
+    position INTEGER NOT NULL CHECK(position >= 0),
+    added_at INTEGER NOT NULL,
+    UNIQUE(playlist_id,source,source_id),
+    CHECK(source='local' OR local_track_id IS NULL),
+    CHECK(source='local' OR local_path_snapshot IS NULL)
+);
+CREATE TABLE music_lyric_cache_v13 (
+    cache_key TEXT PRIMARY KEY NOT NULL,
+    target_source TEXT NOT NULL CHECK(target_source IN ('local','netease','kugou','qqmusic')),
+    target_id TEXT NOT NULL,
+    metadata_key TEXT NOT NULL,
+    matched_source TEXT NOT NULL CHECK(matched_source IN ('local','netease','kugou','qqmusic')),
+    matched_id TEXT NOT NULL,
+    lrc TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL CHECK(expires_at > fetched_at)
+);
+CREATE TABLE music_lyric_overrides_v13 (
+    target_source TEXT NOT NULL CHECK(target_source IN ('local','netease','kugou','qqmusic')),
+    target_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('manual_search','imported_lrc')),
+    lrc TEXT NOT NULL,
+    selected_source TEXT CHECK(selected_source IS NULL OR selected_source='netease'),
+    selected_id TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(target_source,target_id),
+    CHECK((kind='manual_search' AND selected_source IS NOT NULL AND selected_source='netease' AND selected_id IS NOT NULL)
+       OR (kind='imported_lrc' AND selected_source IS NULL AND selected_id IS NULL))
+);
+
+INSERT INTO playlist_tracks_v13 (id,playlist_id,source,source_id,local_track_id,snapshot_json,local_path_snapshot,position,added_at) SELECT id,playlist_id,source,source_id,local_track_id,snapshot_json,local_path_snapshot,position,added_at FROM playlist_tracks;
+
+INSERT INTO music_lyric_cache_v13 (cache_key,target_source,target_id,metadata_key,matched_source,matched_id,lrc,fetched_at,expires_at) SELECT cache_key,target_source,target_id,metadata_key,matched_source,matched_id,lrc,fetched_at,expires_at FROM music_lyric_cache;
+
+INSERT INTO music_lyric_overrides_v13 (target_source,target_id,kind,lrc,selected_source,selected_id,updated_at) SELECT target_source,target_id,kind,lrc,selected_source,selected_id,updated_at FROM music_lyric_overrides;
+
+-- SQLx wraps the entire migration and its version record in one transaction.
+-- Abort rather than committing an incomplete copy or broken foreign keys.
+CREATE TEMP TABLE qqmusic_v13_guard (valid INTEGER NOT NULL CHECK(valid=1));
+INSERT INTO qqmusic_v13_guard SELECT (SELECT count(*) FROM playlist_tracks) = (SELECT count(*) FROM playlist_tracks_v13);
+INSERT INTO qqmusic_v13_guard SELECT (SELECT count(*) FROM music_lyric_cache) = (SELECT count(*) FROM music_lyric_cache_v13);
+INSERT INTO qqmusic_v13_guard SELECT (SELECT count(*) FROM music_lyric_overrides) = (SELECT count(*) FROM music_lyric_overrides_v13);
+INSERT INTO qqmusic_v13_guard SELECT 0 FROM pragma_foreign_key_check;
+DROP TABLE playlist_tracks;
+ALTER TABLE playlist_tracks_v13 RENAME TO playlist_tracks;
+DROP TABLE music_lyric_cache;
+ALTER TABLE music_lyric_cache_v13 RENAME TO music_lyric_cache;
+DROP TABLE music_lyric_overrides;
+ALTER TABLE music_lyric_overrides_v13 RENAME TO music_lyric_overrides;
+CREATE INDEX idx_playlist_tracks_order ON playlist_tracks(playlist_id,position,id);
+CREATE INDEX idx_playlist_tracks_local ON playlist_tracks(local_track_id);
+CREATE INDEX idx_music_lyric_cache_expiry ON music_lyric_cache(expires_at);
+INSERT INTO qqmusic_v13_guard SELECT 0 FROM pragma_foreign_key_check;
+DROP TABLE qqmusic_v13_guard;
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -279,8 +344,17 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             sql: MIGRATION_V12,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 13,
+            description: "add_qqmusic_source_constraints",
+            sql: MIGRATION_V13,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ]
 }
+
+#[cfg(test)]
+mod qqmusic_tests;
 
 #[cfg(test)]
 mod tests {

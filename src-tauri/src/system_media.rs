@@ -38,7 +38,8 @@ pub fn online_url(value: &str) -> Result<reqwest::Url, String> {
     let host = url.host_str().ok_or("在线封面缺少域名")?;
     if !(host.ends_with(".music.126.net")
         || host == "music.126.net"
-        || host.ends_with(".kugou.com"))
+        || host.ends_with(".kugou.com")
+        || host == "y.gtimg.cn")
         || !["http", "https"].contains(&url.scheme())
         || !url.username().is_empty()
         || url.password().is_some()

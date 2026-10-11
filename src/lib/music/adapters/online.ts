@@ -16,19 +16,20 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
   return {
     id,
     capabilities: { search: "supported", playback: id === "netease" ? "supported" : "best_effort",
-      lyrics: id === "netease" ? "supported" : "unsupported", account: "supported",
+      lyrics: id === "kugou" ? "unsupported" : "supported", account: "supported",
       playlists: id === "netease" ? "supported" : "unsupported" },
     async search(keyword, ctx) {
       const items = await musicInvoke<Song[]>(ctx, "music_search", { source: id, keyword });
+      if (items.some(song => song.source !== id)) throw new MusicError("invalid_response", "搜索结果与音源不匹配");
       return { items: items.map(fromSong) };
     },
     async resolvePlayback(track, ctx) {
       const url = await musicInvoke<string>(ctx, "music_play_url", { source: id, id: remoteId(track.ref) });
-      if (!url) throw new MusicError("unavailable", "音源未返回播放地址");
+      if (typeof url !== "string" || !url.trim()) throw new MusicError("unavailable", id === "qqmusic" ? "该歌曲暂无版权/需VIP，或解析失败" : "音源未返回播放地址");
       return { requestedRef: track.ref, resolvedTrack: track, url };
     },
     async lyrics(ref, ctx) {
-      if (id !== "netease") return { status: "unsupported", lrc: "" };
+      if (id === "kugou") return { status: "unsupported", lrc: "" };
       const lrc = await musicInvoke<string>(ctx, "music_lyric", { source: id, id: remoteId(ref) });
       return lrc ? { status: "available", lrc } : { status: "none", lrc: "" };
     },

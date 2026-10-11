@@ -1,7 +1,7 @@
 import type { RequestScope } from "../requests";
 
-export type SourceId = "netease" | "kugou" | "local";
-export type TrackRef = { source: "netease" | "kugou"; sourceTrackId: string }
+export type SourceId = "netease" | "kugou" | "qqmusic" | "local";
+export type TrackRef = { source: "netease" | "kugou" | "qqmusic"; sourceTrackId: string }
   | { source: "local"; libraryTrackId: string };
 export interface Song {
   source: string; id: string; name: string; artist: string; album: string;

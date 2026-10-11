@@ -4,6 +4,7 @@ import { trackKey } from "./bridge";
 import { MusicError } from "./errors";
 import { netease } from "./adapters/netease";
 import { kugou } from "./adapters/kugou";
+import { qqmusic } from "./adapters/qqmusic";
 import { local } from "./adapters/local";
 import { LocalLyricCache } from "./lyricCache";
 import { isDbReady } from "../db";
@@ -48,7 +49,7 @@ export class MusicService {
   private lyricLookup: RequestContext | null = null;
   private accountListeners = new Set<() => void>();
   private accountEpochs = new Map<SourceId, number>();
-  constructor(adapters: MusicSourceAdapter[] = [netease, kugou, local]) {
+  constructor(adapters: MusicSourceAdapter[] = [netease, kugou, qqmusic, local]) {
     this.sources = new Map(adapters.map(adapter => [adapter.id, adapter]));
   }
   adapter(id: SourceId) {
