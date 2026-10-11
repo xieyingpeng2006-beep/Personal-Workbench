@@ -6,11 +6,13 @@
 
 > **状态以本节及 7.32 为准。后续章节按实施时间保留；旧测试数量、“尚未实施/待验收/未打包”及撤回方案均为当时记录，不代表当前版本。**
 
+> **后续源码增强：动态照片JPG、独立背景声音与自动应用图标见7.33；WorkBuddy图标与添加窗口关闭回归修复见7.34。本轮原生人工验收待确认，7.32安装包未重打。**
+
 ## 1. 当前状态与重要边界
 
 - Tauri v2 + React 19 + TypeScript 6 + Vite 8；SQLite 经 tauri-plugin-sql 管理。
 - P0/P1 的持久化、事务、取消与错误隔离已完成；P2 结构拆分和发布门禁已完成；P3 音乐适配层和本地曲库已完成并验收；P4.1–P4.4 的系统集成、元数据/封面、歌词和歌单已实现并纳入当前交付；P4.5 已完成并全部验收通过。
-- 当前自动化基线为 **29 文件 / 297 项前端测试、140 项 Rust 测试**。发布前重新运行前端测试、Rust test/严格 Clippy/build；前端生产构建由 npm run release 的 hook 强制执行。发布产物记录见 7.32。
+- 原发布自动化基线为 **29 文件 / 297 项前端测试、140 项 Rust 测试**；最新源码为30文件304前端/147 Rust常规回归，另3个专项按需显式运行（见7.33–7.34）。发布前重新运行前端测试、Rust test/严格 Clippy/build；前端生产构建由 npm run release 的 hook 强制执行。发布产物记录见 7.32。
 - 用户的 P4.5 人工验收与自动化证据分开记录。模拟 IPC、浏览器和本地 Rust 测试不代表所有在线账号/CDN、全部 MP4 编码、所有物理媒体键或所有设备均已逐项端到端测试。
 - 发布入口已建立：package.json 的 `release` 为 `tauri build`，`beforeBuildCommand` 为 `npm run build`；直接打包也经过构建门禁，`frontendDist` 仍为 `../dist`。
 - Git 仓库位于 workbench-tauri，工作区父目录不是仓库。稳定功能基线为 319ba0a；本轮纳入末尾两处文字细节与完整交接文档，随后正式发布。提交与工作树状态以实际 Git 为准。
@@ -606,6 +608,28 @@ cargo build --offline --locked
 - 验收成果已保存为 Git **8735974de04f3ef701b0c0e3915a5ae765be5256**（完成P4.5验收收尾并归档全部已实现功能）。随后 **npm run release 成功、退出码 0**：tauri build → hook 的 npm run build（TS/Vite通过）→ release优化编译 → Windows x64 NSIS，未绕过门禁。当前版本仍为0.1.0，不改变业务数据、账号、权限或两个lockfiles；后续文档发布记录提交不改变安装包功能代码。
 - 安装包：`src-tauri/target/release/bundle/nsis/workbench-tauri_0.1.0_x64-setup.exe`，**35,934,251字节（34.27 MiB）**，生成时间 **2026-10-11 03:44:28 +08:00**；SHA-256：`4EAF2FDD4FF6F39850261FB7C21747BA91B8DC0AA87C66331EF7DAFAACE6BB98`。
 - Release可执行文件：`src-tauri/target/release/workbench-tauri.exe`，42,888,704字节。发布清单保存在工作区`.codex-checkpoints/p4-5-final-release-20261011/release-manifest.json`。构建保留既有MSVC linker_messages，另有STATIC_VCRUNTIME配置弃用提示，均未阻断发布；未为消除提示扩大修改范围。安装器未自动安装到用户系统，打包成功不等同于新安装/升级流程已实测；本轮未操作用户原生播放或队列。
+
+### 7.33 动态照片背景、独立声音与自动应用图标（2026-10-11）
+
+- 用户补充实际不动的是JPG动态照片，并要求可独立关闭背景声音而保持画面运动；本轮同时接续新增应用自动识别官方图标。检查点为b0708ba，根文档和工作区补丁在`.codex-checkpoints/motion-photo-icons-sound-20261011/`。此前P4.5已完成/已验收结论保持，本轮是用户授权的后续增强，尚待本轮原生人工验收。
+- 直接原因是背景按扩展名将动态照片作为普通JPG。新增motion_photo.rs解析JPEG APP1/XMP的MotionPhoto目录或旧MicroVideo偏移，校验内嵌MP4范围/ftyp/tkhd尺寸，提取到应用缓存并以原受控单文件asset/Range播放。保留原JPG及配置路径，不上传/转码/改写原文件；旧静态JPG配置若文件未变，读取时自动识别返回动态资源。缓存只清理本模块生成且不被任何背景授权持有的MP4，清理错误保留低噪声诊断，不把已保存设置误报失败。
+- 主界面与播放器各有“背景声音”开关，默认关闭，使用wb_background_sound_v1独立保存。声音切换仅改video.muted，不重设src/seek、不pause/load，不影响现有音乐Audio/队列/进度。若浏览器拒绝有声自动播放，回退静音继续画面并提示。隐藏/失焦/减少动态偏好仍暂停动态背景；此处是声音与动画解耦，不撤销用户的减少动态偏好。原背景不占位/无全局遮罩/歌词透明/玻璃材质保持。
+- 新增application_icon IPC：网址只请求目标origin的首页、官网声明的icon/apple-touch-icon和favicon回退；HTML5 tokenizer支持非XML HTML/实体/base并忽略script伪标签，不发送启动网址查询参数、账号或cookie。逐跳校验公网HTTP(S)/DNS并固定解析结果，单响应2MiB、整体6秒、最多4任务；PNG/JPEG/WebP/ICO统一解码为96×96 PNG。EXE/本地LNK经Windows Shell提取图标，初始化/释放COM与GDI句柄，不启动程序，不根据任意名称搜索猜品牌。
+- AppIconPicker按目标500ms去抖获取，上传优先；自动图标与目标绑定，旧请求/卸载结果忽略。autoIconData/autoIconTarget随wb_apps保存，离线继续使用缓存，获取失败回退原品牌/分类并允许上传。添加/编辑等待当前图标处理完成，保存失败仍保留表单。应用管理弹窗改body Portal，修复有全局播放胶囊时“添加应用”按钮被遮挡的真实浏览器回归。
+- 不增加SQL迁移或放宽asset scope/CSP；npm lockfile保留，Cargo lockfile保留并记录新增直接引用的已有XML/HTML/base64依赖和图标WebP解码依赖。HEVC是否可播放仍依赖系统解码能力；本机已安装HEVC扩展，实测用户原图内嵌1280×720、3.908667秒、6712106字节HEVC视频可解码、画面像素变化。
+- 自动验证：前端30文件302项，Rust145项常规回归通过；另两个明确忽略于常规离线门禁的专项已手动运行：用户原始动态照片解析通过，Python官网真实图标获取通过。百度官网首次现场请求未获取到图标，不宣称所有网站保证成功；按原回退路径处理。background-brand-browser-smoke保持48组亮暗/宽度/普通全屏/抽屉矩阵，新增真实照片画面变化、开声再静音后同video/src且loadstart=0、音乐Audio/12秒seek保持，以及自动图标添加/保存/重载。代表截图已查看。npm run build、cargo clippy --offline --locked --all-targets -- -D warnings、cargo build --offline --locked全部通过；MSVC既有linker_messages保留。layout-browser-smoke全量400–1920px、亮暗/玻璃/歌词/封面/抽屉/同Audio检查通过。
+- npm run tauri dev已隐藏启动辅助进程并保留可见原生窗口（Responding=true），复用p4-4-step1的WebView profile。临时CDP19227仅绑定127.0.0.1/本次环境，不写项目配置。原生只读调用确认主界面与播放器的已有JPG配置均返回video/motion_photo且授权成功；独立静音视频探针验证真实WebView2播放原图HEVC，0.86秒48帧，并保持音乐Audio/src/queue/暂停状态。真实application_icon IPC从Python官网取图并解码96×96成功。未自动切页/切歌/改队列/选背景/改账号或偏好；原生开关手感与实际听感由用户验收。隔离Vite1421测试服务已结束，1420开发窗口保留。
+- 本轮未生成新安装包，7.32的34.27MiB正式安装包仍对应旧验收版本。真实原生听感、选择器体验与新功能最终人工验收由用户完成。
+
+### 7.34 WorkBuddy网站/本地程序图标与添加窗口回归（2026-10-11）
+
+- 用户提供WorkBuddy登录网址与`"D:\Workbuddy\WorkBuddy.exe"`，报告自动图标失败和添加窗口移出即关闭。修复前检查点在`.codex-checkpoints/workbuddy-icons-dialog-20261011/`，包含HEAD、全部已有未提交补丁、未跟踪源码和父目录文档，保留7.33增强。
+- 官网首页声明的真实图标为CDN的SVG，`/favicon.ico`返回404，旧位图解码器无法处理。新增最小功能resvg依赖，将SVG矢量图形在后端绘制为96×96 PNG；禁用外部/内嵌image href资源加载、脚本不执行、不加载系统字体，限制输入/尺寸并拒绝空图和错误HTML，前端和偏好继续只存PNG。保留原公网逐跳DNS校验、整体超时及不发送启动URL查询参数的规则；Cargo.lock记录依赖，不删除锁文件。
+- 原生EXE专项首次复现`DrawIconEx`无效图标句柄(0x8007057A)，并非只由路径引号造成。现在优先ExtractIconExW直接读取EXE内嵌图标，无法取得时再用Shell并检查句柄；释放所有获得的HICON/COM/GDI资源，不启动WorkBuddy。前后端统一去除成对外层引号及首尾空白，保留路径内部空格；添加/编辑验证与保存、自动图标目标绑定使用同一规范值，兼容已有带引号目标。
+- AppIconPicker失败后提供“重新识别图标”，无需改目标即可重试；上传优先、缓存离线可用、迟到结果隔离保持。管理窗口代码无mouseleave关闭处理，旧外侧mask点击会关闭；本轮移除该关闭分支，只通过“完成”关闭，鼠标移出、失焦、外侧点击和拖选释放均保留窗口与输入。
+- 验证：前端30文件304项、npm run build；Rust147项常规回归/3个专项默认忽略、严格offline/locked Clippy及build全部通过。新增引用SVG像素/透明边缘/越界与错误内容、引号路径、重试和窗口保留回归。本轮明确运行WorkBuddy真实网站与用户EXE两个专项均通过（EXE含带/不带引号）；原先Shell失败已由直接资源提取修复。MSVC既有linker_messages提示保留。
+- background-brand-browser-smoke的48组亮暗/尺寸/普通全屏/抽屉矩阵通过，并用真实鼠标验证移出/点击外侧/拖动释放保留草稿、图标失败重试、两类目标添加及重载缓存（UI的IPC为隔离fixture）。同时确认用户HEVC动态照片画面像素变化、声音开关后同video/src且loadstart=0、音乐Audio/12秒seek保持。代表管理窗口截图已查看。
+- npm run tauri dev已启动并保留，原生窗口Responding=true。真实WebView2 application_icon调用分别获取官网、裸EXE与带引号EXE，全部解码96×96；EXE两种路径PNG完全一致，官网/本地两份图标已目视核对。只读探针保持用户音乐Audio/src/queue/暂停状态，不改应用列表、账号或背景偏好。临时localhost CDP沿用本次环境参数，不写配置；隔离Vite1421已结束，1420桌面开发版保留供用户验收。两份AGENTS/SUMMARY同步，本轮未提交Git或重新打包release。
 
 ## 附录：迁移前的历史归档（个人工作台）
 

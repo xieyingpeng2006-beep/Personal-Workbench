@@ -1,7 +1,7 @@
 // Isolated real-browser QA: all IPC is stubbed; never opens user data or native UI.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { assertGlassForeground } from "./visual-contrast.mjs";
 const require = createRequire(import.meta.url);
@@ -18,8 +18,10 @@ await context.addInitScript(() => {
   ["#e8384f","#16b2b5","#325bdd","#f4c435"].forEach((color,i)=>{ctx.fillStyle=color;ctx.fillRect(i*320,0,320,720);});
   const resource={entry:{path:"C:\\fixture.png",kind:"image",width:1280,height:720,bytes:10000,modified:1},url:canvas.toDataURL(),error:null};
   window.fixtureResource=resource;
+  window.fixtureIcon=canvas.toDataURL();window.iconRequests=0;
   window.__TAURI_INTERNALS__={transformCallback:()=>++sequence,unregisterCallback:()=>{},invoke:async(command,args={})=>{
     if(command==="backgrounds_read")return window.fixtureChoices;
+    if(command==="application_icon"){window.iconRequests++;if(window.fixtureIconFailure)throw Error('offline fixture');return window.fixtureIcon;}
     if(command==="backgrounds_pick")return {token:"fixture",...window.fixtureResource};
     if(command==="backgrounds_commit"){window.fixtureChoices[args.target]=window.fixtureResource;return window.fixtureResource;}
     if(command==="backgrounds_reset"){window.fixtureChoices[args.target]=null;return;}
@@ -222,6 +224,64 @@ try {
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.waitForFunction(()=>document.querySelector('.custom-background-player video').paused);
   assert(await page.evaluate(()=>{const f=window.mediaFixture;return f.audio===f.player.audio&&f.audio.src===f.url&&f.audio.paused&&f.audio.currentTime===12&&f.player.queue===f.queue;}));
+  if(process.env.WB_MOTION_PHOTO_SAMPLE){
+    const file=await readFile(process.env.WB_MOTION_PHOTO_SAMPLE);
+    const length=Number(file.subarray(0,65536).toString('utf8').match(/Item:Semantic="MotionPhoto"\s+Item:Length="(\d+)"/)?.[1]);
+    assert(length>24&&length<file.length,'sample lacks expected MotionPhoto metadata');
+    const offset=file.length-length;assert.equal(file.toString('ascii',offset+4,offset+8),'ftyp');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await page.getByRole('button',{name:'收起播放器',exact:true}).click();await rail().getByRole('button',{name:'设置',exact:true}).click();
+    await page.evaluate(({base64,offset,length})=>{
+      const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:'video/mp4'}));
+      window.fixtureResource={entry:{path:'Videoshot_motion_photo.jpg',kind:'video',width:1280,height:720,bytes:offset+length,modified:1,motion_photo:{offset,length}},url,error:null};
+    },{base64:file.subarray(offset).toString('base64'),offset,length});
+    await page.getByRole('button',{name:'选择主界面背景',exact:true}).click();
+    await page.waitForFunction(()=>{const v=document.querySelector('.custom-background-app video');return v?.currentTime>0.2&&!v.paused;});
+    await page.evaluate(()=>{
+      const video=document.querySelector('.custom-background-app video');window.motionFixture={video,src:video.src,loads:0};video.addEventListener('loadstart',()=>window.motionFixture.loads++);
+      const c=document.createElement('canvas');c.width=128;c.height=72;c.getContext('2d').drawImage(video,0,0,128,72);window.motionFixture.pixels=c.toDataURL();
+    });
+    await page.getByRole('switch',{name:'主界面背景声音',exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector('.custom-background-app video').muted);
+    await page.getByRole('switch',{name:'主界面背景声音',exact:true}).click();
+    await page.waitForTimeout(700);
+    const motion=await page.evaluate(()=>{
+      const f=window.motionFixture,v=document.querySelector('.custom-background-app video');
+      const c=document.createElement('canvas');c.width=128;c.height=72;c.getContext('2d').drawImage(v,0,0,128,72);
+      return {same:f.video===v,src:f.src===v.src,loads:f.loads,muted:v.muted,paused:v.paused,time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames,changed:f.pixels!==c.toDataURL()};
+    });
+    assert(motion.same&&motion.src&&motion.muted&&!motion.paused&&motion.changed&&motion.frames>5&&motion.loads===0,JSON.stringify(motion));
+    assert(await page.evaluate(()=>{const f=window.mediaFixture;return f.audio===f.player.audio&&f.audio.paused&&f.audio.currentTime===12;}));
+    if(output)await page.screenshot({path:path.join(output,'motion-photo-sound-off.png')});
+    console.log('PASS: supplied HEVC Motion Photo changes pixels; sound on/off preserves the same source and video, no reload, music Audio/seek unchanged.',motion);
+  }
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await rail().getByRole('button',{name:'应用',exact:true}).click();
+  await page.getByRole('button',{name:'管理应用',exact:true}).click();
+  await dialog.getByPlaceholder('应用名称',{exact:true}).fill('自动图标测试');
+  await page.mouse.move(0,0);await page.mouse.click(0,0);
+  const inputRect=await dialog.getByPlaceholder('应用名称',{exact:true}).boundingBox();
+  await page.mouse.move(inputRect.x+20,inputRect.y+10);await page.mouse.down();await page.mouse.move(0,0);await page.mouse.up();
+  assert(await dialog.isVisible());assert.equal(await dialog.getByPlaceholder('应用名称',{exact:true}).inputValue(),'自动图标测试');
+  await dialog.getByPlaceholder('网址（https://…）或本地程序路径',{exact:true}).fill('https://www.workbuddy.cn/login/?platform=agents&state=0&redirect_uri=https%3A%2F%2Fwww.workbuddy.cn%2Fapp');
+  await dialog.getByText('已识别应用图标',{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'添加应用',exact:true}).click();
+  assert(await page.evaluate(()=>JSON.parse(localStorage.getItem('wb_apps')).find(a=>a.name==='自动图标测试').autoIconData.startsWith('data:image/png;base64,')));
+  await page.evaluate(()=>{window.fixtureIconFailure=true;});
+  await dialog.getByPlaceholder('应用名称',{exact:true}).fill('WorkBuddy 本地测试');
+  await dialog.getByPlaceholder('网址（https://…）或本地程序路径',{exact:true}).fill('"D:\\Workbuddy\\WorkBuddy.exe"');
+  await dialog.getByText('暂时无法获取图标，使用默认图标或手动上传',{exact:true}).waitFor();
+  await page.evaluate(()=>{window.fixtureIconFailure=false;});
+  await dialog.getByRole('button',{name:'重新识别图标',exact:true}).click();
+  await dialog.getByText('已识别应用图标',{exact:true}).waitFor();
+  if(output)await page.screenshot({path:path.join(output,'apps-quoted-path-retry.png')});
+  await dialog.getByRole('button',{name:'添加应用',exact:true}).click();
+  assert(await page.evaluate(()=>{const a=JSON.parse(localStorage.getItem('wb_apps')).find(a=>a.name==='WorkBuddy 本地测试');return a.target==='D:\\Workbuddy\\WorkBuddy.exe'&&a.autoIconTarget===a.target&&a.autoIconData.startsWith('data:image/png;base64,');}));
+  await dialog.getByRole('button',{name:'完成',exact:true}).click();await page.reload();
+  await rail().getByRole('button',{name:'应用',exact:true}).click();
+  assert((await page.getByRole('button',{name:'自动图标测试',exact:true}).locator('img').getAttribute('src')).startsWith('data:image/png;base64,'));
+  assert((await page.getByRole('button',{name:'WorkBuddy 本地测试',exact:true}).locator('img').getAttribute('src')).startsWith('data:image/png;base64,'));
+  console.log('PASS: app draft stays open after pointer exit/outside click/drag release; WorkBuddy URL and quoted EXE icon retry/save/reload (isolated IPC fixture).');
   await page.goto((process.env.WB_LAYOUT_URL||'http://localhost:1420')+'?preview=liquid-glass');
   await rail().waitFor();assert.equal(await page.locator('.lg-dev-entry,.lg-preview').count(),0);assert.equal(await page.getByRole('button',{name:/液态玻璃预览/}).count(),0);
   assert.deepEqual(errors,[]);console.log('PASS: transparent lyrics normal/full all themes; retired DEV/query entry; original transparent glass and outlined light foreground on white/black/patterned wallpapers; queue/playlist drawers right-anchored, above content, body-portal player, normal/full, light/dark, default/custom backgrounds, 640/1280/1920; 11 logos/upload; image/video backgrounds; same Audio/src/seek/queue.');

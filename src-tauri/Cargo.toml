@@ -24,7 +24,11 @@ indexmap = { version = "1", features = ["std"] }
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2"
 lofty = "0.25.4"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "ico", "bmp", "webp"] }
+resvg = { version = "0.45.1", default-features = false }
+quick-xml = "0.42"
+html5ever = "0.39"
+base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 percent-encoding = "2"
 dunce = "1"
@@ -50,7 +54,7 @@ indexmap = { version = "1", features = ["std"] }
 tauri-plugin-global-shortcut = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Foundation", "Media", "Storage", "Storage_Streams", "Win32_System_WinRT", "Win32_Foundation"] }
+windows = { version = "0.62.2", features = ["Foundation", "Media", "Storage", "Storage_Streams", "Win32_System_WinRT", "Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Com"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

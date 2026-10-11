@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { AppEntry } from "../lib/apps";
+import { createPortal } from "react-dom";
+import { AppEntry, normalizeAppTarget } from "../lib/apps";
 import { AppsController } from "../hooks/useApps";
 import { Icon } from "../lib/icons";
 import { Tag } from "./ui";
@@ -13,9 +14,9 @@ export function AppsManagerDialog({ open, applications, showToast, onClose }: {
   const [nApp, setNApp] = useState<Omit<AppEntry, "id">>({ name: "", category: "", target: "", note: "" });
   const [editApp, setEditApp] = useState<AppEntry | null>(null);
   const [iconBusy, setIconBusy] = useState(false);
-  return <>
+  return createPortal(<>
       {open && (
-        <div className="modal-mask show" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+        <div className="modal-mask show">
           <div className="modal" role="dialog" aria-modal="true" aria-label="管理应用">
             <h3>管理应用</h3>
             <div className="apps-manage-list">
@@ -30,11 +31,12 @@ export function AppsManagerDialog({ open, applications, showToast, onClose }: {
                         <input className="input" placeholder="备注（可选）" value={editApp.note ?? ""} onChange={(e) => setEditApp({ ...editApp, note: e.target.value })} />
                       </div>
                       <AppIconPicker key={editApp.id} app={editApp} onBusy={setIconBusy} showToast={showToast}
+                        onAutoChange={(autoIconData,autoIconTarget)=>setEditApp(previous=>previous?{...previous,autoIconData,autoIconTarget}:null)}
                         onChange={iconData => setEditApp(previous => previous ? { ...previous, iconData } : null)} />
                       <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
                         <button className="btn btn-sm btn-primary" disabled={iconBusy} onClick={() => {
-                          if (!editApp.name.trim() || !editApp.target.trim()) { showToast("名称和启动目标不能为空"); return; }
-                          if (applications.update({ ...editApp, name: editApp.name.trim(), category: editApp.category.trim() || "其他", target: editApp.target.trim(), note: (editApp.note ?? "").trim() }) === false) return;
+                          if (!editApp.name.trim() || !normalizeAppTarget(editApp.target)) { showToast("名称和启动目标不能为空"); return; }
+                          if (applications.update({ ...editApp, name: editApp.name.trim(), category: editApp.category.trim() || "其他", target: normalizeAppTarget(editApp.target), note: (editApp.note ?? "").trim() }) === false) return;
                           setEditApp(null); showToast("已保存");
                         }}>保存</button>
                         <button className="btn btn-sm btn-soft" disabled={iconBusy} onClick={() => setEditApp(null)}>取消</button>
@@ -63,10 +65,11 @@ export function AppsManagerDialog({ open, applications, showToast, onClose }: {
               <input className="input" placeholder="网址（https://…）或本地程序路径" value={nApp.target} onChange={(e) => setNApp({ ...nApp, target: e.target.value })} />
               <input className="input" placeholder="备注（可选）" value={nApp.note || ""} onChange={(e) => setNApp({ ...nApp, note: e.target.value })} />
               {!editApp && <AppIconPicker app={{...nApp, id:"new"}} onBusy={setIconBusy} showToast={showToast}
+                onAutoChange={(autoIconData,autoIconTarget)=>setNApp(previous=>({...previous,autoIconData,autoIconTarget}))}
                 onChange={iconData => setNApp(previous => ({...previous, iconData}))} />}
               <button className="btn btn-primary" disabled={iconBusy} onClick={() => {
-                if (!nApp.name.trim() || !nApp.target.trim()) { showToast("请填写应用名称和启动目标"); return; }
-                if (applications.add({ ...nApp, name: nApp.name.trim(), category: nApp.category.trim() || "其他", target: nApp.target.trim(), note: (nApp.note || "").trim() }) === false) return;
+                if (!nApp.name.trim() || !normalizeAppTarget(nApp.target)) { showToast("请填写应用名称和启动目标"); return; }
+                if (applications.add({ ...nApp, name: nApp.name.trim(), category: nApp.category.trim() || "其他", target: normalizeAppTarget(nApp.target), note: (nApp.note || "").trim() }) === false) return;
                 setNApp({ name: "", category: "", target: "", note: "" }); showToast("应用已添加");
               }}><Icon name="plus" size={16} />添加应用</button>
             </div>
@@ -76,5 +79,5 @@ export function AppsManagerDialog({ open, applications, showToast, onClose }: {
           </div>
         </div>
       )}
-  </>;
+  </>, document.body);
 }

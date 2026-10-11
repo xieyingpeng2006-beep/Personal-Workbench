@@ -9,7 +9,7 @@ import { useState } from "react";
 import { applicationIcon, categoryIcon } from "../src/lib/appIcons";
 import { DEFAULT_APPS } from "../src/lib/apps";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => false }));
 const openPlayer = vi.fn();
 let compact = false;
 let mediaListener: (() => void) | undefined;
@@ -133,6 +133,25 @@ it("keeps the pencil editor, custom add/edit/reorder and pinned applications bac
   fireEvent.click(modal.getByRole("button", { name: "完成" }));
   fireEvent.click(mainNav().getByRole("button", { name: "常用应用" })); expect(screen.getByText("自定义工具")).toBeTruthy();
   expect(JSON.parse(localStorage.getItem("wb_apps")!).at(-1)).toMatchObject({ name: "自定义工具", star: true, category: "工具" });
+});
+
+it("keeps the app draft open across pointer exit, outside clicks and drag release until Done", () => {
+  render(<Navigation />);
+  fireEvent.click(mainNav().getByRole("button", { name: "应用" }));
+  fireEvent.click(screen.getByRole("button", { name: "管理应用" }));
+  const dialog = screen.getByRole("dialog", { name: "管理应用" }), mask = dialog.parentElement!;
+  const name = within(dialog).getByPlaceholderText("应用名称");
+  fireEvent.change(name, { target: { value: "WorkBuddy" } });
+  fireEvent.mouseLeave(dialog); fireEvent.pointerLeave(dialog); fireEvent.blur(name);
+  fireEvent.click(mask);
+  fireEvent.mouseDown(name); fireEvent.mouseUp(mask); fireEvent.click(mask);
+  expect(screen.getByRole("dialog", { name: "管理应用" })).toBe(dialog);
+  expect((name as HTMLInputElement).value).toBe("WorkBuddy");
+  fireEvent.change(within(dialog).getByPlaceholderText("网址（https://…）或本地程序路径"), { target: { value: '"D:\\Workbuddy\\WorkBuddy.exe"' } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "添加应用" }));
+  expect(JSON.parse(localStorage.getItem("wb_apps")!).at(-1).target).toBe("D:\\Workbuddy\\WorkBuddy.exe");
+  fireEvent.click(within(dialog).getByRole("button", { name: "完成" }));
+  expect(screen.queryByRole("dialog", { name: "管理应用" })).toBeNull();
 });
 
 it("mutually excludes queue/playlists and restores focus on Escape without touching playback", async () => {

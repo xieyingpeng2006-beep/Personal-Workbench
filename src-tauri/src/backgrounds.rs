@@ -42,6 +42,8 @@ pub struct Entry {
     modified: u64,
     width: u32,
     height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    motion_photo: Option<crate::motion_photo::Clip>,
 }
 #[derive(Deserialize, Serialize)]
 struct Config {
@@ -125,7 +127,7 @@ fn inspect(path: &Path) -> Result<Entry, String> {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let (kind, limit) = match ext.as_str() {
+    let (mut kind, limit) = match ext.as_str() {
         "jpg" | "jpeg" | "png" => (Kind::Image, 25 * 1024 * 1024),
         "gif" => (Kind::Gif, 16 * 1024 * 1024),
         "mp4" => (Kind::Video, 256 * 1024 * 1024),
@@ -138,7 +140,7 @@ fn inspect(path: &Path) -> Result<Entry, String> {
     let read = std::fs::File::open(&path)
         .and_then(|mut f| f.read(&mut header))
         .map_err(|e| e.to_string())?;
-    let (width, height) = match kind {
+    let (mut width, mut height) = match kind {
         Kind::Image => {
             if !(ext == "png" && header.starts_with(b"\x89PNG\r\n\x1a\n")
                 || (ext == "jpg" || ext == "jpeg") && header.starts_with(b"\xff\xd8\xff"))
@@ -163,7 +165,22 @@ fn inspect(path: &Path) -> Result<Entry, String> {
             (0, 0)
         }
     };
-    if kind != Kind::Video {
+    let motion_photo = if ext == "jpg" || ext == "jpeg" {
+        crate::motion_photo::inspect(
+            &mut std::fs::File::open(&path).map_err(|e| e.to_string())?,
+            meta.len(),
+        )?
+    } else {
+        None
+    };
+    if let Some(clip) = &motion_photo {
+        kind = Kind::Video;
+        (width, height) = crate::motion_photo::dimensions(
+            &mut std::fs::File::open(&path).map_err(|e| e.to_string())?,
+            clip,
+        )?;
+    }
+    if kind != Kind::Video || motion_photo.is_some() {
         dimensions(kind, width, height)?;
     }
     let modified = meta
@@ -181,6 +198,7 @@ fn inspect(path: &Path) -> Result<Entry, String> {
         modified,
         width,
         height,
+        motion_photo,
     })
 }
 fn unchanged(entry: &Entry) -> Result<(), String> {
@@ -189,6 +207,7 @@ fn unchanged(entry: &Entry) -> Result<(), String> {
         || current.kind != entry.kind
         || current.bytes != entry.bytes
         || current.modified != entry.modified
+        || current.motion_photo != entry.motion_photo
     {
         return Err("背景文件已改变，请重新选择".into());
     }
@@ -224,7 +243,20 @@ fn grant(
     slot: &str,
     entry: &Entry,
 ) -> Result<String, String> {
-    let path = PathBuf::from(&entry.path);
+    let path = if let Some(clip) = &entry.motion_photo {
+        crate::motion_photo::extract(
+            Path::new(&entry.path),
+            clip,
+            &window
+                .app_handle()
+                .path()
+                .app_cache_dir()
+                .map_err(|e| e.to_string())?
+                .join("background-motion"),
+        )?
+    } else {
+        PathBuf::from(&entry.path)
+    };
     window
         .asset_protocol_scope()
         .allow_file(&path)
@@ -235,7 +267,22 @@ fn grant(
     library
         .grants
         .background(window.label(), slot, Some(path))?;
+    prune_motion_cache(window.app_handle(), library);
     Ok(url)
+}
+fn prune_motion_cache(app: &tauri::AppHandle, library: &LibraryState) {
+    if let Err(error) = try_prune_motion_cache(app, library) {
+        eprintln!("背景视频缓存清理失败：{error}");
+    }
+}
+fn try_prune_motion_cache(app: &tauri::AppHandle, library: &LibraryState) -> Result<(), String> {
+    let directory = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("background-motion");
+    let active = library.grants.background_paths()?;
+    crate::motion_photo::prune(&directory, &active)
 }
 fn resource(
     window: &tauri::WebviewWindow,
@@ -243,7 +290,19 @@ fn resource(
     target: Target,
     entry: Option<Entry>,
 ) -> Option<Resource> {
-    entry.map(|entry| {
+    entry.map(|mut entry| {
+        // Existing JPG preferences predate motion-photo support. Upgrade the
+        // returned resource only when the original file is still unchanged.
+        if entry.kind == Kind::Image && entry.motion_photo.is_none() {
+            if let Ok(current) = inspect(Path::new(&entry.path)) {
+                if current.motion_photo.is_some()
+                    && current.bytes == entry.bytes
+                    && current.modified == entry.modified
+                {
+                    entry = current;
+                }
+            }
+        }
         let result = unchanged(&entry).and_then(|()| grant(window, library, target.slot(), &entry));
         match result {
             Ok(url) => Resource {
@@ -389,7 +448,9 @@ pub async fn backgrounds_reset(
     save(&config_path(&app)?, target, None)?;
     library
         .grants
-        .background(window.label(), target.slot(), None)
+        .background(window.label(), target.slot(), None)?;
+    prune_motion_cache(&app, &library);
+    Ok(())
 }
 #[tauri::command]
 pub async fn backgrounds_discard(
@@ -407,6 +468,7 @@ pub async fn backgrounds_discard(
             .grants
             .background(window.label(), &format!("preview:{token}"), None)?;
         pending.remove(&token);
+        prune_motion_cache(window.app_handle(), &library);
     }
     Ok(())
 }

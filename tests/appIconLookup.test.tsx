@@ -1,0 +1,45 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { AppIconPicker } from "../src/components/AppIconPicker";
+vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),isTauri:()=>true}));
+afterEach(()=>{cleanup();vi.useRealTimers();vi.resetAllMocks();});
+const data="data:image/png;base64,aGVsbG8=";
+const app={id:"new",name:"Example",target:"https://example.com",category:"工具"};
+it("debounces lookup, ignores previous targets and ignores results after closing",async()=>{
+  vi.useFakeTimers();const requests:Array<(data:string)=>void>=[];
+  vi.mocked(invoke).mockImplementation(()=>new Promise(resolve=>requests.push(resolve)));
+  const onAutoChange=vi.fn(),onBusy=vi.fn();
+  const props={onChange:vi.fn(),onAutoChange,onBusy,showToast:vi.fn()};
+  const view=render(<AppIconPicker {...props} app={app}/>);
+  await act(()=>vi.advanceTimersByTimeAsync(500));expect(invoke).toHaveBeenCalledTimes(1);
+  view.rerender(<AppIconPicker {...props} app={{...app,target:"https://other.example.com"}}/>);
+  await act(async()=>requests[0](data));expect(onAutoChange).not.toHaveBeenCalled();
+  await act(()=>vi.advanceTimersByTimeAsync(500));await act(async()=>requests[1](data));
+  expect(onAutoChange).toHaveBeenCalledWith(data,"https://other.example.com");
+  view.rerender(<AppIconPicker {...props} app={{...app,target:"https://last.example.com"}}/>);
+  await act(()=>vi.advanceTimersByTimeAsync(500));view.unmount();await act(async()=>requests[2](data));
+  expect(onAutoChange).toHaveBeenCalledTimes(1);expect(onBusy).toHaveBeenLastCalledWith(false);
+});
+it("keeps uploads and valid cached icons offline, and falls back without blocking on errors",async()=>{
+  const props={onChange:vi.fn(),onAutoChange:vi.fn(),onBusy:vi.fn(),showToast:vi.fn()};
+  const view=render(<AppIconPicker {...props} app={{...app,iconData:data}}/>);
+  await act(async()=>{});expect(invoke).not.toHaveBeenCalled();
+  view.rerender(<AppIconPicker {...props} app={{...app,autoIconData:data,autoIconTarget:app.target}}/>);
+  expect(invoke).not.toHaveBeenCalled();
+  vi.mocked(invoke).mockRejectedValue(Error("offline"));view.rerender(<AppIconPicker {...props} app={app}/>);
+  await screen.findByText(/暂时无法获取图标/);expect(props.onAutoChange).not.toHaveBeenCalled();
+  expect(props.onBusy).toHaveBeenLastCalledWith(false);
+});
+it("normalizes quoted executable paths and retries a failed lookup without editing the target",async()=>{
+  vi.useFakeTimers();
+  const props={onChange:vi.fn(),onAutoChange:vi.fn(),onBusy:vi.fn(),showToast:vi.fn()};
+  vi.mocked(invoke).mockRejectedValueOnce(Error("offline")).mockResolvedValueOnce(data);
+  render(<AppIconPicker {...props} app={{...app,target:'  "D:\\Workbuddy\\WorkBuddy.exe"  '}}/>);
+  await act(()=>vi.advanceTimersByTimeAsync(500));
+  expect(invoke).toHaveBeenLastCalledWith("application_icon",{target:"D:\\Workbuddy\\WorkBuddy.exe"});
+  expect(props.onBusy).toHaveBeenLastCalledWith(false);
+  fireEvent.click(screen.getByRole("button",{name:"重新识别图标"}));
+  await act(()=>vi.advanceTimersByTimeAsync(500));
+  expect(props.onAutoChange).toHaveBeenCalledWith(data,"D:\\Workbuddy\\WorkBuddy.exe");
+});

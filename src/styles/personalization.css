@@ -23,6 +23,8 @@
 .mp-mask:has(> .custom-background-player) > .mp-top { border-radius: 16px; background: var(--card); }
 .mp-mask.mp-pure:has(> .custom-background-player) > .mp-top { background: transparent; }
 .background-help { padding: 0 20px; line-height: 1.7; }
+.background-sound-toggle { display: inline-flex; align-items: center; gap: 7px; margin-top: 8px; cursor: pointer; font-size: 13px; }
+.background-sound-toggle input { accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
 .brand-icon { display: inline-block; object-fit: contain; flex: none; opacity: 1; border-radius: 4px; }
 .brand-icon-kimi { background: #111; padding: 2px; }
 .brand-icon-chatgpt { background: #fff; padding: 1px; }

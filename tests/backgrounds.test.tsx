@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),isTauri:()=>true}));
 const image:BackgroundResource={entry:{path:"C:\\背景\\中文 图片.png",kind:"image",width:640,height:480,bytes:800,modified:1},url:"http://asset.localhost/picture.png",error:null};
 let disk:{app:BackgroundResource|null;player:BackgroundResource|null}, images:HTMLImageElement[];
 beforeEach(()=>{
+  localStorage.clear();
   disk={app:image,player:null};images=[];
   vi.stubGlobal("Image",function(){const el=document.createElement("img");images.push(el);return el;});
   vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(()=>{});
@@ -104,4 +105,36 @@ it("separates static and dynamic budgets and keeps wallpapers unfiltered and out
   disk.player=image;view();await vi.waitFor(()=>expect(document.querySelectorAll(".custom-background")).toHaveLength(2));
   expect(document.querySelector(".custom-background-scrim")).toBeNull();
   for(const surface of document.querySelectorAll(".custom-background")) expect(surface.children).toHaveLength(1);
+});
+
+it("turns background sound off without replacing the moving picture, seeking or loading again",async()=>{
+  disk.app={...image,entry:{...image.entry,kind:"video",motion_photo:{offset:100,length:200}},url:"http://asset.localhost/motion.mp4"};
+  disk.player={...disk.app,url:"http://asset.localhost/player.mp4"};
+  const el=view();await screen.findByRole("switch",{name:"主界面背景声音"});
+  const videos=document.querySelectorAll("video"),video=videos[0];video.currentTime=1.25;
+  expect(video.muted).toBe(true);expect(videos[1].muted).toBe(true);
+  vi.mocked(video.load).mockClear();vi.mocked(video.pause).mockClear();
+  fireEvent.click(screen.getByRole("switch",{name:"主界面背景声音"}));
+  expect(video.muted).toBe(false);expect(videos[1].muted).toBe(true);
+  fireEvent.click(screen.getByRole("switch",{name:"主界面背景声音"}));
+  expect(video.muted).toBe(true);expect(document.querySelector("video")).toBe(video);expect(video.currentTime).toBe(1.25);
+  expect(video.load).not.toHaveBeenCalled();expect(video.pause).not.toHaveBeenCalled();
+  expect(document.querySelector(".custom-background-app")?.getAttribute("data-motion")).toBe("playing");
+  fireEvent.click(screen.getByRole("switch",{name:"播放器背景声音"}));
+  el.unmount();view();await screen.findByRole("switch",{name:"播放器背景声音"});
+  expect((screen.getByRole("switch",{name:"播放器背景声音"}) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole("switch",{name:"主界面背景声音"}) as HTMLInputElement).checked).toBe(false);
+});
+it("keeps sound preferences on storage failure and continues muted if audible autoplay is blocked",async()=>{
+  disk.app={...image,entry:{...image.entry,kind:"video"},url:"http://asset.localhost/motion.mp4"};
+  view();const toggle=await screen.findByRole("switch",{name:"主界面背景声音"});
+  const storage=vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw Error("quota");});
+  fireEvent.click(toggle);expect((toggle as HTMLInputElement).checked).toBe(false);expect(await screen.findByRole("alert")).toHaveProperty("textContent",expect.stringContaining("保存失败"));
+  storage.mockRestore();
+  const video=document.querySelector("video")!;
+  vi.mocked(video.play).mockRejectedValueOnce(new DOMException("blocked","NotAllowedError")).mockResolvedValue();
+  fireEvent.click(toggle);
+  await vi.waitFor(()=>expect((toggle as HTMLInputElement).checked).toBe(false));
+  expect(video.muted).toBe(true);expect(document.querySelector("video")).toBe(video);
+  expect(await screen.findByText(/画面继续静音播放/)).toBeTruthy();
 });

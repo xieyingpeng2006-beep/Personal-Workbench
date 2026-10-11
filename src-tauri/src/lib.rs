@@ -1,10 +1,12 @@
-mod deepseek;
+mod app_icons;
 mod backgrounds;
+mod deepseek;
 mod files;
 mod launcher;
 mod library;
 mod lyrics;
 mod migrations;
+mod motion_photo;
 mod music;
 mod persistence;
 mod playlists;
@@ -45,6 +47,7 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            app_icons::application_icon,
             backgrounds::backgrounds_read,
             backgrounds::backgrounds_pick,
             backgrounds::backgrounds_commit,

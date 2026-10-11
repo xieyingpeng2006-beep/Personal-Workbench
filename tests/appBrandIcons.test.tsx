@@ -22,6 +22,14 @@ it("recognises added common apps and rejects remote or active custom icon source
   for (const value of ["https://example.com/icon.png", "data:image/svg+xml,<svg/>", data.repeat(10000)]) expect(validAppIcon(value)).toBe(false);
   expect(validAppIcon(data)).toBe(true);
 });
+it("uses cached official artwork only for its original target and preserves upload priority",()=>{
+  const app={id:"new",name:"Other",category:"工具",target:"https://example.com",autoIconData:data,autoIconTarget:"https://example.com"};
+  const view=render(<AppBrandIcon app={app}/>);expect(view.container.querySelector("img")?.src).toBe(data);
+  view.rerender(<AppBrandIcon app={{...app,target:"https://different.example.com"}}/>);
+  expect(view.container.querySelector("img")).toBeNull();
+  const uploaded="data:image/png;base64,dXBsb2Fk";
+  view.rerender(<AppBrandIcon app={{...app,iconData:uploaded}}/>);expect(view.container.querySelector("img")?.src).toBe(uploaded);
+});
 function decoder() {
   const img = document.createElement("img");
   vi.stubGlobal("Image", function() { return img; });

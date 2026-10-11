@@ -14,6 +14,16 @@ type Grants = HashMap<(String, String, &'static str), PathBuf>;
 #[derive(Default)]
 pub struct AssetGrants(Mutex<Grants>);
 impl AssetGrants {
+    pub fn background_paths(&self) -> Result<Vec<PathBuf>, String> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| "背景授权状态不可用")?
+            .iter()
+            .filter(|((_, _, kind), _)| *kind == "background")
+            .map(|(_, path)| path.clone())
+            .collect())
+    }
     pub fn allow(&self, window: &str, id: &str, path: PathBuf) -> Result<(), String> {
         self.allow_kind(window, id, "audio", path)
     }
