@@ -10,7 +10,7 @@ class AudioStub extends EventTarget {
 }
 const song=(id:string,source="qqmusic"):Song=>({id,source,name:id,artist:"test",album:"",pic:"",durationMs:120000});
 beforeEach(()=>{vi.resetModules();vi.resetAllMocks();vi.stubGlobal("Audio",AudioStub);
-  vi.mocked(invoke).mockImplementation((command,args)=>Promise.resolve(command==="music_play_url" ? `http://127.0.0.1:32100/media/${args?.mediaSessionId}` : command==="has_music_cookie" ? false : ""));
+  vi.mocked(invoke).mockImplementation((command,args)=>Promise.resolve(command==="music_play_url" ? `http://127.0.0.1:32100/media/${args?.mediaSessionId}` : command==="music_account_status" ? {status:"unconfigured"} : ""));
 });
 afterEach(async()=>{cleanup();(await import("../src/lib/player")).player.dispose();vi.unstubAllGlobals();});
 

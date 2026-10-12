@@ -1,0 +1,65 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import type { AccountStatus } from "../src/lib/music/types";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+let statuses: Record<string,AccountStatus>;
+beforeEach(()=>{
+  vi.resetModules(); vi.resetAllMocks();
+  statuses={netease:{status:"unconfigured"},kugou:{status:"unconfigured"},qqmusic:{status:"unconfigured"}};
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    const platform=String(args?.platform);
+    if(command==="music_account_status") return statuses[platform];
+    if(command==="set_music_cookie") { statuses[platform]={status:args?.cookie ? "verifying" : "unconfigured",configured:!!args?.cookie};return; }
+    if(command==="music_verify_account") { statuses[platform]={status:"verifying",configured:true};return; }
+  });
+});
+afterEach(()=>{cleanup();vi.useRealTimers();});
+async function mount() {
+  const {useMusicAccounts}=await import("../src/hooks/useMusicAccounts");
+  const {MusicAccounts}=await import("../src/components/music/MusicAccounts");
+  const {useState}=await import("react");
+  const toast=vi.fn();
+  function Harness(){
+    const accounts=useMusicAccounts(true,toast),[inputs,setInputs]=useState({netease:"",kugou:"",qqmusic:""});
+    return <>{accounts.error&&<div role="alert">{accounts.error}</div>}<MusicAccounts {...accounts} inputs={inputs}
+      onInput={(platform,value)=>setInputs(old=>({...old,[platform]:value}))}
+      onSave={(platform,clear)=>{void accounts.save(platform,inputs[platform],clear);}}
+      onVerify={platform=>{void accounts.verify(platform);}} /></>;
+  }
+  const view=render(<Harness/>);await act(async()=>{});return {toast,...view};
+}
+it.each(["网易云","酷狗","QQ音乐"])("%s saves malformed nonempty credentials before verification, retains input and fails gently",async(label)=>{
+  vi.useFakeTimers();const {toast}=await mount();
+  const row=within(screen.getByLabelText(`${label}账号`));
+  fireEvent.change(row.getByDisplayValue(""),{target:{value:"tracking=one; token=old; token=new"}});
+  await act(async()=>{fireEvent.click(row.getByText("保存"));});
+  expect(invoke).toHaveBeenCalledWith("set_music_cookie",expect.objectContaining({cookie:"tracking=one; token=old; token=new"}));
+  expect(row.getByText("验证中…")).toBeTruthy();expect((row.getByText("保存") as HTMLButtonElement).disabled).toBe(true);
+  const platform=label==="网易云"?"netease":label==="酷狗"?"kugou":"qqmusic";
+  statuses[platform]={status:"unverified",configured:true,failure_code:"NOT_LOGGED_IN"};
+  await act(async()=>{await vi.advanceTimersByTimeAsync(800);});
+  expect(row.getByText("已保存/未验证")).toBeTruthy();expect(screen.queryByRole("alert")).toBeNull();
+  expect((row.getByPlaceholderText(label==="网易云"?"网页版 Cookie 里的 MUSIC_U 值":label==="酷狗"?"酷狗网页版 Cookie（可选，提升直链成功率）":"QQ音乐完整 Cookie（uin / qqmusic_key）") as HTMLInputElement).value).toContain("token=new");
+  expect(toast).toHaveBeenCalledWith("账号已保存，但暂无法在线验证（可能受网络或风控影响）");
+});
+it("background success and explicit revalidation update the green tag without saving again",async()=>{
+  vi.useFakeTimers();statuses.qqmusic={status:"unverified",configured:true};await mount();
+  const row=within(screen.getByLabelText("QQ音乐账号"));
+  await act(async()=>{fireEvent.click(row.getByText("重新验证"));});
+  expect(row.getByText("验证中…")).toBeTruthy();statuses.qqmusic={status:"verified",configured:true};
+  await act(async()=>{await vi.advanceTimersByTimeAsync(800);});
+  expect(row.getByText("已验证 · 账号有效").classList.contains("on")).toBe(true);
+  expect(vi.mocked(invoke).mock.calls.filter(([name])=>name==="set_music_cookie")).toHaveLength(0);
+});
+it("a real storage failure keeps the previous verified state and input",async()=>{
+  statuses.netease={status:"verified",configured:true};await mount();const row=within(screen.getByLabelText("网易云账号"));
+  fireEvent.change(row.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值"),{target:{value:"new"}});
+  vi.mocked(invoke).mockRejectedValueOnce("[storage] disk full");
+  await act(async()=>{fireEvent.click(row.getByText("保存"));});
+  expect(row.getByText("已验证 · 账号有效")).toBeTruthy();expect(screen.getByRole("alert").textContent).toContain("disk full");
+});
+it("unmount stops account polling without cancelling an already committed credential write",async()=>{
+  vi.useFakeTimers();const {unmount}=await mount();const count=vi.mocked(invoke).mock.calls.length;unmount();
+  await vi.advanceTimersByTimeAsync(2000);expect(invoke).toHaveBeenCalledTimes(count);
+});

@@ -1,5 +1,8 @@
 use tauri::Manager;
+#[cfg(test)]
 static COOKIE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) mod store;
+pub use store::AccountTasks;
 pub(super) fn cookie_file(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(app
         .path()
@@ -30,18 +33,15 @@ pub(super) fn read_cookie_map(app: &tauri::AppHandle) -> Result<serde_json::Valu
     parse_cookie_map(&raw)
 }
 
-pub(super) fn read_cookie(
+pub(super) async fn read_cookie(
     app: &tauri::AppHandle,
     platform: &str,
 ) -> Result<Option<String>, String> {
-    let map = read_cookie_map(app)?;
-    let Some(value) = map[platform]
-        .as_str()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    else {
+    let value = store::read(app, platform).await?;
+    let value = value.trim();
+    if value.is_empty() {
         return Ok(None);
-    };
+    }
     Ok(Some(if platform != "netease" || value.contains('=') {
         value.to_string()
     } else {
@@ -54,19 +54,7 @@ pub(super) async fn set_music_cookie_impl(
     platform: String,
     cookie: String,
 ) -> Result<(), String> {
-    let path = cookie_file(&app)?;
-    let is_qqmusic = platform == "qqmusic";
-    let is_kugou = platform == "kugou";
-    save_cookie_with(&path, &platform, &cookie, |candidate| async move {
-        if is_qqmusic {
-            super::qqmusic::validate_account_cookie(&candidate).await
-        } else if is_kugou {
-            super::kugou::validate_account_cookie(&candidate).await
-        } else {
-            super::netease::validate_account_cookie(&candidate).await
-        }
-    })
-    .await
+    store::save(&app, &platform, &cookie).await
 }
 
 fn invalid_cookie() -> String {
@@ -134,6 +122,8 @@ fn candidate_cookie(platform: &str, cookie: &str) -> Result<String, String> {
     Ok(cookie.into())
 }
 
+// Historical strict-validator fixtures remain covered; production saving is unconditional SQLite.
+#[cfg(test)]
 async fn save_cookie_with<F, Fut>(
     path: &std::path::Path,
     platform: &str,
@@ -152,6 +142,7 @@ where
     commit_cookie(path, platform, &candidate).map_err(|error| format!("[storage] {error}"))
 }
 
+#[cfg(test)]
 fn commit_cookie(path: &std::path::Path, platform: &str, cookie: &str) -> Result<(), String> {
     let _guard = COOKIE_WRITE.lock().map_err(|_| "账号配置状态不可用")?;
     if let Some(dir) = path.parent() {
@@ -168,11 +159,11 @@ fn commit_cookie(path: &std::path::Path, platform: &str, cookie: &str) -> Result
     )
 }
 
-pub(super) fn has_music_cookie_impl(
+pub(super) async fn has_music_cookie_impl(
     app: tauri::AppHandle,
     platform: String,
 ) -> Result<bool, String> {
-    Ok(read_cookie(&app, &platform)?.is_some())
+    Ok(read_cookie(&app, &platform).await?.is_some())
 }
 
 #[cfg(test)]

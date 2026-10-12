@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { fromSong } from "../bridge";
 import { assertCurrent, musicInvoke } from "../context";
 import { MusicError, musicError } from "../errors";
-import type { MusicSourceAdapter, Song, SourceId, TrackRef } from "../types";
+import type { AccountStatus, MusicSourceAdapter, Song, SourceId, TrackRef } from "../types";
 
 export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapter {
   const saveAccount = async (cookie: string) => {
@@ -50,9 +50,10 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
     async accountStatus(ctx) {
       if (ctx) assertCurrent(ctx);
       try {
-        const configured = await invoke<boolean>("has_music_cookie", { platform: id });
+        const value = await invoke<AccountStatus>("music_account_status", { platform: id });
         if (ctx) assertCurrent(ctx);
-        return { status: configured ? "configured" : "unconfigured" };
+        if (!value || !["unconfigured", "unverified", "verifying", "verified"].includes(value.status)) throw new MusicError("invalid_response", "账号状态格式异常");
+        return value;
       } catch (error) {
         if (ctx) assertCurrent(ctx);
         throw musicError(error, "storage");

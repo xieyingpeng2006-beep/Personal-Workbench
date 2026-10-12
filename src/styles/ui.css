@@ -100,6 +100,14 @@ button:disabled { cursor:not-allowed; opacity:.5; }
 .mp-cookie { flex-wrap:wrap; }
 .mp-cookie-row { flex-wrap:wrap; min-width:0; }
 .mp-cookie-row input { min-width:100px; }
+.mp-plat-tag.account-unverified, .mp-plat-tag.account-configured { background:rgba(232,174,58,.14); color:#dcb661; border:1px solid rgba(232,174,58,.4); }
+.mp-plat-tag.account-unconfigured { color:var(--text-3); }
+.mp-plat-tag.account-verifying { color:var(--text-2); display:inline-flex; align-items:center; gap:5px; }
+.mp-account-spinner { width:10px; height:10px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:whale-spin .8s linear infinite; }
+.mp-account-hint { margin-top:8px; font-size:11px; color:var(--text-3); }
+[data-theme="light"] .mp-plat-tag.account-unverified, [data-theme="light"] .mp-plat-tag.account-configured { color:#805400; }
+[data-theme="light"] .mp-plat-tag.account-verified { color:#236b3d; }
+@media(prefers-reduced-motion:reduce) { .mp-account-spinner { animation:none; } }
 
 /* The player owns one viewport; its scroll area and drawer stop above measured controls. */
 html:has(.mp-mask:not(.hidden)), body:has(.mp-mask:not(.hidden)) { overflow:hidden; overscroll-behavior:none; }

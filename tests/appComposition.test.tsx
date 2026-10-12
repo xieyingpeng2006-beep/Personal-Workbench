@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 
 const mocks = vi.hoisted(() => ({ createRecord: vi.fn(), updateRecord: vi.fn(), showToast: vi.fn(), toast: null as { msg: string } | null }));
 const state: AppState = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => false) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async (command: string) => command === "music_account_status" ? {status:"unconfigured"} : false) }));
 vi.mock("@tauri-apps/plugin-notification", () => ({ isPermissionGranted: vi.fn(async () => false), requestPermission: vi.fn(async () => "denied"), sendNotification: vi.fn() }));
 vi.mock("../src/hooks/useAppState", () => ({ useAppState: () => ({ state, toast: mocks.toast, showToast: mocks.showToast, createRecord: mocks.createRecord, updateRecord: mocks.updateRecord }) }));
 vi.mock("../src/components/views/TodayView", () => ({ TodayView: () => <div>今日内容</div> }));
@@ -103,7 +103,7 @@ it.each([false,true])("account errors reach the App Toast above the portalled pl
   await act(async()=>{fireEvent.click(screen.getAllByText("保存")[0]);});
   expect(input.value).toBe("123456"); expect(mocks.showToast).toHaveBeenCalledWith("账号保存失败：Cookie 无效，请检查账号凭证");
   mocks.toast={msg:mocks.showToast.mock.calls.at(-1)![0]}; rerender(<App />);
-  const toast=screen.getByRole("status"); expect(toast.parentElement).toBe(document.body);
+  const toast=screen.getAllByRole("status").find(node=>node.textContent===mocks.toast?.msg)!; expect(toast.parentElement).toBe(document.body);
   const style=document.createElement("style"); style.textContent=readFileSync("src/App.css","utf8"); document.head.appendChild(style);
   try {
     expect(Number(getComputedStyle(toast).zIndex)).toBeGreaterThan(Number(getComputedStyle(document.querySelector(".mp-mask")!).zIndex));

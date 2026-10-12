@@ -467,7 +467,7 @@ pub(super) async fn open(
 ) -> Result<String, String> {
     use tauri::Manager;
     app.state::<MediaSessions>()
-        .create(owner, id, source, url, read_cookie(app, source)?)
+        .create(owner, id, source, url, read_cookie(app, source).await?)
         .await
 }
 #[tauri::command]

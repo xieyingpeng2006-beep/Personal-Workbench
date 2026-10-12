@@ -151,7 +151,7 @@ where
 
 pub(super) async fn kugou_play_url(app: &tauri::AppHandle, hash: &str) -> Result<String, String> {
     validate_hash(hash)?;
-    let cookie = read_cookie(app, "kugou")?;
+    let cookie = read_cookie(app, "kugou").await?;
     let client = mclient()?;
     // TODO: 酷狗高级API待后续更新。旧签名/接口仅作尽力解析，失败继续友好降级。
     let key = format!("{:x}", md5::compute(format!("{}kgcloudv2", hash)));

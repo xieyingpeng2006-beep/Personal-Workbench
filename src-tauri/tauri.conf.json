@@ -28,6 +28,9 @@
       }
     }
   },
+  "plugins": {
+    "sql": { "preload": ["sqlite:workbench.db"] }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],

@@ -175,7 +175,7 @@ it("mutually excludes queue/playlists and restores focus on Escape without touch
 
 it("a closed playlist drawer cannot play from a late playlist-track response", async () => {
   let resolve!: (value: unknown) => void;
-  vi.mocked(invoke).mockImplementation(name => name === "has_music_cookie" ? Promise.resolve(true)
+  vi.mocked(invoke).mockImplementation(name => name === "music_account_status" ? Promise.resolve({status:"unverified"})
     : name === "music_my_playlists" ? Promise.resolve([{ id: "remote", name: "远端歌单", trackCount: 1 }])
     : name === "music_playlist_songs" ? new Promise(yes => { resolve = yes; }) : Promise.resolve(false));
   const { MusicPlayer } = await import("../src/components/MusicPlayer"), { player } = await import("../src/lib/player");

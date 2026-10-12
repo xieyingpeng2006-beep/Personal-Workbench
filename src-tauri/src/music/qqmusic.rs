@@ -11,8 +11,9 @@ use std::{future::Future, time::Duration};
 
 const TOTAL_BUDGET: Duration = Duration::from_secs(5);
 
-fn credentials(app: &tauri::AppHandle) -> Result<Option<Credentials>, String> {
+async fn credentials(app: &tauri::AppHandle) -> Result<Option<Credentials>, String> {
     read_cookie(app, "qqmusic")
+        .await
         .map_err(|_| response::error("storage", "账号配置读取失败，请检查配置文件"))?
         .map(|cookie| Credentials::parse(&cookie))
         .transpose()
@@ -53,7 +54,7 @@ pub(super) async fn search(
             "请输入1–256字的搜索关键词",
         ));
     }
-    let credentials = credentials(app)?;
+    let credentials = credentials(app).await?;
     budget(Operation::Search, async {
         let params = serde_json::json!({"query":keyword,"page_num":1,"num_per_page":30,"search_type":0,
             "remoteplace":"yqq.yqq.yqq","searchid":(uuid::Uuid::new_v4().as_u128() % 10_000_000_000_000_000u128).to_string()});
@@ -112,7 +113,7 @@ where
 
 pub(super) async fn lyric(app: &tauri::AppHandle, mid: &str) -> Result<String, String> {
     response::input_mid(mid)?;
-    let credentials = credentials(app)?;
+    let credentials = credentials(app).await?;
     budget(Operation::Lyric, async {
         let params = serde_json::json!({"songMid":mid});
         let data = request::call(
@@ -129,7 +130,7 @@ pub(super) async fn lyric(app: &tauri::AppHandle, mid: &str) -> Result<String, S
 
 pub(super) async fn play_url(app: &tauri::AppHandle, mid: &str) -> Result<String, String> {
     response::input_mid(mid)?;
-    let credentials = credentials(app)?;
+    let credentials = credentials(app).await?;
     budget(Operation::Vkey, async {
         let params = serde_json::json!({
             "guid":(uuid::Uuid::new_v4().as_u128() % 10_000_000_000u128).to_string(),

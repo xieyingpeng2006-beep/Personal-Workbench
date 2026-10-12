@@ -1,4 +1,4 @@
-mod account;
+pub(crate) mod account;
 mod failure;
 mod http;
 mod kugou;
@@ -35,8 +35,8 @@ pub async fn set_music_cookie(
         .map_err(failure::public)
 }
 #[tauri::command]
-pub fn has_music_cookie(app: tauri::AppHandle, platform: String) -> Result<bool, String> {
-    account::has_music_cookie_impl(app, platform)
+pub async fn has_music_cookie(app: tauri::AppHandle, platform: String) -> Result<bool, String> {
+    account::has_music_cookie_impl(app, platform).await
 }
 async fn music_search_impl(
     app: tauri::AppHandle,

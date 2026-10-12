@@ -28,6 +28,7 @@ try {
         throw '[unavailable] 该歌曲暂无版权/需VIP，或解析失败';
       }
       if (command === 'music_lyric') return '[00:00]歌词';
+      if (command === 'music_account_status') return { status: 'unconfigured', configured: false };
       if (command === 'default_task_file') return '';
       return false;
     }};

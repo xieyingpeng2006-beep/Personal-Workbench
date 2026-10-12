@@ -127,8 +127,8 @@ it("rejects old account URL results even for consumers without a player", async 
 
 it("distinguishes configured credentials from verified login and maps playlists", async () => {
   const service = new MusicService();
-  vi.mocked(invoke).mockResolvedValue(true);
-  expect(await service.accountStatus("netease")).toEqual({ status: "configured" });
+  vi.mocked(invoke).mockResolvedValue({ status: "unverified" });
+  expect(await service.accountStatus("netease")).toEqual({ status: "unverified" });
   vi.mocked(invoke).mockResolvedValue([{ id: 12, name: "歌单", trackCount: 2 }]);
   expect(await service.playlists("netease", context())).toEqual([{ id: "12", name: "歌单", trackCount: 2 }]);
   vi.mocked(invoke).mockResolvedValue([{ source: "netease", id: "1", name: "歌曲", artist: "作者", duration_ms: 100 }]);
@@ -161,33 +161,33 @@ it.each(["auth_required", "permission", "service", "network", "timeout", "invali
   });
 
 it("discards account status after cancellation without cancelling a disk read IPC", async () => {
-  const pending = deferred<boolean>(), ctx = context();
+  const pending = deferred<{ status: "unverified" }>(), ctx = context();
   vi.mocked(invoke).mockReturnValue(pending.promise);
   const task = new MusicService().accountStatus("netease", ctx);
-  ctx.scope.cancel(); pending.resolve(true);
+  ctx.scope.cancel(); pending.resolve({ status: "unverified" });
   await expect(task).rejects.toBeInstanceOf(RequestCancelled);
   expect(invoke).toHaveBeenCalledOnce();
-  expect(invoke).toHaveBeenCalledWith("has_music_cookie", { platform: "netease" });
+  expect(invoke).toHaveBeenCalledWith("music_account_status", { platform: "netease" });
 });
 
 it("filters stale account reads per platform after successful commits", async () => {
-  const old = deferred<boolean>(), other = deferred<boolean>(), service = new MusicService();
-  vi.mocked(invoke).mockImplementation((name, args) => name === "has_music_cookie"
+  const old = deferred<{ status: "unverified" }>(), other = deferred<{ status: "unverified" }>(), service = new MusicService();
+  vi.mocked(invoke).mockImplementation((name, args) => name === "music_account_status"
     ? args?.platform === "netease" ? old.promise : other.promise : Promise.resolve());
   const first = service.accountStatus("netease"), second = service.accountStatus("kugou");
   await service.clearAccount("netease");
-  old.resolve(true); other.resolve(true);
+  old.resolve({ status: "unverified" }); other.resolve({ status: "unverified" });
   await expect(first).rejects.toBeInstanceOf(RequestCancelled);
-  expect(await second).toEqual({ status: "configured" });
+  expect(await second).toEqual({ status: "unverified" });
 });
 
 it("does not invalidate account reads when credential commit fails", async () => {
-  const old = deferred<boolean>(), service = new MusicService();
-  vi.mocked(invoke).mockImplementation(name => name === "has_music_cookie" ? old.promise : Promise.reject("disk full"));
+  const old = deferred<{ status: "unverified" }>(), service = new MusicService();
+  vi.mocked(invoke).mockImplementation(name => name === "music_account_status" ? old.promise : Promise.reject("disk full"));
   const task = service.accountStatus("netease");
   await expect(service.clearAccount("netease")).rejects.toMatchObject({ kind: "storage" });
-  old.resolve(true);
-  expect(await task).toEqual({ status: "configured" });
+  old.resolve({ status: "unverified" });
+  expect(await task).toEqual({ status: "unverified" });
 });
 
 it("discards old-account playlist results after credentials change", async () => {

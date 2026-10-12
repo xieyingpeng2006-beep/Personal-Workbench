@@ -270,6 +270,17 @@ INSERT INTO qqmusic_v13_guard SELECT 0 FROM pragma_foreign_key_check;
 DROP TABLE qqmusic_v13_guard;
 "#;
 
+pub(crate) const MIGRATION_V14: &str = r#"
+CREATE TABLE music_accounts (
+    platform TEXT PRIMARY KEY CHECK(platform IN ('netease','kugou','qqmusic')),
+    cookie TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'unverified' CHECK(status IN ('unverified','verified')),
+    revision TEXT NOT NULL,
+    checked_at INTEGER,
+    failure_code TEXT
+);
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -348,6 +359,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 13,
             description: "add_qqmusic_source_constraints",
             sql: MIGRATION_V13,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 14,
+            description: "persist_music_account_verification",
+            sql: MIGRATION_V14,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]

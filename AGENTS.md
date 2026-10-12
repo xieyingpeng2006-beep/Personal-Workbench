@@ -11,6 +11,8 @@
 
 ## 零、当前全部已完成功能与阶段状态
 
+> **账号保存新契约（2026-10-12）：用户明确要求非空Cookie先写SQLite/V14为unverified，独立后台验证不得阻止保存。四状态标记、温和失败Toast、酷狗最后有效重复字段、music_account_status及重验IPC已实现。325前端/194 Rust、构建/严格Clippy通过，tauri dev保留待人工验收。以第四十七节和PROJECT_SUMMARY.md7.38为准，覆盖所有历史“验证成功才允许保存”描述。**
+
 > **官方通道/媒体会话第一阶段（2026-10-12）已实现并待人工验收：QQ官方候选搜索、酷狗歌词/搜索超时修复、三源严格账号输入与分类、Rust loopback流代理。319前端/188 Rust常规测试、前后端构建、严格Clippy及真实Edge代理播放/seek通过。最新续接见第四十六节、PROJECT_SUMMARY.md7.37、docs/OFFICIAL_MEDIA_PHASE1.md。三平台真实VIP/匿名免费直链未验收，不进入LX阶段。**
 
 P0/P1 一致性与生命周期、P2 模块拆分及发布门禁已完成；P3 适配层/曲库已完成并验收；P4.1–P4.4 系统/音乐/布局成果已纳入当前版本；**P4.5 已完成、全部人工验收通过**。本表覆盖整个项目，历史章节记录各阶段当时状态，不是新的实施授权或待办清单。
@@ -28,7 +30,7 @@ P0/P1 一致性与生命周期、P2 模块拆分及发布门禁已完成；P3 �
 | Windows系统 | 托盘显示/隐藏/退出/播放控制、全局媒体键、普通键盘焦点规则、SMTC歌曲/封面/控制桥接和降级；保持前端播放器为唯一播放权威。 |
 | 全局UI | 六入口/双轨悬浮岛/三级应用/折叠与居中响应式、全局及播放器胶囊、普通/全屏黑胶/唱针/封面骨架、舞台测量避让、顶层Portal右侧歌单/队列抽屉。 |
 | P4.5视觉 | 限侧栏/胶囊的SVG折射/RGB液态玻璃、原通透染色/高光/阴影、文字图标对比度；主界面/播放器独立JPG/PNG/GIF/MP4背景、路径配置/选择token/受控授权/暂停清理；透明歌词；11品牌图标/分类回退/上传恢复；移除DEV入口与最终文字细节修复。 |
-| 工程与发布 | 迁移追加至V13且保留V1–V12原SQL、两个lockfiles、319前端/188Rust回归、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
+| 工程与发布 | 迁移追加至V14且保留V1–V13原SQL、两个lockfiles、325前端/194Rust回归、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
 
 详细功能/限制在 PROJECT_SUMMARY.md 1.1–1.2，最终发布状态在 7.32。PROJECT_SUMMARY.md 与本文件的父目录副本和仓库副本须同步；仓库副本纳入 Git，避免只修改仓库外文档而未保存交接成果。
 
@@ -100,7 +102,7 @@ src-tauri/（Rust 后端）
 ## 三、关键约定
 
 1. **数据持久化**：业务数据走 SQLite（表结构在 `migrations.rs` 的 `MIGRATION` SQL）；轻量偏好走 `localStorage`（`wb_*` 前缀）。
-2. **密钥/账号**：DeepSeek Key 存 `{app_config_dir}/deepseek.key`；音乐 cookie 存 `{app_config_dir}/music.cookie`（JSON `{netease,kugou,qqmusic}`）。**不要硬编码**。
+2. **密钥/账号**：DeepSeek Key 存 `{app_config_dir}/deepseek.key`；音乐凭证与验证状态存SQLite的music_accounts（V14），旧music.cookie仅兼容导入，保留原文件。非空先保存为unverified，独立验证不得阻断落盘，详见第四十七节。**不要硬编码或记录凭证**。
 3. **新增 Agent 工具**：在 `lib/tools.ts` 定义 + `AgentView.tsx` 接入；后端逻辑在 `deepseek.rs`。
 4. **新增音乐源**：在 `music.rs` 加 `xxx_search/play/lyric` 并注册命令，前端 `MusicPlayer.tsx` 加 tab 和 `Song.source` 分支。
 5. **IPC 命令注册**：Rust 端 `#[tauri::command]` 函数需在 `lib.rs` 的 `invoke_handler` 里显式列出。
@@ -538,3 +540,12 @@ src-tauri/（Rust 后端）
 - 稳定错误码兼容旧kind，空URL不猜VIP/版权；账号提交按源失效，pending按存储source清理，保留本地解析/歌词和单Audio/HMR/暂停意图。原酷狗到网易云回退保留，未引入LX。
 - 保留312/175并新增7/13，319前端/188 Rust常规测试（另6个按需专项）及构建/严格Clippy通过；生成10秒WAV经真实Rust代理与独立Edge播放、暂停、seek7秒、继续播放专项通过。四源浏览器亮暗/400–1600/HMR和真实原生只读搜索/歌词检查通过，同Audio/src/队列/暂停状态保持。
 - 抽测的三平台真实直链仍不可用并明确分类，不能宣称VIP/匿名免费歌曲已端到端验收。npm run tauri dev保留且响应正常，CDP仅本机临时参数；不修改用户账号/曲库/队列/背景，不自动提交或重打安装包。等待用户人工验收确认后才进入LX引擎阶段，两份AGENTS/SUMMARY同步。
+
+## 四十七、账号先保存与独立验证（2026-10-12，待人工验收）
+
+- 用户明确覆盖此前严格准入契约：任何非空Cookie先存本地SQLite为unverified，格式/重复字段/风控/网络失败不得阻断保存。保存成功保留面板及输入，失败验证只提示“账号已保存，但暂无法在线验证（可能受网络或风控影响）”；真实数据库错误仍失败，不伪报保存成功。
+- 修改前ae42a8b620ebe36490cf3aaaf05c5a3766b214b8完整bundle/根文档/SQLite一致性备份在`.codex-checkpoints/account-save-unverified-20261012/`。仅追加V14 music_accounts，V1–V13 SQL不变，复用SQL插件池并预加载原DB。旧music.cookie首次按平台导入为未验证并保留，SQLite已有行优先，清除写空行防复活；新的生产保存不再写旧文件。
+- 新music_account_status返回四态/配置/版本/验证时间/失败码，不返回Cookie；music_verify_account独立重验。后台有限时任务复用HTTP，按平台管理/取消；保存、清除、重验更新UUID，结果CAS隔离。verifying由运行任务派生，重启不会一直加载。旧严格保存/文件工具测试仅作历史验证器覆盖，不得重新调用其阻断流程作为生产保存。
+- useMusicAccounts/MusicAccounts显示灰色未配置、加载验证中并禁用按钮、绿色已验证账号有效、黄色已保存/未验证；自动刷新和重验，面板外不持续轮询，卸载/迟到结果有清理。酷狗同名字段保留最后有效值，空或无效重复项不覆盖有效值。凭证变更按源失效URL，单Audio/已有缓冲/本地歌词及解析不变。
+- 旧319/188回归保留，按用户新语义更新相关断言并新增6/6，当前325前端/194 Rust常规测试（另6个按需专项）及构建/严格Clippy通过。真实SQLite异常输入/成功失败/版本隔离/清除/迁移重开与UI四态/Toast/输入保留均覆盖；Edge隔离三平台流程和亮暗截图通过且已查看。
+- npm run tauri dev重新启动并保留可见/响应正常窗口；原生只读IPC状态可读，V14迁移成功，DB integrity/FK及原业务表与检查点一致。未自动修改真实凭证或触发真实账号验证，等待用户输入三平台Cookie人工验收。未进入LX、未提交/打包；详见PROJECT_SUMMARY.md7.38及docs/MUSIC_ACCOUNT_SAVE.md，父目录/仓库文档同步。

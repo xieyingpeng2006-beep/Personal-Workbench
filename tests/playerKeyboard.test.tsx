@@ -41,7 +41,7 @@ const song = (id: string): Song => ({ id, source: "local", name: id, artist: "",
 beforeEach(() => {
   vi.resetModules(); vi.resetAllMocks(); localStorage.clear(); keyboards = [];
   AudioStub.instances = []; vi.stubGlobal("Audio", AudioStub);
-  vi.mocked(invoke).mockImplementation(async name => name === "has_music_cookie" ? false : name === "library_list" ? { roots: [], tracks: [] } : "");
+  vi.mocked(invoke).mockImplementation(async name => name === "music_account_status" ? {status:"unconfigured"} : name === "library_list" ? { roots: [], tracks: [] } : "");
 });
 afterEach(async () => {
   cleanup(); keyboards.forEach(keyboard => keyboard.dispose());

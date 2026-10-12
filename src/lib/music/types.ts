@@ -23,7 +23,10 @@ export interface PlaybackResource {
 export interface SearchPage { items: Track[]; nextCursor?: string }
 export type LyricResult = ({ status: "available"; lrc: string } | { status: "none" | "unsupported"; lrc: "" })
   & { notice?: string; retryAt?: number };
-export interface AccountStatus { status: "unconfigured" | "configured" | "verified" | "expired" | "unsupported" }
+export interface AccountStatus {
+  status: "unconfigured" | "configured" | "verifying" | "unverified" | "verified" | "expired" | "unsupported";
+  configured?: boolean; platform?: SourceId; revision?: string; checked_at?: number | null; failure_code?: string | null;
+}
 export type Capability = "supported" | "best_effort" | "unsupported";
 export interface RequestContext { operationId: string; signal: AbortSignal; scope: RequestScope }
 export interface Playlist { id: string; name: string; trackCount: number; coverImgUrl?: string }

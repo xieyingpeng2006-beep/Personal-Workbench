@@ -10,13 +10,11 @@ impl Credentials {
         let mut values = HashMap::new();
         for pair in cookie.split(';').map(str::trim) {
             if let Some((key, value)) = pair.split_once('=') {
-                if values.insert(key.to_string(), value.to_string()).is_some() {
-                    return Err("[auth_required] 酷狗 Cookie 包含重复字段".into());
-                }
+                insert_valid(&mut values, key, value);
                 if key == "KuGoo" {
                     for part in value.split('&') {
                         if let Some((key, value)) = part.split_once('=') {
-                            values.insert(key.into(), value.into());
+                            insert_valid(&mut values, key, value);
                         }
                     }
                 }
@@ -52,6 +50,21 @@ impl Credentials {
             app,
             time,
         })
+    }
+}
+fn insert_valid(values: &mut HashMap<String, String>, key: &str, value: &str) {
+    let value = value.trim();
+    let valid = !value.is_empty()
+        && match key {
+            "t" | "token" => value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.%+/=".contains(&b)),
+            "KugooID" | "userid" => value.parse::<u64>().is_ok_and(|id| id > 0),
+            "a_id" | "ct" => value.parse::<u64>().is_ok(),
+            _ => true,
+        };
+    if valid {
+        values.insert(key.into(), value.into());
     }
 }
 pub(super) fn identity(text: &str, expected: &str) -> Result<(), String> {
@@ -127,6 +140,15 @@ pub(super) async fn verify(cookie: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_fields_keep_last_valid_value_including_nested_cookie() {
+        let parsed =
+            Credentials::parse("userid=123; token=first; token=second; token=; token=bad value")
+                .unwrap();
+        assert_eq!(parsed.token, "second");
+        let parsed = Credentials::parse("KuGoo=KugooID=123&t=one&t=two&ct=0").unwrap();
+        assert_eq!(parsed.token, "two");
+    }
     #[test]
     fn full_cookie_parses_both_token_forms_but_tracking_never_authenticates() {
         assert!(Credentials::parse("tracking=test").is_err());

@@ -43,6 +43,7 @@ pub fn run() {
         })
         .manage(requests::Requests::default())
         .manage(music::media_session::MediaSessions::default())
+        .manage(music::account::AccountTasks::default())
         .manage(library::ScanTasks::default())
         .manage(library::LibraryState::default())
         .manage(backgrounds::BackgroundState::default())
@@ -117,6 +118,8 @@ pub fn run() {
             music::music_lyric,
             music::set_music_cookie,
             music::has_music_cookie,
+            music::account::store::music_account_status,
+            music::account::store::music_verify_account,
             music::music_my_playlists,
             music::music_playlist_songs
         ])

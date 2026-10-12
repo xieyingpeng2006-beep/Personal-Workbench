@@ -107,8 +107,9 @@ pub(super) async fn netease_search(
             ("offset", "0".to_string()),
             ("limit", "30".to_string()),
         ]);
-    if let Some(ck) =
-        read_cookie(app, "netease").map_err(|message| response::error("storage", &message))?
+    if let Some(ck) = read_cookie(app, "netease")
+        .await
+        .map_err(|message| response::error("storage", &message))?
     {
         req = req.header("Cookie", ck);
     }
@@ -129,8 +130,9 @@ fn playback_request(id: &str, cookie: &str) -> Result<reqwest::RequestBuilder, S
 
 pub(super) async fn netease_play_url(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
     let id = response::input_id(id)?;
-    let cookie =
-        read_cookie(app, "netease").map_err(|message| response::error("storage", &message))?;
+    let cookie = read_cookie(app, "netease")
+        .await
+        .map_err(|message| response::error("storage", &message))?;
     // Free tracks use the same official API without requiring a configured account.
     let data = json_with_trace(
         playback_request(&id, cookie.as_deref().unwrap_or(""))?,
@@ -174,8 +176,9 @@ pub(super) async fn netease_lyric(app: &tauri::AppHandle, id: &str) -> Result<St
             "https://music.163.com/api/song/lyric?id={id}&lv=1&kv=1&tv=-1"
         ))
         .header("Referer", "https://music.163.com");
-    if let Some(ck) =
-        read_cookie(app, "netease").map_err(|message| response::error("storage", &message))?
+    if let Some(ck) = read_cookie(app, "netease")
+        .await
+        .map_err(|message| response::error("storage", &message))?
     {
         req = req.header("Cookie", ck);
     }
@@ -184,6 +187,7 @@ pub(super) async fn netease_lyric(app: &tauri::AppHandle, id: &str) -> Result<St
 
 pub(super) async fn music_my_playlists_impl(app: tauri::AppHandle) -> Result<Vec<Value>, String> {
     let ck = read_cookie(&app, "netease")
+        .await
         .map_err(|message| response::error("storage", &message))?
         .ok_or_else(|| response::error("auth_required", "请先在「账号」里配置 cookie"))?;
     let acc = json(
@@ -212,6 +216,7 @@ pub(super) async fn music_playlist_songs_impl(
 ) -> Result<Vec<MusicItem>, String> {
     let pid = response::input_id(&pid)?;
     let ck = read_cookie(&app, "netease")
+        .await
         .map_err(|message| response::error("storage", &message))?
         .ok_or_else(|| response::error("auth_required", "请先在「账号」里配置 cookie"))?;
     let data = json(

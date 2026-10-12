@@ -1,3 +1,5 @@
+import { MusicAccounts } from "./music/MusicAccounts";
+import { useMusicAccounts, type AccountPlatform } from "../hooks/useMusicAccounts";
 import { BackgroundSurface, useBackgrounds } from "./Backgrounds";
 import { TrackArtwork } from "./music/TrackArtwork";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
@@ -57,9 +59,10 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
     setDrawer(previous => previous === kind ? null : kind);
   };
   const [showCookie, setShowCookie] = useState(false);
-  const [cookieNetease, setCookieNetease] = useState(false);
-  const [cookieKugou, setCookieKugou] = useState(false);
-  const [cookieQQ, setCookieQQ] = useState(false);
+  const accounts = useMusicAccounts(props.open && showCookie, props.showToast);
+  const cookieNetease = accounts.statuses.netease.configured ?? !["unconfigured", "unsupported"].includes(accounts.statuses.netease.status);
+
+
   const [cookieInputs, setCookieInputs] = useState({ netease: "", kugou: "", qqmusic: "" });
   const [lyricsMode, setLyricsMode] = useState(false);
   const [pls, setPls] = useState<{ id: string; name: string; trackCount: number; coverImgUrl?: string }[] | null>(null);
@@ -75,11 +78,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
 
   const searchRequests = useRef(new RequestScope());
   const playlistRequests = useRef(new RequestScope());
-  const [cookieError, setCookieError] = useState("");
   const mounted = useRef(false);
-  const accountEpoch = useRef({ netease: 0, kugou: 0, qqmusic: 0 });
-  const accountBusy = useRef(false);
-  const [savingAccount, setSavingAccount] = useState(false);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; searchRequests.current.cancel(); playlistRequests.current.cancel(); };
@@ -90,43 +89,16 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
     playlistRequests.current.cancel(); setShowPls(false);
     if (!props.open) { playlistRequests.current.cancel(); setShowPls(false); }
   }, [source, kw, props.open]);
-  const saveCookie = async (platform: "netease" | "kugou" | "qqmusic", cookie: string, clear = false) => {
-    if (accountBusy.current) return;
-    accountBusy.current = true; setSavingAccount(true);
-    setCookieError("");
-    try {
-      const value = cookie.trim();
-      if (clear) await musicService.clearAccount(platform);
-      else await musicService.saveAccount(platform, value);
-      accountEpoch.current[platform] = (accountEpoch.current[platform] ?? 0) + 1;
-      if (!mounted.current) return;
-      if (platform === "netease") {
-        setCookieNetease(!!value);
-        playlistRequests.current.cancel(); setPls(null); setShowPls(false); setPlsErr("");
-      } else if (platform === "qqmusic") setCookieQQ(!!value);
-      else setCookieKugou(!!value);
-      searchRequests.current.cancel(); setSearching(false);
-      setSearchStates(states => ({ ...states, [platform]: emptySearch() }));
-      setCookieInputs(inputs => ({ ...inputs, [platform]: "" })); setShowCookie(false);
-      props.showToast?.(clear ? "账号已清除" : "账号验证通过并已保存");
-    } catch (error) {
-      if (mounted.current) {
-        const message = "账号保存失败：" + String(error);
-        setCookieError(message); props.showToast?.(message);
-      }
+  const saveCookie = async (platform: AccountPlatform, clear = false) => {
+    const saved = await accounts.save(platform, cookieInputs[platform] ?? "", clear);
+    if (!saved || !mounted.current) return;
+    if (platform === "netease") {
+      playlistRequests.current.cancel(); setPls(null); setShowPls(false); setPlsErr("");
     }
-    finally { accountBusy.current = false; if (mounted.current) setSavingAccount(false); }
+    searchRequests.current.cancel(); setSearching(false);
+    setSearchStates(states => ({ ...states, [platform]: emptySearch() }));
+    if (clear) setCookieInputs(inputs => ({ ...inputs, [platform]: "" }));
   };
-  useEffect(() => {
-    const epoch = { ...accountEpoch.current };
-    let active = true;
-    const current = (platform: "netease" | "kugou" | "qqmusic") => active && mounted.current && epoch[platform] === accountEpoch.current[platform];
-    musicService.accountStatus("netease").then((value) => { if (current("netease")) setCookieNetease(value.status === "configured"); }).catch((error) => { if (current("netease") && !(error instanceof RequestCancelled)) setCookieError("账号读取失败：" + String(error)); });
-    musicService.accountStatus("kugou").then((value) => { if (current("kugou")) setCookieKugou(value.status === "configured"); }).catch((error) => { if (current("kugou") && !(error instanceof RequestCancelled)) setCookieError("账号读取失败：" + String(error)); });
-    musicService.accountStatus("qqmusic").then(value => { if (current("qqmusic")) setCookieQQ(value.status === "configured"); }).catch(error => { if (current("qqmusic") && !(error instanceof RequestCancelled)) setCookieError("账号读取失败：" + String(error)); });
-    return () => { active = false; };
-  }, []);
-
   useEffect(() => {
     if (!kw.trim()) setShowResults(false);
   }, [kw]);
@@ -214,7 +186,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
       <BackgroundSurface target="player" active={props.open} pure={lyricsMode} />
       {lyricsMode && !backgrounds.player?.url && <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
       <div className="mp-top">
-        {cookieError && <div role="alert" style={{ color: "var(--text-1)" }}>{cookieError}</div>}
+        {accounts.error && <div role="alert" style={{ color: "var(--text-1)" }}>{accounts.error}</div>}
         <div className="mp-brand"><Icon name="star" size={18} />音乐</div>
         <div className="mp-tabs">
           {SOURCES.map((s) => (
@@ -226,38 +198,9 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
             账号
           </button>
         </div>
-        {showCookie && (
-          <div className="mp-cookie">
-            <div className="mp-cookie-row">
-              <span className="mp-cookie-plat">网易云</span>
-              <span className={"mp-plat-tag" + (cookieNetease ? " on" : "")}>{cookieNetease ? "已配置" : "未配置"}</span>
-              <input type="password" autoComplete="off" value={cookieInputs.netease} disabled={savingAccount}
-                placeholder="网页版 Cookie 里的 MUSIC_U 值"
-                onChange={(e) => setCookieInputs(inputs => ({ ...inputs, netease: e.target.value }))} />
-              <button className="mp-go" disabled={savingAccount} onClick={() => void saveCookie("netease", cookieInputs.netease)}>{savingAccount ? "验证中…" : "保存"}</button>
-              {cookieNetease && <button className="mp-go mp-cookie-clear" disabled={savingAccount} onClick={() => void saveCookie("netease", "", true)}>清除</button>}
-            </div>
-            <div className="mp-cookie-row">
-              <span className="mp-cookie-plat">酷狗</span>
-              <span className={"mp-plat-tag" + (cookieKugou ? " on" : "")}>{cookieKugou ? "已配置" : "未配置"}</span>
-              <input type="password" autoComplete="off" value={cookieInputs.kugou} disabled={savingAccount}
-                placeholder="酷狗网页版 Cookie（可选，提升直链成功率）"
-                onChange={(e) => setCookieInputs(inputs => ({ ...inputs, kugou: e.target.value }))} />
-              <button className="mp-go" disabled={savingAccount} onClick={() => void saveCookie("kugou", cookieInputs.kugou)}>{savingAccount ? "验证中…" : "保存"}</button>
-              {cookieKugou && <button className="mp-go mp-cookie-clear" disabled={savingAccount} onClick={() => void saveCookie("kugou", "", true)}>清除</button>}
-            </div>
-            <div className="mp-cookie-row">
-              <span className="mp-cookie-plat">QQ音乐</span>
-              <span className={"mp-plat-tag" + (cookieQQ ? " on" : "")}>{cookieQQ ? "已配置" : "未配置"}</span>
-              <input type="password" autoComplete="off" value={cookieInputs.qqmusic ?? ""} disabled={savingAccount}
-                placeholder="QQ音乐完整 Cookie（uin / qqmusic_key）"
-                onChange={e => setCookieInputs(inputs => ({ ...inputs, qqmusic: e.target.value }))} />
-              <button className="mp-go" disabled={savingAccount} onClick={() => void saveCookie("qqmusic", cookieInputs.qqmusic ?? "")}>{savingAccount ? "验证中…" : "保存"}</button>
-              {cookieQQ && <button className="mp-go mp-cookie-clear" disabled={savingAccount} onClick={() => void saveCookie("qqmusic", "", true)}>清除</button>}
-            </div>
-          </div>
-        )}
-        {source === "qqmusic" && <div className="mp-lyric-empty">完整搜索受限时显示官方候选歌曲；候选数量、时长和 VIP 信息可能不完整。</div>}
+        {showCookie && <MusicAccounts statuses={accounts.statuses} busy={accounts.busy} inputs={cookieInputs}
+          onInput={(platform, value) => setCookieInputs(inputs => ({ ...inputs, [platform]: value }))}
+          onSave={(platform, clear) => { void saveCookie(platform, clear); }} onVerify={platform => { void accounts.verify(platform); }} />}        {source === "qqmusic" && <div className="mp-lyric-empty">完整搜索受限时显示官方候选歌曲；候选数量、时长和 VIP 信息可能不完整。</div>}
         {source !== "local" && <div className="mp-search">
           <input value={kw} placeholder={`搜索${SOURCES.find((s) => s.key === source)?.label ?? ""}歌曲…`}
             onChange={(e) => setKw(e.target.value)}
