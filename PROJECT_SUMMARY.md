@@ -1,6 +1,6 @@
 # 个人工作台：项目现状与续接记录
 
-> 更新日期：2026-10-11。项目目录：`WORKBENCH_ROOT\workbench-tauri`。
+> 更新日期：2026-10-12。项目目录：`WORKBENCH_ROOT\workbench-tauri`。
 > **当前交付：已完成下表所列全部功能；P4.5 已完成，用户于 2026-10-11 明确确认全部验收通过。Windows x64 NSIS release 已成功打包（34.27 MiB），产物与校验值见 7.32。**
 > 本文件与 AGENTS.md 同时保存在工作区根目录和 workbench-tauri 仓库中，仓库副本纳入 Git。续接先读本节、7.32 和 AGENTS.md 第四十一节。
 
@@ -12,9 +12,11 @@
 
 ## 1. 当前状态与重要边界
 
+> **最新源码：官方通道/媒体会话第一阶段已实现，待人工验收（7.37）。QQ官方候选搜索与酷狗歌词已联网验证；loopback代理真实Edge播放/seek通过；319前端/188 Rust、构建及严格Clippy通过。三平台实际VIP/匿名免费直链尚未端到端验收，LX阶段未开始。**
+
 - Tauri v2 + React 19 + TypeScript 6 + Vite 8；SQLite 经 tauri-plugin-sql 管理。
 - P0/P1 的持久化、事务、取消与错误隔离已完成；P2 结构拆分和发布门禁已完成；P3 音乐适配层和本地曲库已完成并验收；P4.1–P4.4 的系统集成、元数据/封面、歌词和歌单已实现并纳入当前交付；P4.5 已完成并全部验收通过。
-- 原发布自动化基线为 **29 文件 / 297 项前端测试、140 项 Rust 测试**；最新源码为31文件312前端/175 Rust常规回归，另4个专项按需显式运行（见7.36）。发布前重新运行前端测试、Rust test/严格 Clippy/build；前端生产构建由 npm run release 的 hook 强制执行。发布产物记录见 7.32。
+- 原发布自动化基线为 **29 文件 / 297 项前端测试、140 项 Rust 测试**；最新源码为32文件319前端/188 Rust常规回归，另6个专项按需显式运行（见7.37）。发布前重新运行前端测试、Rust test/严格 Clippy/build；前端生产构建由 npm run release 的 hook 强制执行。发布产物记录见 7.32。
 - 用户的 P4.5 人工验收与自动化证据分开记录。模拟 IPC、浏览器和本地 Rust 测试不代表所有在线账号/CDN、全部 MP4 编码、所有物理媒体键或所有设备均已逐项端到端测试。
 - 发布入口已建立：package.json 的 `release` 为 `tauri build`，`beforeBuildCommand` 为 `npm run build`；直接打包也经过构建门禁，`frontendDist` 仍为 `../dist`。
 - Git 仓库位于 workbench-tauri，工作区父目录不是仓库。稳定功能基线为 319ba0a；本轮纳入末尾两处文字细节与完整交接文档，随后正式发布。提交与工作树状态以实际 Git 为准。
@@ -656,6 +658,18 @@ cargo build --offline --locked
 - scripts/qqmusic-browser-smoke.mjs通过四源顺序/独立搜索和错误/官方图标解码/空地址分类及400/736/1024/1600px亮暗检查，代表截图已目视核对；隔离生成WAV验证真实HTMLAudio的QQ播放/暂停/seek/非当前队列/HMR单owner，测试不访问个人DB/账号，也不冒充QQ真实直链通过。
 - npm run tauri dev原会话已重编译并保留可见/响应正常原生窗口；真实DB已迁移V13 success=1，全部业务表行内容与检查点一致，integrity/FK检查通过。原生只读MusicService探针确认四标签、QQ歌词available；搜索仍upstream_rejected并正确提示暂无匹配或接口/签名受限，Audio/src/四队列/暂停状态保持。开发日志既有ResizeObserver通知提示保留，专项隔离浏览器无pageerror。
 - 本阶段代码完成，停在人工验收边界，未自动开始下一阶段、未提交或生成新安装包。7.32正式发布仍为旧验收产物；真实QQ账号/VIP直链、原生交互手感尚未确认。父目录/仓库交接文档同步。
+
+### 7.37 官方通道修复与媒体会话代理（2026-10-12，待人工验收）
+
+- 用户明确授权本阶段并要求续完；起始HEAD为d8e7d350fee445f8ea8082cfe3001d702c56241d，检查点`.codex-checkpoints/official-media-phase1-20261011/`含完整Git bundle、交接文档与SQLite backup一致性备份（integrity ok），不含凭证。V1–V13、本地asset、四源队列与单Audio保持；不引入LX引擎或插件管理。
+- 对比QQ官网当前Page/search/common脚本，标准搜索更新ct24/cv4747474、remoteplace/searchid；当前完整网页仍需要ag-1/sign，本阶段未实现复杂协议。主接口空/拒绝/超时后调用官网smartbox候选接口，实测4首真实songmid及歌词1057字符；UI明确候选数量/时长/VIP元数据可能不完整。一次冷连接超时正确降级，后续复测成功。日志仅方法/主机/路径/参数名/公开客户端参数/长度/状态/数量/耗时，凭证、关键词、sign、直链和歌词正文不输出。
+- media_session.rs复用共享Client，监听127.0.0.1随机端口，以不透明UUID租约暴露代理URL；真实URL/Referer/Cookie保留Rust，逐跳检查CDN与凭证域，禁止自动跨域重定向和任意前端URL。支持GET/HEAD/Range/206/416、分块背压、seek、慢头/慢体预算；切歌suspend取消流并短时保留原60秒缓存，重新打开等待取消确认，dispose/窗口销毁release。早取消墓碑、最大会话/连接及过期清理保持有界。
+- 三平台账号输入独立密码框，严格验证成功后才Mutex/原子保存，失败保留旧值；网易云无Cookie也调用标准免费播放API/公共外链，QQ匿名Vkey及酷狗匿名解析保留。酷狗搜索正文超时改为独立5秒并正确分类，现场30首结果、1240字符歌词；新增hash歌词检索/下载。酷狗完整token输入已接官方autologin验证，但真实有效账号成功保存未端到端验证；返回不可核验身份时拒绝保存，不假称登录。
+- 错误提供NOT_LOGGED_IN/VIP_REQUIRED/COPYRIGHT_RESTRICTED/NETWORK_TIMEOUT以及SIGNATURE_INVALID/UPSTREAM_REJECTED/UNAVAILABLE等，未知空地址不冒充VIP。账号提交按源隔离缓存/在途解析；修复JSON形式trackKey不能用source前缀删除pending的问题，旧账号请求不可复用，本地解析/歌词不受在线账号提交影响。
+- 保留原312前端/175 Rust并新增7/13：32文件319前端、188 Rust常规测试通过，6个按需专项默认忽略。npm build、cargo test --offline --locked、严格Clippy及cargo build通过。既有MSVC linker_messages提示不全局屏蔽；两lockfiles保留，Cargo只补代理所需已缓存依赖/特性。
+- Rust真实TCP测试覆盖HTTP语义、请求头隐私、取消/过期/所有权/重定向边界。显式运行生成WAV→生产Rust代理→隔离Edge HTMLAudio专项通过：时长10秒、播放、暂停、seek7秒、继续播放。四源浏览器专项覆盖400–1600px亮暗/来源/错误隔离/HMR单owner，代表截图已查看。原生只读探针搜索QQ4/酷狗30/网易云30、QQ/酷狗歌词成功，Audio/src/队列/暂停不变。
+- 抽测官方直链仍分别出现网易云404/空URL、QQ空purl、酷狗非JSON响应，明确降级；不能将受控WAV代理通过宣称为真实VIP或匿名免费曲播放通过。开发程序npm run tauri dev保留、Responding=true，临时CDP只绑定127.0.0.1且不写配置，用户账号/曲库/播放未改。详细设计、验证、人工步骤与回退见docs/OFFICIAL_MEDIA_PHASE1.md，日志/截图在检查点目录。
+- 当前阶段停在人工验收边界，不进入LX第二阶段；未自动提交或生成新安装包，7.32仍为旧正式产物。父目录与仓库AGENTS/SUMMARY同步。
 
 ## 附录：迁移前的历史归档（个人工作台）
 

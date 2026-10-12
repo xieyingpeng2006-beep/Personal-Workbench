@@ -1,10 +1,12 @@
 mod account;
+mod failure;
 mod http;
 mod kugou;
+pub mod media_session;
 mod netease;
 mod qqmusic;
-/* 音乐聚合源（APP5/6/7/8）：网易云 + 酷狗，Rust 侧请求绕过 CORS
-APP8：cookie 分平台存储（netease/kugou），酷狗三级直链链路，fee 徽标 */
+/* 官方音乐通道：网易云 / 酷狗 / QQ音乐。凭证及媒体真实地址保留在 Rust，
+前端通过可撤销的 loopback 媒体会话播放；本地曲库仍走独立 asset 协议。 */
 
 use serde::Serialize;
 
@@ -20,7 +22,7 @@ pub struct MusicItem {
     pub fee: i64, // 网易云：1=VIP；酷狗固定 -1
 }
 
-/* ---- cookie 分平台持久化（music.cookie 为 JSON {netease,kugou}，兼容旧单值） ---- */
+/* ---- cookie 分平台持久化（music.cookie 为 JSON {netease,kugou,qqmusic}，兼容旧单值） ---- */
 
 #[tauri::command]
 pub async fn set_music_cookie(
@@ -28,7 +30,9 @@ pub async fn set_music_cookie(
     platform: String,
     cookie: String,
 ) -> Result<(), String> {
-    account::set_music_cookie_impl(app, platform, cookie).await
+    account::set_music_cookie_impl(app, platform, cookie)
+        .await
+        .map_err(failure::public)
 }
 #[tauri::command]
 pub fn has_music_cookie(app: tauri::AppHandle, platform: String) -> Result<bool, String> {
@@ -57,29 +61,39 @@ pub async fn music_search(
     keyword: String,
 ) -> Result<Vec<MusicItem>, String> {
     requests
-        .run(
-            window.label(),
-            request_id,
-            music_search_impl(app, source, keyword),
-        )
+        .run(window.label(), request_id, async {
+            music_search_impl(app, source, keyword)
+                .await
+                .map_err(failure::public)
+        })
         .await
 }
 
 #[tauri::command]
 pub async fn music_play_url(
-    app: tauri::AppHandle,
     window: tauri::Window,
     requests: tauri::State<'_, crate::requests::Requests>,
     request_id: Option<String>,
     source: String,
     id: String,
+    media_session_id: Option<String>,
 ) -> Result<String, String> {
+    use tauri::Manager;
+    let app = window.app_handle().clone();
+    let session_id = media_session_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     requests
-        .run(
-            window.label(),
-            request_id,
-            music_play_url_impl(app, source, id),
-        )
+        .run(window.label(), request_id, async {
+            let url = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                music_play_url_impl(app.clone(), source.clone(), id),
+            )
+            .await
+            .map_err(|_| "[NETWORK_TIMEOUT] 官方音频解析超时，请稍后重试".to_string())?
+            .map_err(failure::public)?;
+            media_session::open(&app, window.label(), &session_id, &source, url)
+                .await
+                .map_err(failure::public)
+        })
         .await
 }
 
@@ -93,11 +107,11 @@ pub async fn music_lyric(
     id: String,
 ) -> Result<String, String> {
     requests
-        .run(
-            window.label(),
-            request_id,
-            music_lyric_impl(app, source, id),
-        )
+        .run(window.label(), request_id, async {
+            music_lyric_impl(app, source, id)
+                .await
+                .map_err(failure::public)
+        })
         .await
 }
 
@@ -288,6 +302,7 @@ async fn music_lyric_impl(
     match source.as_str() {
         "netease" => netease::netease_lyric(&app, &id).await,
         "qqmusic" => qqmusic::lyric(&app, &id).await,
+        "kugou" => kugou::lyric(&id).await,
         _ => Ok(String::new()),
     }
 }

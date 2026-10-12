@@ -56,9 +56,12 @@ pub(super) async fn set_music_cookie_impl(
 ) -> Result<(), String> {
     let path = cookie_file(&app)?;
     let is_qqmusic = platform == "qqmusic";
+    let is_kugou = platform == "kugou";
     save_cookie_with(&path, &platform, &cookie, |candidate| async move {
         if is_qqmusic {
             super::qqmusic::validate_account_cookie(&candidate).await
+        } else if is_kugou {
+            super::kugou::validate_account_cookie(&candidate).await
         } else {
             super::netease::validate_account_cookie(&candidate).await
         }
@@ -126,9 +129,7 @@ fn candidate_cookie(platform: &str, cookie: &str) -> Result<String, String> {
         return Err(invalid_cookie());
     }
     if platform == "kugou" {
-        // No reliable account verifier exists in the supported legacy Kugou adapter.
-        // A syntactically valid cookie or tracking token must never imply login.
-        return Err("[unsupported] 暂无法可靠验证酷狗账号，未保存，请使用网易云账号".into());
+        super::kugou::validate_cookie_format(cookie)?;
     }
     Ok(cookie.into())
 }

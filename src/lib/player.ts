@@ -53,6 +53,9 @@ export class PlayerEngine {
   private ls = new Set<Listener>();
   private pending: { key: string; task: Promise<void> } | null = null;
   private loadedKey: string | null = null;
+  private releaseMedia: (() => void) | undefined;
+  private suspendMedia: (() => Promise<void>) | undefined;
+  private mediaStop: Promise<void> | null = null;
   private loadedLyricTrack: Track | null = null;
   private activeSong: Song | null = null;
   private resolvedSong: { key: string; song: Song } | null = null;
@@ -71,7 +74,7 @@ export class PlayerEngine {
       this.queues = session.queues; this.indexes = session.indexes;
       this.playbackSource = session.source; this.restoredQueue = true;
     }
-    this.unsubscribeAccount = musicService.onAccountChanged(() => this.invalidateUrls());
+    this.unsubscribeAccount = musicService.onAccountChanged(source => this.invalidateUrls(source));
     this.audio.volume = this.volume;
   }
   static create() { return replacePlayerOwner(() => new PlayerEngine()); }
@@ -138,6 +141,16 @@ export class PlayerEngine {
     this.audio.pause();
     this.audio.removeAttribute("src");
     this.audio.load();
+    if (this.disposed) {
+      this.releaseMedia?.();
+      if (this.activeSong && this.releaseMedia) musicService.invalidate(fromSong(this.activeSong));
+    } else if (this.suspendMedia) {
+      const suspend = this.suspendMedia;
+      const stop = this.mediaStop ? this.mediaStop.then(suspend) : suspend();
+      this.mediaStop = stop;
+      void stop.then(() => { if (this.mediaStop === stop) this.mediaStop = null; });
+    }
+    this.releaseMedia = undefined; this.suspendMedia = undefined;
     this.loadedKey = null;
     this.loadedLyricTrack = null;
     this.syncPlaying();
@@ -175,10 +188,10 @@ export class PlayerEngine {
   }
 
   /** Successful account writes invalidate both cached and in-flight URLs. Current audio keeps playing. */
-  invalidateUrls() {
+  invalidateUrls(source?: SourceId) {
     if (this.disposed) return;
-    musicService.invalidateUrls();
-    if (this.loading) this.cancelPending();
+    musicService.invalidateUrls(source);
+    if (this.loading && (!source || this.activeSong?.source === source || (source === "netease" && this.activeSong?.source === "kugou"))) this.cancelPending();
   }
 
   playSong(s: Song, restart = false): Promise<void> {
@@ -287,8 +300,13 @@ export class PlayerEngine {
     void this.refreshCover();
     try {
       const ctx = musicContext(this.requests, requestId);
-      const { url, resolvedTrack, notice } = await musicService.resolvePlayback(fromSong(s), ctx);
-      if (!current()) return;
+      // A cached lease must not reopen before its previous stream cancellation commits.
+      // Local playback never waits for an online media session.
+      if (s.source !== "local" && this.mediaStop) { await this.mediaStop; if (!current()) return; }
+      const { url, resolvedTrack, notice, release, suspend } = await musicService.resolvePlayback(fromSong(s), ctx);
+      if (!current()) { release?.(); return; }
+      this.releaseMedia = release;
+      this.suspendMedia = suspend;
       const display = this.withLocalMetadata(toSong(resolvedTrack));
       if (display.source === "local") display.pic = this.coverUrl;
       this.resolvedSong = { key, song: display };

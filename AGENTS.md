@@ -11,6 +11,8 @@
 
 ## 零、当前全部已完成功能与阶段状态
 
+> **官方通道/媒体会话第一阶段（2026-10-12）已实现并待人工验收：QQ官方候选搜索、酷狗歌词/搜索超时修复、三源严格账号输入与分类、Rust loopback流代理。319前端/188 Rust常规测试、前后端构建、严格Clippy及真实Edge代理播放/seek通过。最新续接见第四十六节、PROJECT_SUMMARY.md7.37、docs/OFFICIAL_MEDIA_PHASE1.md。三平台真实VIP/匿名免费直链未验收，不进入LX阶段。**
+
 P0/P1 一致性与生命周期、P2 模块拆分及发布门禁已完成；P3 适配层/曲库已完成并验收；P4.1–P4.4 系统/音乐/布局成果已纳入当前版本；**P4.5 已完成、全部人工验收通过**。本表覆盖整个项目，历史章节记录各阶段当时状态，不是新的实施授权或待办清单。
 
 | 模块 | 已完成能力 |
@@ -26,7 +28,7 @@ P0/P1 一致性与生命周期、P2 模块拆分及发布门禁已完成；P3 �
 | Windows系统 | 托盘显示/隐藏/退出/播放控制、全局媒体键、普通键盘焦点规则、SMTC歌曲/封面/控制桥接和降级；保持前端播放器为唯一播放权威。 |
 | 全局UI | 六入口/双轨悬浮岛/三级应用/折叠与居中响应式、全局及播放器胶囊、普通/全屏黑胶/唱针/封面骨架、舞台测量避让、顶层Portal右侧歌单/队列抽屉。 |
 | P4.5视觉 | 限侧栏/胶囊的SVG折射/RGB液态玻璃、原通透染色/高光/阴影、文字图标对比度；主界面/播放器独立JPG/PNG/GIF/MP4背景、路径配置/选择token/受控授权/暂停清理；透明歌词；11品牌图标/分类回退/上传恢复；移除DEV入口与最终文字细节修复。 |
-| 工程与发布 | 迁移追加至V13且保留V1–V12原SQL、两个lockfiles、312前端/175Rust回归、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
+| 工程与发布 | 迁移追加至V13且保留V1–V12原SQL、两个lockfiles、319前端/188Rust回归、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
 
 详细功能/限制在 PROJECT_SUMMARY.md 1.1–1.2，最终发布状态在 7.32。PROJECT_SUMMARY.md 与本文件的父目录副本和仓库副本须同步；仓库副本纳入 Git，避免只修改仓库外文档而未保存交接成果。
 
@@ -98,7 +100,7 @@ src-tauri/（Rust 后端）
 ## 三、关键约定
 
 1. **数据持久化**：业务数据走 SQLite（表结构在 `migrations.rs` 的 `MIGRATION` SQL）；轻量偏好走 `localStorage`（`wb_*` 前缀）。
-2. **密钥/账号**：DeepSeek Key 存 `{app_config_dir}/deepseek.key`；音乐 cookie 存 `{app_config_dir}/music.cookie`（JSON `{netease,kugou}`）。**不要硬编码**。
+2. **密钥/账号**：DeepSeek Key 存 `{app_config_dir}/deepseek.key`；音乐 cookie 存 `{app_config_dir}/music.cookie`（JSON `{netease,kugou,qqmusic}`）。**不要硬编码**。
 3. **新增 Agent 工具**：在 `lib/tools.ts` 定义 + `AgentView.tsx` 接入；后端逻辑在 `deepseek.rs`。
 4. **新增音乐源**：在 `music.rs` 加 `xxx_search/play/lyric` 并注册命令，前端 `MusicPlayer.tsx` 加 tab 和 `Song.source` 分支。
 5. **IPC 命令注册**：Rust 端 `#[tauri::command]` 函数需在 `lib.rs` 的 `invoke_handler` 里显式列出。
@@ -526,3 +528,13 @@ src-tauri/（Rust 后端）
 - 原304/170用例保留，新增8/5，当前31文件312前端/175 Rust通过（另4个既有专项默认忽略），npm build、Cargo offline/locked test/严格Clippy/build通过，lockfiles不变。QQ浏览器专项验证四源/搜索/降级/官方图标/400–1600px亮暗，真实HTMLAudio生成WAV验证播放/暂停/seek/非当前队列/HMR单owner；不冒充QQ真实音频直链成功。
 - 原npm run tauri dev随改动重编译并保留，Responding=true、WebView可见。真实DB V13 success=1，所有业务表与迁移前备份内容一致，integrity/FK通过。只读原生MusicService验证搜索upstream_rejected降级及歌词available，Audio/src/四队列/暂停状态不变。既有ResizeObserver开发提示保留，隔离QQ浏览器无pageerror。
 - 详细验证/回退/人工验收路径见docs/QQMUSIC_PHASE2.md和PROJECT_SUMMARY.md7.36。QQ账号输入UI、侧栏源选择、QQ M3U链接属于后续范围；不继续复杂签名/VIP攻关，不宣称真实账号播放或人工验收完成。未提交或重打安装包，停在本阶段供用户验收；父目录/仓库两份AGENTS与SUMMARY同步。
+
+## 四十六、官方通道修复与媒体会话代理（2026-10-12，待人工验收）
+
+- 用户明确授权本阶段并要求续完。检查点`.codex-checkpoints/official-media-phase1-20261011/`含已校验完整bundle、HEAD d8e7d350fee445f8ea8082cfe3001d702c56241d、根文档和SQLite一致性备份，不含账号凭证。V1–V13不变；详细交接见PROJECT_SUMMARY.md7.37及docs/OFFICIAL_MEDIA_PHASE1.md。
+- QQ标准搜索参数按官网更新，复杂ag-1/sign仍未实现。主接口空/拒绝/超时可降级官方smartbox真实候选，UI标明候选数量/时长/VIP信息不完整。现场QQ4首及1057字符歌词；一次冷连接超时正确提示。日志不得输出Cookie、uin、sign、关键词、直链或歌词正文。
+- music/media_session.rs只监听127.0.0.1随机端口，复用共享HTTP Client；前端只收UUID代理URL，CDN/重定向/凭证域在Rust受控。GET/HEAD/单段Range/206/416、分块背压、seek、流取消、窗口所有权/销毁、早取消墓碑和有界过期清理均实现。切歌suspend等待确认再复用60秒缓存；暂停恢复不改src/seek；dispose撤销。禁止新增客户端或把真实媒体URL/Cookie交给前端Audio。
+- 三平台账号输入独立密码框，候选远端身份验证后才原子保存，失败保留。酷狗支持完整userid/token或KuGoo格式及官方autologin，但无真实有效账号成功验证证据；不可核验身份必须拒绝保存。无Cookie不设播放门槛，网易云标准API和外链、QQ匿名Vkey、酷狗匿名解析保留。酷狗搜索正文预算5秒，播放仍单接口2秒/总5秒，新增歌词读取，现场30首/1240字符歌词。
+- 稳定错误码兼容旧kind，空URL不猜VIP/版权；账号提交按源失效，pending按存储source清理，保留本地解析/歌词和单Audio/HMR/暂停意图。原酷狗到网易云回退保留，未引入LX。
+- 保留312/175并新增7/13，319前端/188 Rust常规测试（另6个按需专项）及构建/严格Clippy通过；生成10秒WAV经真实Rust代理与独立Edge播放、暂停、seek7秒、继续播放专项通过。四源浏览器亮暗/400–1600/HMR和真实原生只读搜索/歌词检查通过，同Audio/src/队列/暂停状态保持。
+- 抽测的三平台真实直链仍不可用并明确分类，不能宣称VIP/匿名免费歌曲已端到端验收。npm run tauri dev保留且响应正常，CDP仅本机临时参数；不修改用户账号/曲库/队列/背景，不自动提交或重打安装包。等待用户人工验收确认后才进入LX引擎阶段，两份AGENTS/SUMMARY同步。

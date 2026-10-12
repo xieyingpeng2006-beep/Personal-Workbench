@@ -55,21 +55,37 @@ pub(super) async fn search(
     }
     let credentials = credentials(app)?;
     budget(Operation::Search, async {
-        let params =
-            serde_json::json!({"query":keyword,"page_num":1,"num_per_page":30,"search_type":0});
-        search_with(|signing| {
-            request::call(
-                Operation::Search,
-                params.clone(),
-                credentials.as_ref(),
-                signing,
-            )
-        })
-        .await
+        let params = serde_json::json!({"query":keyword,"page_num":1,"num_per_page":30,"search_type":0,
+            "remoteplace":"yqq.yqq.yqq","searchid":(uuid::Uuid::new_v4().as_u128() % 10_000_000_000_000_000u128).to_string()});
+        match request::call(Operation::Search, params, credentials.as_ref(), Signing::Unsigned).await
+            .and_then(|data| response::search(&data)) {
+            Ok(rows) if !rows.is_empty() => Ok(rows),
+            Err(error) if !search_can_fallback(&error) => Err(error),
+            _ => {
+                // Official web search currently suppresses desktop results. Its own
+                // smartbox provides a bounded, real candidate list without login.
+                diagnostics::failure(Operation::Search, "desktop", "using_official_suggestions");
+                request::suggestions(keyword).await.and_then(|data| response::suggestions(&data))
+            }
+        }
     })
     .await
 }
 
+fn search_can_fallback(error: &str) -> bool {
+    [
+        "[upstream_rejected]",
+        "[auth_required]",
+        "[timeout]",
+        "[network]",
+        "[service]",
+        "[invalid_response]",
+    ]
+    .iter()
+    .any(|kind| error.starts_with(kind))
+}
+
+#[cfg(test)]
 async fn search_with<F, Fut>(mut fetch: F) -> Result<Vec<MusicItem>, String>
 where
     F: FnMut(Signing) -> Fut,

@@ -53,6 +53,10 @@ pub(super) fn envelope(
     credentials: Option<&Credentials>,
 ) -> Value {
     let mut comm = json!({"ct":11,"cv":13020508,"format":"json","inCharset":"utf-8","outCharset":"utf-8","uid":"0","uin":"0","tmeAppID":"qqmusic"});
+    if matches!(operation, Operation::Search) {
+        comm = json!({"ct":24,"cv":4747474,"format":"json","inCharset":"utf-8","outCharset":"utf-8",
+            "notice":0,"platform":"yqq.json","needNewCode":1,"uin":0,"g_tk":5381,"g_tk_new_20200303":5381});
+    }
     if matches!(operation, Operation::Vkey) {
         comm["ct"] = 19.into();
     }
@@ -177,6 +181,12 @@ pub(super) async fn call(
     credentials: Option<&Credentials>,
     signing: Signing,
 ) -> Result<Value, String> {
+    diagnostics::request(
+        operation,
+        &envelope(operation, param.clone(), credentials),
+        signing,
+        credentials.is_some(),
+    );
     let start = Instant::now();
     let mut http = None;
     let result = execute_with_status(build(operation, param, credentials, signing)?, |status| {
@@ -209,4 +219,23 @@ pub(super) async fn call(
             Err(error)
         }
     }
+}
+
+pub(super) async fn suggestions(keyword: &str) -> Result<Value, String> {
+    let start = Instant::now();
+    let request = mclient()?
+        .get("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg")
+        .query(&[
+            ("format", "json"),
+            ("hostUin", "0"),
+            ("is_xml", "0"),
+            ("key", keyword),
+        ])
+        .header("Referer", "https://y.qq.com/")
+        .timeout(INTERFACE_TIMEOUT);
+    let result = execute_with_status(request, |_| {}).await;
+    println!("[qqmusic.search] mode=official_suggestions method=GET host=c.y.qq.com path=/splcloud/fcgi-bin/smartbox_new.fcg query_keys=format,hostUin,is_xml,key keyword_chars={} cookie=false elapsed_ms={} status={:?} items={:?}",
+        keyword.chars().count(), start.elapsed().as_millis(), result.as_ref().ok().map(|(status,_)|status),
+        result.as_ref().ok().and_then(|(_,data)|data["data"]["song"]["itemlist"].as_array().map(Vec::len)));
+    result.map(|(_, data)| data)
 }

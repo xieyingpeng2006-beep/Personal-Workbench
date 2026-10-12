@@ -7,6 +7,23 @@ use std::{
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
+pub(super) fn request(operation: Operation, envelope: &Value, signing: Signing, cookie: bool) {
+    // Allowlist diagnostic fields. Never serialize arbitrary envelopes or headers.
+    let module = &envelope["req_0"];
+    println!(
+        "[qqmusic.{}] request={}",
+        operation.label(),
+        json!({
+            "method":"POST","host":"u.y.qq.com","path":if signing == Signing::Unsigned {"/cgi-bin/musicu.fcg"} else {"/cgi-bin/musics.fcg"},
+            "sign_mode":signing.label(),"referer":"https://y.qq.com/","content_type":"application/json","cookie_present":cookie,
+            "ct":envelope["comm"]["ct"],"cv":envelope["comm"]["cv"],"module":module["module"],"rpc_method":module["method"],
+            "parameter_keys":module["param"].as_object().map(|p|p.keys().collect::<Vec<_>>()),
+            "page_num":module["param"]["page_num"],"num_per_page":module["param"]["num_per_page"],"search_type":module["param"]["search_type"],
+            "query_characters":module["param"]["query"].as_str().map(|s|s.chars().count()),"identity":"redacted","sign":"redacted"
+        })
+    );
+}
+
 pub(super) fn summary(data: &Value) -> Value {
     json!({
         "code":data["code"].as_i64(),"module_code":data["req_0"]["code"].as_i64(),

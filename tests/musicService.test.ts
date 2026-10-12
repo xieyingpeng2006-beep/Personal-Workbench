@@ -39,10 +39,13 @@ it("retains IPC names and independent child request IDs for URL and lyrics", asy
   expect(calls[0][1]).not.toHaveProperty("signal");
 });
 
-it("declares Kugou limits and skips unsupported network operations", async () => {
+it("declares Kugou lyric support and skips unsupported playlist and local account operations", async () => {
   const service = new MusicService();
-  expect(service.adapter("kugou").capabilities).toMatchObject({ playback: "best_effort", lyrics: "unsupported", playlists: "unsupported" });
-  expect(await service.lyrics(track("kugou"), context())).toEqual({ status: "unsupported", lrc: "" });
+  expect(service.adapter("kugou").capabilities).toMatchObject({ playback: "best_effort", lyrics: "supported", playlists: "unsupported" });
+  vi.mocked(invoke).mockResolvedValueOnce("");
+  expect(await service.lyrics(track("kugou"), context())).toEqual({ status: "none", lrc: "" });
+  expect(invoke).toHaveBeenCalledWith("music_lyric", expect.objectContaining({ source: "kugou" }));
+  vi.mocked(invoke).mockClear();
   await expect(service.playlists("kugou", context())).rejects.toMatchObject({ kind: "unsupported" });
   expect(await service.accountStatus("local")).toEqual({ status: "unsupported" });
   await expect(service.clearAccount("local")).rejects.toMatchObject({ kind: "unsupported" });
@@ -70,7 +73,7 @@ it("cancels old work without caching late results or starting fallback", async (
   ctx.scope.cancel(); result.resolve("late");
   await expect(task).rejects.toBeInstanceOf(RequestCancelled);
   expect(service.cached(wanted)).toBeUndefined();
-  expect(vi.mocked(invoke).mock.calls.map(call => call[0])).toEqual(["music_play_url", "cancel_request"]);
+  expect(vi.mocked(invoke).mock.calls.map(call => call[0])).toEqual(["music_play_url", "music_release_session", "cancel_request"]);
 });
 
 it("never falls back to an unrelated song or a different version", async () => {

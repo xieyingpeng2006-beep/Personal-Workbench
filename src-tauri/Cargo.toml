@@ -42,7 +42,10 @@ reqwest = { version = "0.12", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures-util = "0.3"
-tokio = { version = "1", features = ["time", "fs", "io-util", "sync"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["time", "fs", "io-util", "sync", "net", "macros"] }
 sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
 # 约束 indexmap：schemars 0.8.x 用 IndexMap<K,V>（2 参数），但 indexmap 被某些依赖
 # 以 no_std 模式编译时 IndexMap<K,V,S> 的 S 无默认值，导致 E0107 编译失败。

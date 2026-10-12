@@ -134,6 +134,41 @@ pub(super) fn search(data: &Value) -> Result<Vec<MusicItem>, String> {
         .collect()
 }
 
+pub(super) fn suggestions(data: &Value) -> Result<Vec<MusicItem>, String> {
+    code(&data["code"])?;
+    let rows = data["data"]["song"]["itemlist"]
+        .as_array()
+        .ok_or_else(|| error("invalid_response", "官方候选搜索响应缺少歌曲列表"))?;
+    if rows.len() > 30 {
+        return Err(error("invalid_response", "官方候选歌曲数量异常"));
+    }
+    rows.iter()
+        .map(|row| {
+            let mid = row["mid"]
+                .as_str()
+                .ok_or_else(|| error("invalid_response", "候选歌曲缺少 songmid"))?;
+            input_mid(mid)?;
+            let name = row["name"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| error("invalid_response", "候选歌曲缺少名称"))?;
+            let artist = row["singer"]
+                .as_str()
+                .ok_or_else(|| error("invalid_response", "候选歌曲缺少歌手"))?;
+            Ok(MusicItem {
+                source: "qqmusic".into(),
+                id: mid.into(),
+                name: name.into(),
+                artist: artist.into(),
+                album: String::new(),
+                pic: String::new(),
+                duration_ms: 0,
+                fee: -1,
+            })
+        })
+        .collect()
+}
+
 fn entities(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut rest = text;

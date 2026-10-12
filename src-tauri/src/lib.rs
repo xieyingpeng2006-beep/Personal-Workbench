@@ -32,8 +32,17 @@ pub fn run() {
             system_integration::setup_shortcuts(app);
             Ok(())
         })
-        .on_window_event(system_integration::on_window_event)
+        .on_window_event(|window, event| {
+            system_integration::on_window_event(window, event);
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                use tauri::Manager;
+                window
+                    .state::<music::media_session::MediaSessions>()
+                    .release_owner(window.label());
+            }
+        })
         .manage(requests::Requests::default())
+        .manage(music::media_session::MediaSessions::default())
         .manage(library::ScanTasks::default())
         .manage(library::LibraryState::default())
         .manage(backgrounds::BackgroundState::default())
@@ -103,6 +112,8 @@ pub fn run() {
             deepseek::chat_stream,
             music::music_search,
             music::music_play_url,
+            music::media_session::music_release_session,
+            music::media_session::music_suspend_session,
             music::music_lyric,
             music::set_music_cookie,
             music::has_music_cookie,

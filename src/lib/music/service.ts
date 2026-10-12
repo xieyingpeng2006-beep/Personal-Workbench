@@ -41,13 +41,13 @@ export function localLyricMatch(track: Track, candidates: Track[], relaxed = fal
 export class MusicService {
   private sources: Map<SourceId, MusicSourceAdapter>;
   private urls = new Map<string, PlaybackResource>();
-  private pending = new Map<string, { ctx: RequestContext; task: Promise<PlaybackResource> }>();
+  private pending = new Map<string, { source: SourceId; ctx: RequestContext; task: Promise<PlaybackResource> }>();
   private epoch = 0;
   private lyricCache = new LocalLyricCache();
   private lyricMisses = new Map<string, number>();
   private lyricCooldownUntil = 0;
   private lyricLookup: RequestContext | null = null;
-  private accountListeners = new Set<() => void>();
+  private accountListeners = new Set<(source: SourceId) => void>();
   private accountEpochs = new Map<SourceId, number>();
   constructor(adapters: MusicSourceAdapter[] = [netease, kugou, qqmusic, local]) {
     this.sources = new Map(adapters.map(adapter => [adapter.id, adapter]));
@@ -57,29 +57,30 @@ export class MusicService {
     if (!adapter) throw new MusicError("unsupported", "未知音源");
     return adapter;
   }
-  private async read<T>(ctx: RequestContext, task: () => Promise<T>): Promise<T> {
+  private version(source: SourceId) { return `${this.epoch}:${this.accountEpochs.get(source) ?? 0}:${source === "kugou" ? this.accountEpochs.get("netease") ?? 0 : 0}`; }
+  private async read<T>(ctx: RequestContext, task: () => Promise<T>, source: SourceId = "local"): Promise<T> {
     assertCurrent(ctx);
-    const epoch = this.epoch;
+    const epoch = this.version(source);
     try {
       const value = await task();
       assertCurrent(ctx);
-      if (epoch !== this.epoch) throw new RequestCancelled();
+      if (epoch !== this.version(source)) throw new RequestCancelled();
       return value;
     } catch (error) {
       assertCurrent(ctx);
-      if (epoch !== this.epoch) throw new RequestCancelled();
+      if (epoch !== this.version(source)) throw new RequestCancelled();
       throw error;
     }
   }
   search(id: SourceId, query: string, ctx: RequestContext) {
-    return this.read(ctx, () => this.adapter(id).search(query, ctx));
+    return this.read(ctx, () => this.adapter(id).search(query, ctx), id);
   }
   previewLyrics(track: Track, ctx: RequestContext) {
-    return this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx));
+    return this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx), track.ref.source);
   }
   lyrics(track: Track, ctx: RequestContext, options: { force?: boolean; target?: Track } = {}) {
-    const epoch = this.epoch;
-    const current = () => { assertCurrent(ctx); if (epoch !== this.epoch) throw new RequestCancelled(); };
+    const epoch = this.version(track.ref.source);
+    const current = () => { assertCurrent(ctx); if (epoch !== this.version(track.ref.source)) throw new RequestCancelled(); };
     return this.read(ctx, async () => {
       const target = options.target ?? track;
       const persistent = isDbReady() && !target.sessionUrl;
@@ -102,7 +103,7 @@ export class MusicService {
       };
       // Probe the filesystem first on every request: newly added LRC always
       // takes precedence over a cached remote lyric, including after rescan.
-      const result = await this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx));
+      const result = await this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx), track.ref.source);
       current();
       if (track.sessionUrl || result.status !== "none" || !["local", "netease"].includes(track.ref.source)
         || (track.ref.source !== "local" && !persistent)) return result;
@@ -141,7 +142,7 @@ export class MusicService {
           if (!match || tried.has(trackKey(match))) continue;
           tried.add(trackKey(match));
           matched = match;
-          remote = await this.read(ctx, () => this.adapter("netease").lyrics(match.ref, ctx));
+          remote = await this.read(ctx, () => this.adapter("netease").lyrics(match.ref, ctx), "netease");
           current();
           if (remote.status === "available") break;
         }
@@ -186,28 +187,28 @@ export class MusicService {
   }
   private accountCommitted(id: SourceId) {
     this.accountEpochs.set(id, (this.accountEpochs.get(id) ?? 0) + 1);
-    this.invalidateUrls();
+    this.invalidateUrls(id);
     if (id === "netease") {
       this.lyricCache.clear(); this.lyricMisses.clear(); this.lyricCooldownUntil = 0;
       if (isDbReady()) void lyricStore.invalidate().catch(() => { /* retry before next cache read */ });
     }
     // Successful disk commits must invalidate even after the initiating UI unmounts.
-    this.accountListeners.forEach(listener => listener());
+    this.accountListeners.forEach(listener => listener(id));
   }
   async clearAccount(id: SourceId) {
     await this.adapter(id).clearAccount();
     this.accountCommitted(id);
   }
-  onAccountChanged(listener: () => void) { this.accountListeners.add(listener); return () => { this.accountListeners.delete(listener); }; }
+  onAccountChanged(listener: (source: SourceId) => void) { this.accountListeners.add(listener); return () => { this.accountListeners.delete(listener); }; }
   playlists(id: SourceId, ctx: RequestContext) {
     const api = this.adapter(id).playlists;
     if (!api) return Promise.reject(new MusicError("unsupported", "该音源暂不支持歌单"));
-    return this.read(ctx, () => api.list(ctx));
+    return this.read(ctx, () => api.list(ctx), id);
   }
   playlistTracks(id: SourceId, pid: string, ctx: RequestContext) {
     const api = this.adapter(id).playlists;
     if (!api) return Promise.reject(new MusicError("unsupported", "该音源暂不支持歌单"));
-    return this.read(ctx, () => api.tracks(pid, ctx));
+    return this.read(ctx, () => api.tracks(pid, ctx), id);
   }
   cached(track: Track) {
     const key = trackKey(track), value = this.urls.get(key);
@@ -216,17 +217,21 @@ export class MusicService {
     return undefined;
   }
   invalidate(track: Track) { this.urls.delete(trackKey(track)); }
-  invalidateUrls() { this.epoch++; this.urls.clear(); this.pending.clear(); }
+  invalidateUrls(source?: SourceId) {
+    if (!source) { this.epoch++; this.urls.clear(); this.pending.clear(); return; }
+    for (const [key, resource] of this.urls) if (resource.requestedRef.source === source || resource.resolvedTrack.ref.source === source) this.urls.delete(key);
+    for (const [key, pending] of this.pending) if (pending.source === source || (source === "netease" && pending.source === "kugou")) this.pending.delete(key);
+  }
   resolvePlayback(track: Track, ctx: RequestContext): Promise<PlaybackResource> {
     assertCurrent(ctx);
     const cached = this.cached(track);
     if (cached) return Promise.resolve(cached);
     const key = trackKey(track), pending = this.pending.get(key);
     if (pending?.ctx.scope === ctx.scope && pending.ctx.operationId === ctx.operationId) return pending.task;
-    const epoch = this.epoch;
+    const epoch = this.version(track.ref.source);
     const task = this.resolve(track, ctx, epoch).then(resource => {
-      assertCurrent(ctx);
-      if (epoch !== this.epoch) throw new RequestCancelled();
+      try { assertCurrent(ctx); if (epoch !== this.version(track.ref.source)) throw new RequestCancelled(); }
+      catch (error) { resource.release?.(); throw error; }
       if (track.ref.source !== "local") {
         resource = { ...resource, expiresAt: Date.now() + 60_000 };
         if (this.urls.size >= 64) this.urls.delete(this.urls.keys().next().value!);
@@ -235,19 +240,19 @@ export class MusicService {
       return resource;
     }, error => {
       assertCurrent(ctx);
-      if (epoch !== this.epoch) throw new RequestCancelled();
+      if (epoch !== this.version(track.ref.source)) throw new RequestCancelled();
       throw error;
     });
-    this.pending.set(key, { ctx, task });
+    this.pending.set(key, { source: track.ref.source, ctx, task });
     const cleanup = () => { if (this.pending.get(key)?.task === task) this.pending.delete(key); };
     void task.then(cleanup, cleanup);
     return task;
   }
-  private async resolve(track: Track, ctx: RequestContext, epoch: number): Promise<PlaybackResource> {
+  private async resolve(track: Track, ctx: RequestContext, epoch: string): Promise<PlaybackResource> {
     try { return await this.adapter(track.ref.source).resolvePlayback(track, ctx); }
     catch (error) {
       assertCurrent(ctx);
-      if (epoch !== this.epoch) throw new RequestCancelled();
+      if (epoch !== this.version(track.ref.source)) throw new RequestCancelled();
       if (track.ref.source !== "kugou" || error instanceof RequestCancelled) throw error;
       const candidates = await this.search("netease", `${track.title} ${track.artists.join(" ")}`.trim(), ctx);
       const hit = candidates.items.find(candidate => fallbackMatch(track, candidate));

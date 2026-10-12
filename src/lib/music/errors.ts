@@ -1,14 +1,22 @@
 import { RequestCancelled } from "../requests";
 export type MusicErrorKind = "unsupported" | "unavailable" | "timeout" | "auth_required" | "cancelled"
-  | "network" | "service" | "invalid_response" | "file_missing" | "permission" | "storage" | "upstream_rejected";
+  | "network" | "service" | "invalid_response" | "file_missing" | "permission" | "storage" | "upstream_rejected"
+  | "vip_required" | "copyright_restricted" | "signature_invalid";
+const publicCodes: Record<string, MusicErrorKind> = { NOT_LOGGED_IN:"auth_required", VIP_REQUIRED:"vip_required",
+  COPYRIGHT_RESTRICTED:"copyright_restricted", NETWORK_TIMEOUT:"timeout", SIGNATURE_INVALID:"signature_invalid",
+  UPSTREAM_REJECTED:"upstream_rejected", UNAVAILABLE:"unavailable", NETWORK_ERROR:"network", SERVICE_ERROR:"service",
+  INVALID_RESPONSE:"invalid_response", PERMISSION_DENIED:"permission", STORAGE_ERROR:"storage", UNSUPPORTED_CAPABILITY:"unsupported" };
 export class MusicError extends Error {
   constructor(public readonly kind: MusicErrorKind, message: string) { super(message); this.name = "MusicError"; }
+  get code() { return Object.entries(publicCodes).find(([, kind]) => kind === this.kind)?.[0] ?? this.kind.toUpperCase(); }
   override toString() { return this.message; }
 }
 export function musicError(error: unknown, fallback: MusicErrorKind = "network"): Error {
   if (error instanceof RequestCancelled || error instanceof MusicError) return error;
   const message = error instanceof Error ? error.message : String(error);
-  if (/^\[cancelled\]/.test(message)) return new RequestCancelled();
+  if (/^\[(cancelled|CANCELLED)\]/.test(message)) return new RequestCancelled();
+  const code = /^\[([A-Z_]+)\]\s*(.*)$/s.exec(message);
+  if (code && publicCodes[code[1]]) return new MusicError(publicCodes[code[1]], code[2]);
   // Tagged String errors preserve existing IPC Result<T, String> compatibility.
   const tagged = /^\[(unsupported|unavailable|timeout|auth_required|network|service|invalid_response|file_missing|permission|storage|upstream_rejected)\]\s*(.*)$/s.exec(message);
   if (tagged) return new MusicError(tagged[1] as MusicErrorKind, tagged[2]);

@@ -16,7 +16,7 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
   return {
     id,
     capabilities: { search: "supported", playback: id === "netease" ? "supported" : "best_effort",
-      lyrics: id === "kugou" ? "unsupported" : "supported", account: "supported",
+      lyrics: "supported", account: "supported",
       playlists: id === "netease" ? "supported" : "unsupported" },
     async search(keyword, ctx) {
       const items = await musicInvoke<Song[]>(ctx, "music_search", { source: id, keyword });
@@ -24,12 +24,26 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
       return { items: items.map(fromSong) };
     },
     async resolvePlayback(track, ctx) {
-      const url = await musicInvoke<string>(ctx, "music_play_url", { source: id, id: remoteId(track.ref) });
-      if (typeof url !== "string" || !url.trim()) throw new MusicError("unavailable", id === "qqmusic" ? "该歌曲暂无版权/需VIP，或解析失败" : "音源未返回播放地址");
-      return { requestedRef: track.ref, resolvedTrack: track, url };
+      const mediaSessionId = crypto.randomUUID();
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true; ctx.signal.removeEventListener("abort", release);
+        void invoke("music_release_session", { sessionId: mediaSessionId }).catch(() => { /* backend has a bounded lease lifetime */ });
+      };
+      ctx.signal.addEventListener("abort", release, { once: true });
+      try {
+        const url = await musicInvoke<string>(ctx, "music_play_url", { source: id, id: remoteId(track.ref), mediaSessionId });
+        if (typeof url !== "string" || !url.trim()) throw new MusicError("unavailable", id === "qqmusic" ? "该歌曲暂无版权/需VIP，或解析失败" : "音源未返回播放地址");
+        assertCurrent(ctx);
+        // A completed resource belongs to the player, no longer to the resolver request.
+        ctx.signal.removeEventListener("abort", release);
+        const proxied = /^http:\/\/127\.0\.0\.1:\d+\/media\//.test(url);
+        return { requestedRef: track.ref, resolvedTrack: track, url, release: proxied ? release : undefined,
+          suspend: proxied ? () => invoke<void>("music_suspend_session", { sessionId: mediaSessionId }).catch(() => {}) : undefined };
+      } catch (error) { ctx.signal.removeEventListener("abort", release); throw error; }
     },
     async lyrics(ref, ctx) {
-      if (id === "kugou") return { status: "unsupported", lrc: "" };
       const lrc = await musicInvoke<string>(ctx, "music_lyric", { source: id, id: remoteId(ref) });
       return lrc ? { status: "available", lrc } : { status: "none", lrc: "" };
     },

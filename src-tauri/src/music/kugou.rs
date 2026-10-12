@@ -1,21 +1,112 @@
 use super::{account::read_cookie, http::mclient, MusicItem};
 use std::{future::Future, time::Duration};
-pub(super) const KUGOU_INTERFACE_TIMEOUT: Duration = Duration::from_secs(2);
-pub(super) const KUGOU_TOTAL_BUDGET: Duration = Duration::from_secs(5);
-pub(super) async fn kugou_search(kw: &str) -> Result<Vec<MusicItem>, String> {
-    let resp = mclient()?
-        .get("http://mobilecdn.kugou.com/api/v3/search/song")
-        .query(&[
-            ("format", "json"),
-            ("keyword", kw),
-            ("page", "1"),
-            ("pagesize", "30"),
-        ])
+mod credentials;
+mod lyrics;
+pub(super) use lyrics::lyric;
+pub(super) fn validate_cookie_format(cookie: &str) -> Result<(), String> {
+    credentials::Credentials::parse(cookie).map(|_| ())
+}
+pub(super) async fn validate_account_cookie(cookie: &str) -> Result<(), String> {
+    credentials::verify(cookie).await
+}
+fn validate_hash(hash: &str) -> Result<(), String> {
+    if hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err("[invalid_response] 酷狗歌曲 hash 无效".into())
+    }
+}
+async fn json(request: reqwest::RequestBuilder) -> Result<serde_json::Value, String> {
+    json_with_timeout(request, KUGOU_INTERFACE_TIMEOUT).await
+}
+async fn json_with_timeout(
+    request: reqwest::RequestBuilder,
+    timeout: Duration,
+) -> Result<serde_json::Value, String> {
+    let started = std::time::Instant::now();
+    let mut response = request
+        .header("Referer", "https://www.kugou.com/")
+        .timeout(timeout)
         .send()
         .await
-        .map_err(|e| format!("酷狗搜索失败: {}", e))?;
-    let data: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let info = data["data"]["info"].as_array().ok_or("没有搜到结果")?;
+        .map_err(|error| {
+            if error.is_timeout() {
+                "[timeout] 酷狗请求超时"
+            } else {
+                "[network] 酷狗网络请求失败"
+            }
+        })?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "[service] 酷狗服务 HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        eprintln!(
+            "[music:kugou] stage=body elapsed_ms={} timeout={}",
+            started.elapsed().as_millis(),
+            error.is_timeout()
+        );
+        if error.is_timeout() {
+            "[timeout] 酷狗响应读取超时"
+        } else {
+            "[network] 酷狗响应读取失败"
+        }
+    })? {
+        if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
+            return Err("[invalid_response] 酷狗响应超过限制".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "[invalid_response] 酷狗响应不是有效 JSON".into())
+}
+pub(super) const KUGOU_INTERFACE_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const KUGOU_TOTAL_BUDGET: Duration = Duration::from_secs(5);
+
+#[test]
+fn stalled_search_response_body_is_a_bounded_timeout() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    tauri::async_runtime::block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            assert!(socket.read(&mut request).await.unwrap() > 0);
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{")
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        });
+        let result =
+            json_with_timeout(mclient().unwrap().get(url), Duration::from_millis(100)).await;
+        assert!(result.unwrap_err().starts_with("[timeout]"));
+        server.abort();
+    });
+}
+
+pub(super) async fn kugou_search(kw: &str) -> Result<Vec<MusicItem>, String> {
+    if kw.trim().is_empty() || kw.chars().count() > 256 {
+        return Err("[invalid_response] 请输入1–256字的搜索关键词".into());
+    }
+    let data = json_with_timeout(
+        mclient()?
+            .get("http://mobilecdn.kugou.com/api/v3/search/song")
+            .query(&[
+                ("format", "json"),
+                ("keyword", kw),
+                ("page", "1"),
+                ("pagesize", "30"),
+            ]),
+        KUGOU_TOTAL_BUDGET,
+    )
+    .await?;
+    let info = data["data"]["info"]
+        .as_array()
+        .ok_or("[invalid_response] 酷狗搜索未返回有效歌曲列表")?;
     Ok(info
         .iter()
         .map(|s| MusicItem {
@@ -41,22 +132,25 @@ where
     Fut: Future<Output = Result<String, String>>,
 {
     let deadline = tokio::time::Instant::now() + budget;
+    let mut failure = "[unavailable] 该歌曲暂无版权/需VIP，或解析失败".to_string();
     for index in 0..3 {
         let now = tokio::time::Instant::now();
         if now >= deadline {
             break;
         }
         let attempt_deadline = deadline.min(now + per_attempt);
-        if let Ok(Ok(url)) = tokio::time::timeout_at(attempt_deadline, attempt(index)).await {
-            if !url.is_empty() {
-                return Ok(url);
-            }
+        match tokio::time::timeout_at(attempt_deadline, attempt(index)).await {
+            Ok(Ok(url)) if !url.trim().is_empty() => return Ok(url),
+            Err(_) => failure = "[timeout] 酷狗直链请求超时，请稍后重试".into(),
+            Ok(Err(error)) if error.starts_with('[') => failure = error,
+            _ => {}
         }
     }
-    Err("酷狗直链解析失败或超时，建议换网易云源".into())
+    Err(failure)
 }
 
 pub(super) async fn kugou_play_url(app: &tauri::AppHandle, hash: &str) -> Result<String, String> {
+    validate_hash(hash)?;
     let cookie = read_cookie(app, "kugou")?;
     let client = mclient()?;
     // TODO: 酷狗高级API待后续更新。旧签名/接口仅作尽力解析，失败继续友好降级。
@@ -81,26 +175,20 @@ pub(super) async fn kugou_play_url(app: &tauri::AppHandle, hash: &str) -> Result
             }
         }
         async move {
-            let value: serde_json::Value = request
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .error_for_status()
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
+            let value = json(request).await?;
             let url = if index == 0 {
                 value["url"]
                     .as_array()
                     .and_then(|a| a.first())
                     .and_then(|s| s.as_str())
             } else {
-                value["url"].as_str()
+                value["data"]["play_url"]
+                    .as_str()
+                    .or_else(|| value["url"].as_str())
             };
             url.filter(|url| !url.is_empty())
                 .map(str::to_string)
-                .ok_or_else(|| "接口未返回直链".into())
+                .ok_or_else(|| "[unavailable] 该歌曲暂无版权/需VIP，或解析失败".into())
         }
     })
     .await

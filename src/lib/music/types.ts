@@ -17,6 +17,8 @@ export interface Track {
 }
 export interface PlaybackResource {
   requestedRef: TrackRef; resolvedTrack: Track; url: string; expiresAt?: number; notice?: string;
+  release?: () => void;
+  suspend?: () => Promise<void>;
 }
 export interface SearchPage { items: Track[]; nextCursor?: string }
 export type LyricResult = ({ status: "available"; lrc: string } | { status: "none" | "unsupported"; lrc: "" })

@@ -13,6 +13,49 @@ use std::{
 fn reply(data: Value) -> Value {
     json!({"code":0,"req_0":{"code":0,"data":data}})
 }
+
+#[test]
+fn official_suggestions_keep_real_identity_and_do_not_fabricate_vip_or_duration() {
+    let data = json!({"code":0,"data":{"song":{"itemlist":[{"mid":"003aAYrm3GE0Ac","name":"稻香","singer":"周杰伦"}]}}});
+    let rows = response::suggestions(&data).unwrap();
+    assert_eq!(rows[0].id, "003aAYrm3GE0Ac");
+    assert_eq!(rows[0].fee, -1);
+    assert_eq!(rows[0].duration_ms, 0);
+    assert!(
+        response::suggestions(&json!({"code":0,"data":{"song":{"itemlist":[]}}}))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(response::suggestions(&json!({"code":0,"data":{}})).is_err());
+    assert!(response::suggestions(
+        &json!({"code":0,"data":{"song":{"itemlist":[{"name":"fake"}]}}})
+    )
+    .is_err());
+}
+
+#[test]
+fn desktop_search_comm_matches_official_web_release_without_credentials() {
+    let envelope = request::envelope(Operation::Search, json!({"query":"test"}), None);
+    assert_eq!(envelope["comm"]["ct"], 24);
+    assert_eq!(envelope["comm"]["cv"], 4747474);
+    assert_eq!(envelope["req_0"]["method"], "DoSearchForQQMusicDesktop");
+    assert!(envelope["comm"].get("authst").is_none());
+}
+
+#[test]
+#[ignore = "explicit anonymous official suggestion network check"]
+fn official_suggestions_live_smoke() {
+    tauri::async_runtime::block_on(async {
+        let data = request::suggestions("稻香").await.unwrap();
+        let rows = response::suggestions(&data).unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().any(|song| song.name.contains("稻香")));
+        println!(
+            "anonymous QQ official suggestions: {} real candidates",
+            rows.len()
+        );
+    });
+}
 fn search_reply() -> Value {
     reply(
         json!({"code":0,"body":{"song":{"list":[{"mid":"0039MnYb0qxYhV","name":"测试歌曲","singer":[{"name":"歌手甲"},{"name":"歌手乙"}],"album":{"mid":"004Abc","name":"专辑"},"interval":215,"pay":{"pay_play":1}}]}}}),
@@ -593,4 +636,20 @@ fn live_anonymous_gateway_smoke() {
             .unwrap_err();
         assert!(account.starts_with("[auth_required]"));
     });
+}
+#[test]
+fn search_suggestions_fallback_accepts_gateway_failures_but_not_cancellation_or_storage() {
+    for kind in [
+        "timeout",
+        "network",
+        "service",
+        "invalid_response",
+        "auth_required",
+        "upstream_rejected",
+    ] {
+        assert!(super::search_can_fallback(&format!("[{kind}] test")));
+    }
+    for kind in ["cancelled", "storage", "permission"] {
+        assert!(!super::search_can_fallback(&format!("[{kind}] test")));
+    }
 }

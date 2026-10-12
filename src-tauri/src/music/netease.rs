@@ -116,39 +116,38 @@ pub(super) async fn netease_search(
 }
 
 fn playback_request(id: &str, cookie: &str) -> Result<reqwest::RequestBuilder, String> {
-    Ok(mclient()?
+    let request = mclient()?
         .post("https://music.163.com/api/song/enhance/player/url")
         .header("Referer", "https://music.163.com")
-        .header("Cookie", cookie)
-        .form(&[("ids", format!("[{id}]")), ("br", "128000".to_string())]))
+        .form(&[("ids", format!("[{id}]")), ("br", "128000".to_string())]);
+    Ok(if cookie.is_empty() {
+        request
+    } else {
+        request.header("Cookie", cookie)
+    })
 }
 
 pub(super) async fn netease_play_url(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
     let id = response::input_id(id)?;
     let cookie =
         read_cookie(app, "netease").map_err(|message| response::error("storage", &message))?;
-    let mut missing = None;
-    if let Some(ck) = cookie.as_deref() {
-        let data = json_with_trace(playback_request(&id, ck)?, Some("playback")).await?;
-        if let Some(url) = response::playback(&data)? {
-            return Ok(url);
-        }
-        missing = Some(response::playback_missing(&data));
-    }
-    let mut request = mclient()?
-        .get(format!(
-            "https://music.163.com/song/media/outer/url?id={id}.mp3"
-        ))
-        .header("Referer", "https://music.163.com");
-    if let Some(cookie) = cookie {
-        request = request.header("Cookie", cookie);
-    }
-    let request = request.build().map_err(request_error)?;
-    #[cfg(debug_assertions)]
-    let trace = diagnostics::request("outer", &request);
-    let resp = mclient()?.execute(request).await.map_err(request_error)?;
-    #[cfg(debug_assertions)]
-    diagnostics::response("outer", trace, resp.status(), resp.url(), None);
+    // Free tracks use the same official API without requiring a configured account.
+    let data = json_with_trace(
+        playback_request(&id, cookie.as_deref().unwrap_or(""))?,
+        Some("playback"),
+    )
+    .await?;
+    let missing = match response::playback(&data) {
+        Ok(Some(url)) => return Ok(url),
+        Ok(None) => Some(response::playback_missing(&data)),
+        Err(error) if cookie.is_none() && error.starts_with("[auth_required]") => Some(error),
+        Err(error) => return Err(error),
+    };
+    let resp = super::media_session::public_outer(
+        format!("https://music.163.com/song/media/outer/url?id={id}.mp3"),
+        cookie,
+    )
+    .await?;
     let result = response::outer_url(
         resp.status(),
         resp.url().as_str(),
@@ -230,6 +229,13 @@ pub(super) async fn music_playlist_songs_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_playback_request_does_not_require_or_fabricate_a_cookie() {
+        let request = playback_request("123", "").unwrap().build().unwrap();
+        assert!(!request.headers().contains_key("cookie"));
+        assert!(request.headers().contains_key("referer"));
+    }
 
     #[test]
     fn playback_request_uses_standard_bitrate_and_candidate_credentials() {
