@@ -281,6 +281,26 @@ CREATE TABLE music_accounts (
 );
 "#;
 
+pub(crate) const MIGRATION_V15: &str = r#"
+CREATE TABLE lx_sources (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 128),
+    current_version TEXT,
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+    FOREIGN KEY (id,current_version) REFERENCES lx_source_versions(source_id,id) DEFERRABLE INITIALLY DEFERRED
+);
+CREATE TABLE lx_source_versions (
+    id TEXT PRIMARY KEY NOT NULL,
+    source_id TEXT NOT NULL REFERENCES lx_sources(id) ON DELETE CASCADE,
+    file_hash TEXT NOT NULL CHECK(length(file_hash)=64 AND file_hash NOT GLOB '*[^0-9a-f]*'),
+    byte_length INTEGER NOT NULL CHECK(byte_length BETWEEN 1 AND 1048576),
+    allowed_domains TEXT NOT NULL CHECK(json_valid(allowed_domains) AND json_type(allowed_domains)='array'),
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    UNIQUE(source_id,id)
+);
+CREATE INDEX lx_versions_source ON lx_source_versions(source_id,created_at);
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -365,6 +385,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 14,
             description: "persist_music_account_verification",
             sql: MIGRATION_V14,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 15,
+            description: "add_lx_source_registry_and_versions",
+            sql: MIGRATION_V15,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]

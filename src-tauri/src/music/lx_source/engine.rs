@@ -74,7 +74,7 @@ fn send(output: &mut impl Write, response: &Response<'_>) -> io::Result<()> {
     output.flush()
 }
 
-fn evaluate(request: &Request) -> Result<String, &'static str> {
+fn evaluate(request: &Request, supervised: bool) -> Result<String, &'static str> {
     let deadline = Instant::now() + Duration::from_millis(request.timeout_ms);
     let runtime = Runtime::new().map_err(|_| "engine_unavailable")?;
     // Keep rquickjs's default C allocator: rust-alloc/allocator would disable
@@ -85,6 +85,9 @@ fn evaluate(request: &Request) -> Result<String, &'static str> {
     // Standard ECMAScript intrinsics only, not QuickJS libc / Node / Web APIs.
     let context = Context::full(&runtime).map_err(|_| "engine_unavailable")?;
     let outcome = context.with(|ctx| {
+        if supervised {
+            install_broker(&ctx, &request.request_id)?;
+        }
         let pending = ctx
             .eval::<rquickjs::promise::MaybePromise<'_>, _>(request.script.as_bytes())
             .map_err(|_| "script_error")?;
@@ -145,7 +148,7 @@ pub fn run_stdio() -> i32 {
     {
         return 3;
     }
-    let result = evaluate(&request);
+    let result = evaluate(&request, false);
     let response = match &result {
         Ok(result) => Response::Completed {
             request_id: &request.request_id,
@@ -163,5 +166,110 @@ pub fn run_stdio() -> i32 {
         0
     } else {
         2
+    }
+}
+
+fn install_broker(ctx: &rquickjs::Ctx<'_>, id: &str) -> Result<(), &'static str> {
+    let id = id.to_string();
+    let sequence = std::cell::Cell::new(0u32);
+    let http = rquickjs::Function::new(
+        ctx.clone(),
+        move |url: String| -> rquickjs::Result<String> {
+            use super::lx_protocol::{self as protocol, Event, HttpReply};
+            let next = sequence.get() + 1;
+            if next > 8 || url.len() > 2048 {
+                return Err(rquickjs::Error::new_from_js("request", "limit"));
+            }
+            sequence.set(next);
+            let exchange = || -> Result<String, String> {
+                let frame = protocol::encode(&Event::Http {
+                    id: id.clone(),
+                    sequence: next,
+                    url,
+                })?;
+                let mut output = io::stdout().lock();
+                output
+                    .write_all(&frame)
+                    .and_then(|_| output.flush())
+                    .map_err(|_| "pipe_closed")?;
+                drop(output);
+                let reply: HttpReply = protocol::read(&mut io::stdin().lock())?;
+                if reply.sequence != next {
+                    return Err("protocol_error".into());
+                }
+                serde_json::to_string(&reply).map_err(|_| "protocol_error".into())
+            };
+            exchange().map_err(|_| rquickjs::Error::new_from_js("broker", "reply"))
+        },
+    )
+    .map_err(|_| "engine_unavailable")?;
+    ctx.globals()
+        .set("__lx_http", http)
+        .map_err(|_| "engine_unavailable")?;
+    ctx.eval::<(), _>(
+        r#"Object.defineProperty(globalThis, 'lx', { value: Object.freeze({
+        request: async function(url) {
+            if (typeof url !== 'string') throw Error('invalid_url');
+            const reply = JSON.parse(__lx_http(url));
+            if (reply.error) throw Error(reply.error);
+            return reply.body;
+        }
+    }), writable: false, configurable: false });"#,
+    )
+    .map_err(|_| "engine_unavailable")?;
+    Ok(())
+}
+
+pub fn run_supervised() -> i32 {
+    use super::lx_protocol::{self as protocol, Event, Execute};
+    let request: Execute = match protocol::read(&mut io::stdin().lock()) {
+        Ok(r) => r,
+        Err(_) => return 2,
+    };
+    if request.script.is_empty()
+        || request.script.len() > protocol::MAX_SCRIPT
+        || uuid::Uuid::parse_str(&request.id).is_err()
+        || !(25..=15000).contains(&request.timeout_ms)
+    {
+        return 2;
+    }
+    let send = |event: &Event| -> Result<(), String> {
+        let frame = protocol::encode(event)?;
+        let mut output = io::stdout().lock();
+        output
+            .write_all(&frame)
+            .and_then(|_| output.flush())
+            .map_err(|_| "pipe_closed".into())
+    };
+    if send(&Event::Started {
+        id: request.id.clone(),
+    })
+    .is_err()
+    {
+        return 3;
+    }
+    let result = evaluate(
+        &Request {
+            version: 2,
+            request_id: request.id.clone(),
+            script: request.script,
+            timeout_ms: request.timeout_ms,
+        },
+        true,
+    );
+    let event = match result {
+        Ok(result) => Event::Completed {
+            id: request.id,
+            result,
+        },
+        Err(code) => Event::Failed {
+            id: request.id,
+            code: code.into(),
+        },
+    };
+    if send(&event).is_err() {
+        3
+    } else {
+        0
     }
 }

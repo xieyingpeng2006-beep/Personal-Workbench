@@ -828,3 +828,18 @@ cargo build --offline --locked
 ---
 
 *以上参数属于迁移归档快照；当前工作进展和验证边界以上方交接记录为准。*
+
+
+## 7.40 LX 第二阶段续接：Supervisor、V15、HTTP Broker（2026-10-13）
+
+用户已授权立即实施本步，覆盖7.39的等待边界。HEAD 8da477c起点、325前端/208 Rust；新检查点`.codex-checkpoints/lx-supervisor-20261013/`含完整bundle及SQLite一致性备份。
+
+完成Windows Job的挂起后配置/启动、192MiB和10%CPU/单进程限额、最多两个Worker、专用监管线程、私有管道、取消/强杀/回收；主进程不运行JS或加入Job。V15建立注册/版本及SHA-256文件引用，同源版本外键、事务切换、旧版本保留和加载哈希验证，V1–V14不变。受控Broker独立HTTP Client、精确域名、检查后直接连接的公共DNS地址、逐跳复查、HTTPS443/GET、3秒/3跳/256KiB/8请求限制；无账号、任意头、代理或自动解压。
+
+已接通lx_import_source、lx_list_sources和显式诊断lx_test_source/cancel_request；导入默认禁用不自动执行。最小lx.request(url) Promise桥已实现，完整LX生命周期、四个业务IPC的search/play映射和管理UI仍后续，不将基础设施当作全部LX兼容。没有改动四源播放/导航/全局单Audio契约。
+
+验证：325前端、220 Rust（原194+准入14+本轮12）、前后端构建、严格Clippy通过。真实Job/原生异常/内存/禁止子进程/取消/Drop/并发、SQLite失败回滚/重开/哈希及Broker重定向/超限/超时均覆盖。首次旧V13测试删除临时DB遇Win32 32，原断言保持，最终完整复测通过；证据日志保留。
+
+原生dev与IPC专项结果见docs/LX_PHASE2.md。Job不是AppContainer或漏洞防逃逸保证；真实本地/网易云播放持续性仍须用户人工验收。未自动提交或生成新安装包。根目录和仓库AGENTS/PROJECT_SUMMARY已同步；所有此前完成的项目能力及原P4.5正式发布记录保持。
+
+本轮原生补记：npm run tauri dev 已保留可见“个人工作台”窗口；真实 IPC 导入/列表/执行/SSRF拦截/取消通过，8次UI探针最大6ms，Audio/src/队列/暂停位置保持。初始播放器空闲，不声称真实播放已验收；临时注册记录已清理。详见本轮 native-smoke.json、database-check.json 和 docs/LX_PHASE2.md。

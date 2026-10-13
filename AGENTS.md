@@ -7,7 +7,7 @@
 
 > **后续增强（2026-10-11）：动态照片JPG播放、独立背景声音开关与新增应用自动图标已实现；本轮验证/限制见第四十二节及PROJECT_SUMMARY.md7.33。P4.5原正式发布仍见第四十一节。**
 
-> **LX第二阶段（2026-10-12）已获用户授权，按325前端/194 Rust基线推进；本次只做引擎准入并停在人工验收点。Supervisor/Windows Job Object和V15须在本小步验收后按序继续，历史“尚未授权进入LX”不再限制本阶段。最新范围见第四十八节、PROJECT_SUMMARY.md7.39和docs/LX_PHASE2.md。**
+> **LX第二阶段续接（2026-10-13）：用户已明确授权继续Supervisor/Windows Job Object、V15和HTTP Broker；三部分已实现，325前端/220 Rust、构建和严格Clippy通过。最新范围见第四十九节、PROJECT_SUMMARY.md7.40和docs/LX_PHASE2.md；历史引擎准入暂停已被本次授权覆盖。**
 
 > **QQ音乐第二阶段（2026-10-11）：用户已明确授权并完成V13、MusicService/播放器四源接入、QQ标签与官方侧栏图标验证。最新源码312前端/175 Rust常规回归、严格Clippy及构建通过，tauri dev已保留，待本阶段人工验收。搜索上游限制及后续边界见第四十五节、PROJECT_SUMMARY.md7.36和docs/QQMUSIC_PHASE2.md；不得将历史第一阶段暂停记录当成当前状态。**
 
@@ -32,7 +32,7 @@ P0/P1 一致性与生命周期、P2 模块拆分及发布门禁已完成；P3 �
 | Windows系统 | 托盘显示/隐藏/退出/播放控制、全局媒体键、普通键盘焦点规则、SMTC歌曲/封面/控制桥接和降级；保持前端播放器为唯一播放权威。 |
 | 全局UI | 六入口/双轨悬浮岛/三级应用/折叠与居中响应式、全局及播放器胶囊、普通/全屏黑胶/唱针/封面骨架、舞台测量避让、顶层Portal右侧歌单/队列抽屉。 |
 | P4.5视觉 | 限侧栏/胶囊的SVG折射/RGB液态玻璃、原通透染色/高光/阴影、文字图标对比度；主界面/播放器独立JPG/PNG/GIF/MP4背景、路径配置/选择token/受控授权/暂停清理；透明歌词；11品牌图标/分类回退/上传恢复；移除DEV入口与最终文字细节修复。 |
-| 工程与发布 | 迁移追加至V14且保留V1–V13原SQL、两个lockfiles、325前端/208Rust回归（194原有+14引擎准入）、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
+| 工程与发布 | 迁移追加至V15且保留V1–V14原SQL、两个lockfiles、325前端/220Rust回归（194原有+14引擎准入+12监管与存储网络）、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
 
 详细功能/限制在 PROJECT_SUMMARY.md 1.1–1.2，最终发布状态在 7.32。PROJECT_SUMMARY.md 与本文件的父目录副本和仓库副本须同步；仓库副本纳入 Git，避免只修改仓库外文档而未保存交接成果。
 
@@ -562,3 +562,17 @@ src-tauri/（Rust 后端）
 - 已通过325前端、原194 Rust+新增14进程测试、前端/Debug/Release构建及严格Clippy；同一14项矩阵针对实际Release exe也通过。原生dev窗口已保留，运行故障测试期间13次只读探针最大响应19ms，同Audio/src/队列/暂停状态保持；初始为空闲，不冒充原生实际出声通过。最终证据见docs/LX_PHASE2.md。首次默认并行旧V13/V14测试在删除临时DB时遇Win32 32，原断言不改、串行全量复测通过，原日志保留。既有MSVC linker_messages保留。
 - 隔离Edge使用真实PlayerEngine/HTMLAudio和自建WAV，在local/netease播放中触发真实Worker超时/OOM/强杀/原生abort；同Audio/src/queue、进度/UI响应、零额外loadstart及暂停seek保持通过。网易云IPC为测试替身，不冒充真实账号/CDN播放验收。唯一Audio/HMR owner/媒体代际/暂停意图及原四源实现均未修改。
 - 当前停在引擎准入验收点；未追加V15、未实现完整LX兼容/四IPC/管理UI/回退策略、未自动提交或生成新安装包。完整已完成功能和P4.5原发布仍保留；两份AGENTS/SUMMARY需同步。
+
+
+## 四十九、LX第二阶段续接：Supervisor、V15、HTTP Broker（2026-10-13）
+
+- 用户已明确授权立即继续，覆盖第四十八节的引擎准入等待边界；本轮从8da477c和325/208基线开始。新检查点`.codex-checkpoints/lx-supervisor-20261013/`含验证bundle、HEAD/状态、父目录文档及SQLite一致性备份（integrity_check=ok）。本地DB备份含用户数据，禁止上传/输出凭证。
+- Windows隐藏/挂起创建Worker，Job配置/分配成功后恢复；限额失败拒绝启动。每个Worker进程/Job192MiB、CPU10%硬限、活动进程1，最多2 Worker且同源1个，过载拒绝无队列。KillOnJobClose及TerminateJobObject处理进程树，主应用不加入插件Job。监管/管道写入使用有界专用线程，取消、Future Drop、窗口销毁、源更新和应用退出均终止并回收，默认5秒总预算。
+- 私有匿名管道仅继承显式句柄，v2协议UUID/状态/序号/帧限制，环境仅SystemRoot/WINDIR。v1准入不变；JS堆64MiB/栈512KiB、源码1MiB/帧2MiB/结果64KiB。主进程不初始化QuickJS，无插件错误正文/凭证日志。
+- V15新增lx_sources/lx_source_versions，V1–V14 SQL原样保留。同源复合外键、SHA-256和版本策略；hash.js先原子写文件再事务切换引用，失败保持旧版；加载哈希复核并拒绝链接/reparse/超限。旧版本保留；迟到结果按版本拒绝。只有显式诊断执行，导入默认disabled且不执行。
+- Broker独立复用HTTP Client，无账号/代理/任意请求头，当前HTTPS443/GET文本。精确域名最多16个、每跳检查；DNS所有地址须公网且直接用于连接，拒绝私网/混合解析/IP字面量/非标准端口/userinfo等。单次执行最多8请求，单请求含体/跳转3秒、3跳、256KiB；关闭自动解压。当前最小lx.request(url) Promise桥，不冒充标准LX回调协议/完整音源兼容。
+- 已注册lx_import_source/lx_list_sources/lx_test_source（诊断）并复用cancel_request。完整LX on/send/inited、search/play URL业务IPC及管理UI/聚合回退仍属后续；不修改四源MusicService、player.ts、Audio/HMR/暂停意图。
+- 325前端、220 Rust（202库测试+14准入+4监管集成）及构建/严格Clippy通过。另11个ignored中6个旧按需测试、5个原生故障fixture（驱动显式调用）不计为遗失测试。新增12测试覆盖真实Job/崩溃/内存/挂起/子进程禁止、取消/过载、HTTP跳转/流限额及SQL失败回滚/重开/哈希。旧V13临时DB删除再次Win32 32，原断言保持，完整复测通过且首次日志保留。
+- Job是资源与故障隔离，未实施AppContainer/受限Token，不宣称原生漏洞逃逸或系统故障绝对隔离。未提交/生成安装包。原生开发验收结果及详细操作见docs/LX_PHASE2.md；父目录/仓库两份交接同步。
+
+本轮原生补记：npm run tauri dev 已保留可见“个人工作台”窗口；真实 IPC 导入/列表/执行/SSRF拦截/取消通过，8次UI探针最大6ms，Audio/src/队列/暂停位置保持。初始播放器空闲，不声称真实播放已验收；临时注册记录已清理。详见本轮 native-smoke.json、database-check.json 和 docs/LX_PHASE2.md。

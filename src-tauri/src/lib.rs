@@ -8,6 +8,9 @@ mod lyrics;
 mod migrations;
 mod motion_photo;
 mod music;
+// Public host API for real-process integration tests; never includes engine.rs.
+#[path = "music/lx_source/mod.rs"]
+pub mod lx_source;
 mod persistence;
 mod playlists;
 mod requests;
@@ -39,9 +42,15 @@ pub fn run() {
                 window
                     .state::<music::media_session::MediaSessions>()
                     .release_owner(window.label());
+                #[cfg(windows)]
+                window
+                    .state::<lx_source::supervisor::Supervisor>()
+                    .cancel_owner(Some(window.label()));
             }
         })
         .manage(requests::Requests::default())
+        .manage(lx_source::RegistryLock::default())
+        .manage(lx_source::supervisor::Supervisor::default())
         .manage(music::media_session::MediaSessions::default())
         .manage(music::account::AccountTasks::default())
         .manage(library::ScanTasks::default())
@@ -68,6 +77,9 @@ pub fn run() {
             system_integration::system_player_disconnect,
             system_integration::system_media_metadata,
             requests::cancel_request,
+            lx_source::lx_import_source,
+            lx_source::lx_list_sources,
+            lx_source::lx_test_source,
             persistence::execute_transaction,
             playlists::playlist_list,
             playlists::playlist_items,
@@ -127,6 +139,10 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                use tauri::Manager;
+                #[cfg(windows)]
+                app.state::<lx_source::supervisor::Supervisor>()
+                    .cancel_owner(None);
                 system_integration::shutdown(app);
             }
         });
