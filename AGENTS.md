@@ -7,6 +7,8 @@
 
 > **后续增强（2026-10-11）：动态照片JPG播放、独立背景声音开关与新增应用自动图标已实现；本轮验证/限制见第四十二节及PROJECT_SUMMARY.md7.33。P4.5原正式发布仍见第四十一节。**
 
+> **LX第二阶段（2026-10-12）已获用户授权，按325前端/194 Rust基线推进；本次只做引擎准入并停在人工验收点。Supervisor/Windows Job Object和V15须在本小步验收后按序继续，历史“尚未授权进入LX”不再限制本阶段。最新范围见第四十八节、PROJECT_SUMMARY.md7.39和docs/LX_PHASE2.md。**
+
 > **QQ音乐第二阶段（2026-10-11）：用户已明确授权并完成V13、MusicService/播放器四源接入、QQ标签与官方侧栏图标验证。最新源码312前端/175 Rust常规回归、严格Clippy及构建通过，tauri dev已保留，待本阶段人工验收。搜索上游限制及后续边界见第四十五节、PROJECT_SUMMARY.md7.36和docs/QQMUSIC_PHASE2.md；不得将历史第一阶段暂停记录当成当前状态。**
 
 ## 零、当前全部已完成功能与阶段状态
@@ -30,7 +32,7 @@ P0/P1 一致性与生命周期、P2 模块拆分及发布门禁已完成；P3 �
 | Windows系统 | 托盘显示/隐藏/退出/播放控制、全局媒体键、普通键盘焦点规则、SMTC歌曲/封面/控制桥接和降级；保持前端播放器为唯一播放权威。 |
 | 全局UI | 六入口/双轨悬浮岛/三级应用/折叠与居中响应式、全局及播放器胶囊、普通/全屏黑胶/唱针/封面骨架、舞台测量避让、顶层Portal右侧歌单/队列抽屉。 |
 | P4.5视觉 | 限侧栏/胶囊的SVG折射/RGB液态玻璃、原通透染色/高光/阴影、文字图标对比度；主界面/播放器独立JPG/PNG/GIF/MP4背景、路径配置/选择token/受控授权/暂停清理；透明歌词；11品牌图标/分类回退/上传恢复；移除DEV入口与最终文字细节修复。 |
-| 工程与发布 | 迁移追加至V14且保留V1–V13原SQL、两个lockfiles、325前端/194Rust回归、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
+| 工程与发布 | 迁移追加至V14且保留V1–V13原SQL、两个lockfiles、325前端/208Rust回归（194原有+14引擎准入）、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
 
 详细功能/限制在 PROJECT_SUMMARY.md 1.1–1.2，最终发布状态在 7.32。PROJECT_SUMMARY.md 与本文件的父目录副本和仓库副本须同步；仓库副本纳入 Git，避免只修改仓库外文档而未保存交接成果。
 
@@ -549,3 +551,14 @@ src-tauri/（Rust 后端）
 - useMusicAccounts/MusicAccounts显示灰色未配置、加载验证中并禁用按钮、绿色已验证账号有效、黄色已保存/未验证；自动刷新和重验，面板外不持续轮询，卸载/迟到结果有清理。酷狗同名字段保留最后有效值，空或无效重复项不覆盖有效值。凭证变更按源失效URL，单Audio/已有缓冲/本地歌词及解析不变。
 - 旧319/188回归保留，按用户新语义更新相关断言并新增6/6，当前325前端/194 Rust常规测试（另6个按需专项）及构建/严格Clippy通过。真实SQLite异常输入/成功失败/版本隔离/清除/迁移重开与UI四态/Toast/输入保留均覆盖；Edge隔离三平台流程和亮暗截图通过且已查看。
 - npm run tauri dev重新启动并保留可见/响应正常窗口；原生只读IPC状态可读，V14迁移成功，DB integrity/FK及原业务表与检查点一致。未自动修改真实凭证或触发真实账号验证，等待用户输入三平台Cookie人工验收。未进入LX、未提交/打包；详见PROJECT_SUMMARY.md7.38及docs/MUSIC_ACCOUNT_SAVE.md，父目录/仓库文档同步。
+
+## 四十八、LX第二阶段第一小步：引擎准入（2026-10-12，待人工验收）
+
+- 用户明确要求直接推进插件执行系统；顺序为新检查点→引擎准入/真实子进程终止测试→用户验收→Supervisor/Job Object/私有通信与取消→V15。截图旧312/175及插件V14编号被当前325/194及V15替代；不重做官方通道/账号旧流程。
+- 检查点`.codex-checkpoints/lx-engine-admission-20261012/`包含HEAD 0074fe75b5d604c46214e19cb7740cab2ab4ea51、已校验完整Git bundle、工作区状态/补丁及父目录文档。原工作区干净。本小步无数据库迁移，V15开始前另作SQLite一致性备份。
+- 锁定rquickjs 0.14.0，仅std特性、默认C分配器，禁用rust-alloc/allocator/loader/dyn-load/parallel。main.rs在Tauri启动前识别内部Worker模式，engine.rs仅编入二进制，正常主进程不创建JS Runtime。未新增公开插件IPC或可启用的第三方插件入口。
+- 准入Worker一次请求后退出，长度帧输入上限2MiB、返回字符串64KiB、JS堆64MiB/栈512KiB、单次25–1000ms；同步执行和每个Promise微任务均受绝对期限约束。未暴露文件/Shell/网络/Tauri/账号；异常仅返回固定码，不转换或输出插件异常对象。
+- 新增14项真实进程测试；强杀后wait回收、父进程继续启动健康Worker；原生abort/hang只在测试二进制的专用子进程fixture中注入。该fixture标ignored由驱动显式启动，不是跳过故障验收。生产Supervisor、Job限额、进程树控制和正式取消尚未实施，不能宣称完整安全沙箱已完成。
+- 已通过325前端、原194 Rust+新增14进程测试、前端/Debug/Release构建及严格Clippy；同一14项矩阵针对实际Release exe也通过。原生dev窗口已保留，运行故障测试期间13次只读探针最大响应19ms，同Audio/src/队列/暂停状态保持；初始为空闲，不冒充原生实际出声通过。最终证据见docs/LX_PHASE2.md。首次默认并行旧V13/V14测试在删除临时DB时遇Win32 32，原断言不改、串行全量复测通过，原日志保留。既有MSVC linker_messages保留。
+- 隔离Edge使用真实PlayerEngine/HTMLAudio和自建WAV，在local/netease播放中触发真实Worker超时/OOM/强杀/原生abort；同Audio/src/queue、进度/UI响应、零额外loadstart及暂停seek保持通过。网易云IPC为测试替身，不冒充真实账号/CDN播放验收。唯一Audio/HMR owner/媒体代际/暂停意图及原四源实现均未修改。
+- 当前停在引擎准入验收点；未追加V15、未实现完整LX兼容/四IPC/管理UI/回退策略、未自动提交或生成新安装包。完整已完成功能和P4.5原发布仍保留；两份AGENTS/SUMMARY需同步。

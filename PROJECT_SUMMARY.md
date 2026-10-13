@@ -14,11 +14,13 @@
 
 > **账号最新契约（7.38）：非空Cookie先存SQLite/V14为未验证，后台独立验证；失败不阻止保存、不清空输入。四状态标签、温和Toast、酷狗重复字段容错已实现，325前端/194 Rust及构建/严格Clippy通过，原生dev保留待人工验收。覆盖此前严格验证后保存的历史描述。**
 
+> **LX第二阶段最新续接（7.39）：已按用户授权进入引擎准入，基线325/194；本小步完成后等待用户验收，再继续Supervisor/Job Object和V15。历史“LX尚未开始/未授权”不再代表当前范围。详细执行计划和证据见docs/LX_PHASE2.md。**
+
 > **最新源码：官方通道/媒体会话第一阶段已实现，待人工验收（7.37）。QQ官方候选搜索与酷狗歌词已联网验证；loopback代理真实Edge播放/seek通过；319前端/188 Rust、构建及严格Clippy通过。三平台实际VIP/匿名免费直链尚未端到端验收，LX阶段未开始。**
 
 - Tauri v2 + React 19 + TypeScript 6 + Vite 8；SQLite 经 tauri-plugin-sql 管理。
 - P0/P1 的持久化、事务、取消与错误隔离已完成；P2 结构拆分和发布门禁已完成；P3 音乐适配层和本地曲库已完成并验收；P4.1–P4.4 的系统集成、元数据/封面、歌词和歌单已实现并纳入当前交付；P4.5 已完成并全部验收通过。
-- 原发布自动化基线为 **29 文件 / 297 项前端测试、140 项 Rust 测试**；最新源码为33文件325前端/194 Rust常规回归，另6个专项按需显式运行（见7.38）。发布前重新运行前端测试、Rust test/严格 Clippy/build；前端生产构建由 npm run release 的 hook 强制执行。发布产物记录见 7.32。
+- 原发布自动化基线为 **29 文件 / 297 项前端测试、140 项 Rust 测试**；最新源码为33文件325前端/208 Rust常规回归（194原有+14引擎准入），另6个专项按需显式运行及1个由进程测试显式调用的故障fixture（见7.39）。发布前重新运行前端测试、Rust test/严格 Clippy/build；前端生产构建由 npm run release 的 hook 强制执行。发布产物记录见 7.32。
 - 用户的 P4.5 人工验收与自动化证据分开记录。模拟 IPC、浏览器和本地 Rust 测试不代表所有在线账号/CDN、全部 MP4 编码、所有物理媒体键或所有设备均已逐项端到端测试。
 - 发布入口已建立：package.json 的 `release` 为 `tauri build`，`beforeBuildCommand` 为 `npm run build`；直接打包也经过构建门禁，`frontendDist` 仍为 `../dist`。
 - Git 仓库位于 workbench-tauri，工作区父目录不是仓库。稳定功能基线为 319ba0a；本轮纳入末尾两处文字细节与完整交接文档，随后正式发布。提交与工作树状态以实际 Git 为准。
@@ -682,6 +684,18 @@ cargo build --offline --locked
 - 旧319/188用例保留，相关旧语义断言按本次授权更新，新增6/6：33文件325前端/194 Rust常规回归通过（另6个专项默认忽略），npm build、Cargo offline/locked test、严格Clippy/build通过，lockfiles无变化。SQLite测试覆盖异常输入落盘、失败保留、版本隔离、清除/兼容导入/写失败/全迁移磁盘重开；UI测试覆盖三平台温和失败、加载禁用、自动绿标、存储失败和卸载。
 - 隔离Edge账号专项与亮暗截图通过并已查看：QQ验证失败仍保存、输入保留、温和Toast，酷狗含重复token保存、后台绿标；不使用真实账号。原生IPC只读状态成功，窗口可见/Responding=true；V14 success=1、integrity ok/FK零错误，原业务表与检查点逐行一致。旧网易云配置已导入为unverified，未自动验证或修改真实凭证。
 - npm run tauri dev保留，临时CDP仅本机127.0.0.1进程环境；等待用户输入三个真实Cookie人工验收。未进入LX阶段、未自动提交或重打安装包；父目录/仓库两份AGENTS/SUMMARY同步。
+
+### 7.39 LX第二阶段第一小步：引擎准入（2026-10-12，待人工验收）
+
+- 用户要求直接推进第二阶段，先新检查点→引擎准入→人工验收，再继续Supervisor/Windows Job Object/私有通信/取消与V15。本阶段承接325前端/194 Rust，截图旧312/175与插件V14编号不再采用；账号先保存/独立验证的新契约继续保持。
+- 检查点`.codex-checkpoints/lx-engine-admission-20261012/`，HEAD `0074fe75b5d604c46214e19cb7740cab2ab4ea51`，原工作区干净；完整bundle验证通过，SHA-256 `08A886F7976024086B9418FD7B53ADCEBE980E386A452146AE857DC22F444E50`，父目录文档与状态/补丁已保存。本步不迁移数据库，V15前另备份真实SQLite。
+- `rquickjs = 0.14.0`锁定，仅std和默认C分配器，新增4个lockfile包而不升级既有版本。main.rs在Tauri初始化前分派内部Worker，`music/lx_source/engine.rs`仅供二进制子进程执行，未接公开IPC/前端。正常应用不创建JS Runtime；账号、媒体代理、四源适配器、player.ts和V1–V14未修改。
+- Worker采用一次有界长度帧请求/响应，输入2MiB、输出文本64KiB、JS堆64MiB/栈512KiB、25–1000ms绝对期限；Promise job逐个检查期限。无文件/Shell/网络/Tauri/账号接口；不记录源码或异常正文、不调用不可信toString。当前仅引擎准入，生产Supervisor/Job Object/正式取消和完整安全沙箱尚未完成。
+- 新增14项实际OS进程测试：Promise/Unicode、能力边界、同步/异步死循环、微任务风暴、悬挂Promise、内存/栈、异常脱敏、输出限额、畸形帧、JS强杀、native abort及无法协作中断的挂起；父进程强杀wait并继续创建健康Worker。原生故障仅存在于测试fixture，ignored入口由驱动显式调用。
+- 325前端、原194 Rust+14新增进程测试、前端/Debug/Release构建和严格Clippy通过；同一14项矩阵针对实际Release exe通过。保留既有MSVC linker_messages。默认并行旧V13/V14测试首次在删除临时数据库时遇Win32 32；未修改原断言、串行完整复测通过，失败日志留存。
+- 新增隔离Edge专项，真实Worker超时/OOM/强杀/native abort与本地/网易云适配路径播放并行；同Audio/src/队列、进度、UI心跳/点击、无额外loadstart和暂停seek保持通过。使用生成WAV和模拟网易云IPC，不声称真实VIP/CDN播放已验收。首次测试的播放器遮挡导航问题仅修正测试点击顺序，未改产品界面。
+- npm run tauri dev已打开并保留可见窗口，复用既有WebView profile，临时CDP19227仅127.0.0.1/本进程。运行14项故障专项期间，原生13次只读探针最大响应19ms，同Audio/src/四源队列/暂停位置保持；初始readyState=0、未播放，因此原生实际出声留待人工验收，未改真实账号/曲库/偏好。完整记录见docs/LX_PHASE2.md及检查点native-readonly.json。
+- 本步完成后停在人工验收，不提前落V15或接入自动回退、管理UI和第三方脚本；不自动提交或重打安装包。后续V15仅新增插件注册/版本表、保留V1–V14。父目录与仓库两份AGENTS/SUMMARY同步；完整原有功能和7.32正式发布记录保留。
 
 ## 附录：迁移前的历史归档（个人工作台）
 
