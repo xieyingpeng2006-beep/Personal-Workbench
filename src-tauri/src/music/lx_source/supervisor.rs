@@ -393,7 +393,8 @@ fn run_worker(
                         // Escape terminal controls and redact common credential/URL payloads.
                         if cfg!(debug_assertions) {
                             eprintln!(
-                                "[lx-worker {id}] js_error name={} message={} stack={}",
+                                "[lx-worker {id}] js_error operation={operation} location={} name={} message={} stack={}",
+                                diagnostic_text(&source_location(&stack)),
                                 diagnostic_text(&name),
                                 diagnostic_text(&message),
                                 diagnostic_text(&stack)
@@ -484,6 +485,21 @@ fn failure(sequence: u32, error: String) -> HttpReply {
     }
 }
 
+fn source_location(stack: &str) -> String {
+    stack
+        .split_once("lx-source.js:")
+        .map(|(_, suffix)| {
+            suffix
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == ':')
+                .take(32)
+                .collect::<String>()
+        })
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("lx-source.js:{value}"))
+        .unwrap_or_else(|| "unavailable".into())
+}
+
 fn diagnostic_text(text: &str) -> String {
     let lines: Vec<String> = text
         .lines()
@@ -527,7 +543,16 @@ fn diagnostic_text(text: &str) -> String {
 
 #[cfg(test)]
 mod diagnostic_tests {
-    use super::diagnostic_text;
+    use super::{diagnostic_text, source_location};
+    #[test]
+    fn extracts_source_line_and_column_without_logging_source_text() {
+        assert_eq!(
+            source_location("at native\nat f (lx-source.js:266:17)"),
+            "lx-source.js:266:17"
+        );
+        assert_eq!(source_location("at lx-source.js:2"), "lx-source.js:2");
+        assert_eq!(source_location("at native"), "unavailable");
+    }
     #[test]
     fn details_keep_error_context_but_redact_credentials_urls_and_controls() {
         let log = diagnostic_text("cannot read property 'aesEncrypt'\n at resolve (lx-source.js:12:4)\nAPI_KEY=private\nhttps://example.com/?token=private\n\u{1b}[2J");

@@ -244,3 +244,106 @@ async fn public_mp3_fixture_probes_and_ignores_track_parameters() {
         );
     }
 }
+
+// Local opt-in diagnostic: never embeds or copies a user's third-party script.
+// Policy remains empty: this reproduces JS failures without sending requests.
+#[tokio::test]
+#[ignore = "requires LX_DIAGNOSTIC_SCRIPT pointing to a local source"]
+async fn local_source_resolve_diagnostic() {
+    let path = std::env::var("LX_DIAGNOSTIC_SCRIPT").expect("LX_DIAGNOSTIC_SCRIPT");
+    let script = std::fs::read_to_string(path).unwrap();
+    let result = run(
+        &script,
+        Operation::Resolve {
+            catalog: "wy".into(),
+            music_info: json!({"songmid":"diagnostic"}),
+            quality: "128k".into(),
+        },
+    )
+    .await;
+    // Print only fixed IPC codes, never a returned URL or script contents.
+    eprintln!(
+        "local_source_resolve outcome={}",
+        result.as_ref().map(|_| "ok").unwrap_or_else(|e| e.as_str())
+    );
+    assert!(result.is_err(), "empty policy must deny remote resolution");
+}
+
+#[tokio::test]
+async fn console_groups_at_resolve_entry_do_not_block_network_or_result() {
+    let script = format!("{INIT}lx.on('request',async()=>{{console.group('private track');console.groupCollapsed();console.info('private');console.groupEnd();console.groupEnd();return 'ok'}});");
+    assert_eq!(run(&script, resolve()).await.unwrap(), "ok");
+}
+
+#[tokio::test]
+async fn bounded_buffer_utf8_and_encoding_helpers_match_known_vectors() {
+    let script = format!(
+        r#"{INIT}lx.on('request',async()=>{{
+      const b=Buffer.from('中文🎵'); const slice=b.slice(0,3); slice[0]=0x41;
+      const view=Buffer.from(new Uint8Array([0,65,66,0]).buffer,1,2);
+      const target=new Uint8Array(4); const progress=new TextEncoder().encodeInto('🎵x',target);
+      return {{hex:Buffer.from('中文🎵').toString('hex'),base64:Buffer.from('abc').toString('base64'),
+        decode:Buffer.from('YWJj','base64').toString(),shared:b[0],view:view.toString(),
+        concat:Buffer.concat([Buffer.from('a'),Buffer.alloc(2,'b')]).toString(),
+        isBuffer:Buffer.isBuffer(b),byteLength:Buffer.byteLength('🎵'),progress,encoded:Array.from(target),
+        surrogate:Array.from(new TextEncoder().encode('\ud800')),
+        invalid:new TextDecoder().decode(new Uint8Array([255])),
+        bom:new TextDecoder().decode(new Uint8Array([239,187,191,65])),
+        legacy:lx.utils.buffer.bufToString(lx.utils.buffer.from('中文'))}};
+    }});"#
+    );
+    let result = run(&script, resolve()).await.unwrap();
+    assert_eq!(
+        result,
+        json!({"hex":"e4b8ade69687f09f8eb5","base64":"YWJj","decode":"abc","shared":65,
+        "view":"AB","concat":"abb","isBuffer":true,"byteLength":4,"progress":{"read":2,"written":4},
+        "encoded":[240,159,142,181],"surrogate":[239,191,189],"invalid":"�","bom":"A","legacy":"中文"})
+    );
+}
+
+#[tokio::test]
+async fn crypto_digest_matches_vectors_and_missing_apis_are_named() {
+    let script = format!(
+        r#"{INIT}lx.on('request',async()=>{{
+      const errors=[];
+      for(const fn of [()=>lx.utils.crypto.aesEncrypt('x'),()=>crypto.getRandomValues(new Uint8Array(1)),()=>crypto.subtle.encrypt(),()=>new TextDecoder('gbk')]){{
+        try{{await fn()}}catch(e){{errors.push(e.name+': '+e.message)}}
+      }}
+      return {{hash:Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('abc'))).toString('hex'),errors}};
+    }});"#
+    );
+    let result = run(&script, resolve()).await.unwrap();
+    assert_eq!(
+        result["hash"],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        result["errors"],
+        json!([
+            "UnsupportedAPIError: Unsupported API: lx.utils.crypto.aesEncrypt",
+            "UnsupportedAPIError: Unsupported API: crypto.getRandomValues",
+            "UnsupportedAPIError: Unsupported API: crypto.subtle.encrypt",
+            "UnsupportedAPIError: Unsupported API: TextDecoder encoding gbk"
+        ])
+    );
+}
+
+#[tokio::test]
+async fn buffer_limits_and_utf8_failures_do_not_break_worker_recovery() {
+    let script = format!(
+        r#"{INIT}lx.on('request',async()=>{{
+      let errors=0;
+      for(const fn of [()=>Buffer.alloc(262145),()=>Buffer.alloc(-1),()=>Buffer.from(new ArrayBuffer(262145)),
+        ()=>Buffer.concat([new Uint8Array(200000),new Uint8Array(200000)]),
+        ()=>new TextEncoder().encode('中'.repeat(100000)),
+        ()=>new TextDecoder('utf-8',{{fatal:true}}).decode(new Uint8Array([255]))]){{
+        try{{fn()}}catch{{errors++}}
+      }}
+      return {{errors,healthy:Buffer.from('ok').toString(),boundary:Buffer.alloc(262144,255).toString('hex').length}};
+    }});"#
+    );
+    assert_eq!(
+        run(&script, resolve()).await.unwrap(),
+        json!({"errors":6,"healthy":"ok","boundary":524288})
+    );
+}

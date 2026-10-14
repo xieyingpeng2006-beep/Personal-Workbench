@@ -886,3 +886,13 @@ cargo build --offline --locked
 - 修改前检查点`.codex-checkpoints/lx-playback-20261014/`含代码补丁/未跟踪文件/父目录文档及SQLite一致性备份，integrity=ok。无迁移变更。343前端/239 Rust、严格Clippy、两端构建通过；旧V13临时DB清理首次Win32 32，原断言未改且完整复测通过。
 - 原生复现test的空白名单拒绝，再按用户截图授权保存www.soundhelix.com并启用，保留原脚本哈希和历史版本。真实Worker→loopback代理Range206→原Audio解码成功：时长372.715秒、进度1.483秒、seek12后到13.136秒、同一个Audio。测试临时静音，结束暂停并恢复原muted；未宣称扬声器听感通过。
 - npm run tauri dev最终窗口已保留；native-playback.json/tauri-final.err.log为证据。未提交/打包；本地和其它官方音源逻辑保持，父目录/仓库交接同步。
+
+## 7.45 3.js resolve 异常定位与基础 Polyfill（2026-10-14）
+
+- 用户明确授权本轮直接修改并重启开发版。修改前 HEAD 为2472886，工作区干净；父目录检查点 `.codex-checkpoints/lx-resolve-20261014/` 含 before.bundle、HEAD/状态和两份父目录交接文档。没有数据库/迁移/凭证/用户脚本修改，没有修改 Audio 或官方音乐源。
+- 原版真实 Worker 对已导入3.js（10595字节）复现 TypeError: not a function，位置 lx-source.js:266:17，实际缺少 console.group。脚本在线musicUrl调用远端服务，未调用本地AES/Buffer/TextEncoder。修复group/groupCollapsed/groupEnd等常见console方法为无输出操作。
+- 新增child-only polyfills.js：有界Buffer基础子集、UTF-8 TextEncoder/encodeInto/TextDecoder（fatal/BOM）、SHA-256/384/512摘要；保留MD5和原LX字节助手。单次字节上限256KiB及原Worker资源/时限保持，无新增依赖。AES/RSA、随机数及其它WebCrypto方法明确抛UnsupportedAPIError+具体API名称，不伪造加密结果；完整Buffer/流式TextDecoder未实现。
+- 开发js_error包含operation、location、name、message、stack；命名兼容层文件便于区分，异步HTTP错误保留源脚本请求调用栈。拒绝请求头只打印名称不打印值，限长/脱敏/固定业务IPC码和发布版不打印详情保持。
+- 原3.js修复后越过console.group并发起HTTP，当前明确阻塞为UnsupportedAPIError: Unsupported API: lx.request headers User-Agent, X-Request-Key (header_forbidden)。源脚本调用栈42:18→104:24→276:56；Broker原请求头/域名/DNS/重定向策略未放宽。这不代表解析或第三方在线播放已成功，下一适配点是这两个请求头及跨域转发策略。
+- 346项前端和构建通过，最终诊断6项复测通过；LX集成34项（16兼容+14准入+4监管）串行全通过，新增本地原脚本opt-in诊断也显式通过，256KiB边界最终复测通过。Rust库全量209通过/1失败：既有V14测试在所有迁移/重开持久化断言完成后，tests.rs:138删除临时DB遇Win32 32，单独复测仍失败；未改断言或账号模块，不宣称全部Rust通过。此前高并发LX测试超时、原Job故障用例超时均保留日志，串行LX/Job专项已通过。严格Clippy、fmt检查、Rust构建通过，MSVC既有链接提示保留。
+- npm run tauri dev已重新启动供用户复测；最终进程/窗口状态见本轮日志与dev-status.json。未提交/打包。根目录与仓库AGENTS/PROJECT_SUMMARY同步，详见docs/LX_COMPAT.md；原第三方脚本未复制进仓库。

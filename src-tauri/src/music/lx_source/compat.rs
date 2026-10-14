@@ -38,7 +38,8 @@ fn metadata(script: &str) -> serde_json::Value {
 fn codec(action: String, value: String, format: String) -> rquickjs::Result<String> {
     use base64::Engine;
     let error = || rquickjs::Error::new_from_js("buffer", "encoding");
-    if value.len() > 1048576 {
+    // A JSON byte array of 262144 values equal to 255 occupies 4*N+1 bytes.
+    if value.len() > 4 * 262144 + 1 {
         return Err(error());
     }
     if action == "from" {
@@ -73,12 +74,31 @@ fn codec(action: String, value: String, format: String) -> rquickjs::Result<Stri
             return Err(error());
         }
         match format.as_str() {
-            "utf8" | "utf-8" => String::from_utf8(bytes).map_err(|_| error()),
+            "utf8" | "utf-8" => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+            "utf8-fatal" => String::from_utf8(bytes).map_err(|_| error()),
             "base64" => Ok(base64::engine::general_purpose::STANDARD.encode(bytes)),
             "hex" => Ok(bytes.iter().map(|v| format!("{v:02x}")).collect()),
             _ => Err(error()),
         }
     }
+}
+fn digest(algorithm: String, value: String) -> rquickjs::Result<String> {
+    use sha2::{Digest, Sha256, Sha384, Sha512};
+    let error = || rquickjs::Error::new_from_js("digest", "bounded bytes or algorithm");
+    if value.len() > 4 * 262144 + 1 {
+        return Err(error());
+    }
+    let bytes: Vec<u8> = serde_json::from_str(&value).map_err(|_| error())?;
+    if bytes.len() > 262144 {
+        return Err(error());
+    }
+    let hash = match algorithm.as_str() {
+        "SHA-256" => Sha256::digest(bytes).to_vec(),
+        "SHA-384" => Sha384::digest(bytes).to_vec(),
+        "SHA-512" => Sha512::digest(bytes).to_vec(),
+        _ => return Err(error()),
+    };
+    serde_json::to_string(&hash).map_err(|_| error())
 }
 pub fn run(request: Execute) -> i32 {
     if send(&Event::Started {
@@ -176,6 +196,17 @@ fn evaluate(request: &Execute) -> Result<String, &'static str> {
         })
         .map_err(|_| "engine_unavailable")?;
         let codec = Function::new(ctx.clone(), codec).map_err(|_| "engine_unavailable")?;
+        let digest = Function::new(ctx.clone(), digest).map_err(|_| "engine_unavailable")?;
+        let install: Function = ctx
+            .eval_with_options(include_str!("polyfills.js"), {
+                let mut options = EvalOptions::default();
+                options.filename = Some("lx-polyfills.js".into());
+                options
+            })
+            .map_err(|_| "engine_unavailable")?;
+        let crypto: rquickjs::Object = install
+            .call((codec.clone(), md5.clone(), digest))
+            .map_err(|_| "engine_unavailable")?;
         let diagnostic_id = request.id.clone();
         let initialized = std::rc::Rc::new(std::cell::Cell::new(false));
         let init_flag = initialized.clone();
@@ -209,7 +240,11 @@ fn evaluate(request: &Execute) -> Result<String, &'static str> {
         )
         .map_err(|_| "engine_unavailable")?;
         let factory: Function = ctx
-            .eval(include_str!("compat.js"))
+            .eval_with_options(include_str!("compat.js"), {
+                let mut options = EvalOptions::default();
+                options.filename = Some("lx-compat.js".into());
+                options
+            })
             .map_err(|_| "engine_unavailable")?;
         let observers = rquickjs::Object::new(ctx.clone()).map_err(|_| "engine_unavailable")?;
         observers
@@ -219,7 +254,7 @@ fn evaluate(request: &Execute) -> Result<String, &'static str> {
             .set("error", report_error)
             .map_err(|_| "engine_unavailable")?;
         let bindings: rquickjs::Object = factory
-            .call((emit, poll, clock, md5, codec, config, observers))
+            .call((emit, poll, clock, crypto, codec, config, observers))
             .map_err(|_| "engine_unavailable")?;
         let drive: Function = bindings.get("drive").map_err(|_| "engine_unavailable")?;
         let report: Function = bindings.get("report").map_err(|_| "engine_unavailable")?;

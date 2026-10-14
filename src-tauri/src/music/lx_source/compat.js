@@ -1,4 +1,4 @@
-(function (emit, poll, now, md5, codec, config, diagnostics) {
+(function (emit, poll, now, cryptoApi, codec, config, diagnostics) {
   'use strict';
   const parse = JSON.parse, stringify = JSON.stringify;
   const {inited:markInited,error:reportError} = diagnostics;
@@ -31,14 +31,17 @@
     const method = String(options.method || 'GET').toUpperCase();
     const headers = { ...(options.headers || {}) };
     let body = options.body;
-    if (options.formData !== undefined) throw Error('unsupported_api');
+    if (options.formData !== undefined) throw new TypeError('Unsupported API: lx.request options.formData');
     if (options.form !== undefined) {
       if (body !== undefined) throw Error('invalid_request');
       body = Object.entries(options.form).map(([k,v]) => encodeURIComponent(k)+'='+encodeURIComponent(String(v))).join('&');
       headers['content-type'] = 'application/x-www-form-urlencoded';
     }
     if (body !== undefined && typeof body !== 'string') throw Error('invalid_body');
-    requests.set(id, callback);
+    // Retain the plugin call site: a later HTTP callback otherwise has only drive's stack.
+    const callsite = new Error('lx.request');
+    const blockedHeaders = Object.keys(headers).filter(key => !['accept','content-type','referer'].includes(key.toLowerCase()));
+    requests.set(id, {callback, stack:callsite.stack, blockedHeaders});
     emit(stringify({sequence:id,url,options:{method,headers,body,timeout:options.timeout}}));
     return () => { if (requests.delete(id)) emit(stringify({cancel:id})); };
   }
@@ -67,9 +70,14 @@
     },
     request,
     wb:Object.freeze({version:1,registerSearch(fn){if(search||typeof fn!=='function')throw Error('invalid_handler');search=fn;}}),
-    utils:Object.freeze({buffer,crypto:Object.freeze({md5}),zlib:Object.freeze({})}),
+    utils:Object.freeze({buffer,crypto:cryptoApi,zlib:Object.freeze({})}),
   }),writable:false,configurable:false});
-  Object.defineProperty(globalThis,'console',{value:Object.freeze({log(){},warn(){},error(){}})});
+  // Console formatting is a supported no-op. Never print arbitrary plugin data.
+  const quiet = () => {};
+  Object.defineProperty(globalThis,'console',{value:Object.freeze(Object.fromEntries(
+    ['log','warn','error','info','debug','trace','dir','dirxml','table','assert','clear',
+      'group','groupCollapsed','groupEnd','count','countReset','time','timeLog','timeEnd']
+      .map(name=>[name,quiet]))) });
   globalThis.setTimeout = (fn, delay=0, ...args) => {
     if(typeof fn!=='function'||timers.size>=32) throw Error('timer_limit');
     const id=++timerId; timers.set(id,{at:now()+Math.max(0,Math.min(15000,Number(delay)||0)),fn,args});return id;
@@ -78,13 +86,24 @@
   function drive() {
     try {
       for (const reply of parse(poll())) {
-        const cb=requests.get(reply.sequence); if(!cb) continue;
+        const pending=requests.get(reply.sequence); if(!pending) continue;
         requests.delete(reply.sequence);
         let body=reply.body;
         if(reply.headers?.['content-type']?.toLowerCase().includes('json') && body) {
           try {body=parse(body);} catch (cause) {report(cause);throw Error('http_json');}
         }
-        cb(reply.error ? Error(reply.error) : null, {statusCode:reply.status,headers:reply.headers,body}, body);
+        let failure = null;
+        if (reply.error) {
+          failure = new Error(reply.error);
+          if (reply.error === 'header_forbidden' && pending.blockedHeaders.length) {
+            failure.name = 'UnsupportedAPIError';
+            // Header names only; values may be secrets. Bound and sanitize even names.
+            const names = pending.blockedHeaders.slice(0,8).map(key => /^[a-z0-9-]{1,40}$/i.test(key) ? key : '[invalid header name]');
+            failure.message = 'Unsupported API: lx.request headers ' + names.join(', ') + ' (header_forbidden)';
+          }
+          failure.stack = pending.stack;
+        }
+        pending.callback(failure, {statusCode:reply.status,headers:reply.headers,body}, body);
       }
       for(const [id,timer] of Array.from(timers)) if(timer.at<=now()) {
         timers.delete(id);timer.fn(...timer.args);

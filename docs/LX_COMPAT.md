@@ -95,3 +95,18 @@ SMTC元数据校验补齐qqmusic/lx来源；LX不提供系统封面网络地址�
 检查点：`.codex-checkpoints/lx-playback-20261014/`，包含完整代码快照与SQLite一致性备份（integrity=ok）。343前端/239 Rust（209库+12兼容+14准入+4监管）、严格Clippy与两端构建通过。第一次旧V13磁盘测试清理遇Win32 32，原断言保持，完整复测通过；前端生命周期回归保持原6监听器断言，最终全部通过。
 
 原生真实测试（native-playback.json）：对用户已填写授权的test音源保存www.soundhelix.com并重新启用，保留原SHA-256及历史版本。真实代理返回206/audio-mpeg、bytes0–127/8945229；同一个Audio readyState4，时长372.715秒，进度1.483秒，seek12后推进到13.136秒。测试临时静音，最终暂停并恢复原muted；听感仍由用户确认。开发版已重启并保留，日志tauri-final.err.log。
+
+## 2026-10-14：3.js resolve 定位与基础 API 兼容
+
+真实已导入 3.js（10595 字节，SHA-256 8321e096f476635233bdefb9efd68bd690436ccee85b11279c1fd2e2e591c6e3）在原版 Worker 中稳定复现 `TypeError: not a function`，位置 `lx-source.js:266:17`，对应 console.group。该脚本在线 musicUrl 使用远端服务，并没有在本地调用 AES、Buffer 或 TextEncoder；不能根据网易云来源推断其本地加密依赖。
+
+已支持 console.group/groupCollapsed/groupEnd 等常见方法为无输出操作，不输出插件任意内容。开发 js_error 日志增加 operation 和独立 location，保留 name/message/stack；异步 HTTP 错误保留原始请求调用栈，拒绝的请求头仅显示名称、不显示值。业务 IPC 仍只返回固定错误码，发布版不输出 JS 详情。
+
+新增 child-only polyfills.js，无新依赖：
+- Buffer 的 from/alloc/concat/isBuffer/byteLength、toString/slice/subarray/toJSON；UTF-8、hex、base64、latin1/binary/ascii 编解码。单次数据最大 256 KiB，保留 Worker 64 MiB 堆与原预算。它是明确的有限子集，不是完整 Node Buffer。
+- TextEncoder encode/encodeInto 支持中文、补充平面字符与孤立代理项替换；TextDecoder 支持 UTF-8、fatal 与 BOM，其他编码/stream 明确拒绝。
+- 原 MD5 保留；WebCrypto subtle.digest 支持 SHA-256/384/512，复用 Rust sha2。AES/RSA、随机数和其它 WebCrypto 操作明确抛 UnsupportedAPIError 并标明 API，不返回伪造的密码学结果。
+
+原脚本修复后已越过 console.group 并进入 HTTP。当前准确阻塞为 `UnsupportedAPIError: Unsupported API: lx.request headers User-Agent, X-Request-Key (header_forbidden)`，调用栈 `lx-source.js:42:18 -> 104:24 -> 276:56`。Broker 仍只授权 Accept/Content-Type/Referer，未静默放宽网络/凭证请求头能力。该结果不是解析成功或真实播放验收；后续适配需针对这两个请求头及跨域重定向的转发策略处理，而不是盲目增加加密算法。
+
+本轮检查点在父目录 `.codex-checkpoints/lx-resolve-20261014/`：before.bundle/head.txt、before-resolve.log、after-resolve.log。新增 opt-in 测试 `local_source_resolve_diagnostic` 由 LX_DIAGNOSTIC_SCRIPT 指定本机文件，使用空域名策略、不改写脚本、不联网、不修改数据库。原脚本不复制进仓库。最终验证结果见 AGENTS 第五十四节与 PROJECT_SUMMARY 7.45。
