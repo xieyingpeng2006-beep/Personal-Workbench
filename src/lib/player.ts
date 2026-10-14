@@ -13,8 +13,8 @@ const songKey = (song: Song) => trackKey(fromSong(song));
 
 export class PlayerEngine {
   audio = new Audio();
-  private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], qqmusic: [], local: [] };
-  private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, qqmusic: -1, local: -1 };
+  private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], qqmusic: [], local: [], lx: [] };
+  private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, qqmusic: -1, local: -1, lx: -1 };
   private playbackSource: SourceId = "netease";
   private restoredQueue = false;
   get queue() { return this.queues[this.playbackSource]; }
@@ -85,6 +85,23 @@ export class PlayerEngine {
 
   private syncPlaying() { this.playing = !this.disposed && !this.audio.paused && !this.audio.ended; }
 
+  private audioDiagnostic(event: string) {
+    if (!import.meta.env.DEV) return;
+    const audio = this.audio;
+    let address = 'empty';
+    try {
+      const url = new URL(audio.currentSrc || audio.src);
+      address = url.hostname === '127.0.0.1' ? `${url.origin}/media/[session]` : url.protocol;
+    } catch { /* No URL has reached Audio yet. */ }
+    const code = audio.error?.code ?? 0;
+    const detail = {event,source:this.activeSong?.source??null,address,code,
+      reason:['none','aborted','network','decode','unsupported_source'][code]??'unknown',
+      message:audio.error?.message?.replace(/https?:\/\/\S+/g,'[url]').slice(0,256)??'',
+      readyState:audio.readyState,networkState:audio.networkState,paused:audio.paused,currentTime:audio.currentTime};
+    if (event === 'error' || event === 'resolve_or_play_rejected') console.error('[audio]',detail);
+    else console.debug('[audio]',detail);
+  }
+
   private bindMedia(key: string) {
     const generation = this.mediaGeneration;
     const audio = this.audio, source = audio.src;
@@ -100,7 +117,7 @@ export class PlayerEngine {
         else this.next();
       },
       timeupdate: () => { if (current()) { this.cur = audio.currentTime; this.syncPlaying(); this.emit(); } },
-      durationchange: () => { if (current()) { this.dur = Number.isFinite(audio.duration) ? audio.duration : 0; this.emit(); } },
+      durationchange: () => { if (current()) { this.dur = Number.isFinite(audio.duration) ? audio.duration : 0; this.audioDiagnostic('durationchange');this.emit(); } },
       play: () => {
         if (!current()) return;
         // A delayed play event cannot undo a user's explicit pause.
@@ -115,6 +132,7 @@ export class PlayerEngine {
       },
       error: () => {
         if (!current() || !audio.error) return;
+        this.audioDiagnostic('error');
         if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));
         this.stopMedia();
         this.requests.cancel();
@@ -314,6 +332,7 @@ export class PlayerEngine {
       this.audio.src = url;
       this.loadedKey = key;
       this.bindMedia(key);
+      this.audioDiagnostic('src_assigned');
       this.playIntent = true;
       this.error = notice ?? "";
       // Lyrics settle independently of autoplay and may be refreshed in place.
@@ -326,12 +345,13 @@ export class PlayerEngine {
       }
     } catch (error) {
       if (current() && !(error instanceof RequestCancelled)) {
+        this.audioDiagnostic('resolve_or_play_rejected');
         musicService.invalidate(fromSong(s));
         // Autoplay rejection does not invalidate the media already assigned.
         // A subsequent user gesture can resume it without another URL lookup.
         if (this.audio.error) this.loadedKey = null;
         this.playIntent = false; this.canAdvance = false; this.syncPlaying();
-        this.error = "播放失败：" + String(error); this.emit();
+        this.error = "播放失败：" + (String(error)==='domain_forbidden'?'音频域名未获授权，请在 LX 音源的“已选音源运行域名”中保存对应域名并重新启用。':String(error)); this.emit();
       }
     } finally {
       if (current()) {

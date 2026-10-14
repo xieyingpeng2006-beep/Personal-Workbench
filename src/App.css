@@ -903,3 +903,13 @@ body.reduce-transparency .confirm-card{background:#fff8e6}
 .mp-lyric-preview { max-height:200px; overflow:auto; margin-top:14px; padding:14px; border:1px solid var(--line); border-radius:14px; line-height:1.8; overflow-wrap:anywhere; }
 .mp-lyric-preview strong { display:block; margin-bottom:6px; }
 @media (prefers-reduced-motion: reduce) { .mp-lyric .mp-line { transition:none; } }
+
+/* LX management stays inside the existing music panel. */
+.mp-top:has(.lx-sources) { z-index: 6; }
+.lx-sources { position: absolute; top: calc(100% + 4px); left: 16px; right: 16px; margin: auto; max-width: 900px; max-height: min(60vh, 520px); box-shadow: var(--shadow-lg); overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); background: var(--color-surface); }
+.lx-sources p { margin: 6px 0; font-size: 12px; overflow-wrap: anywhere; }
+.lx-fields { display: flex; flex-wrap: wrap; gap: 6px; }
+.lx-sources input,.lx-sources select,.lx-sources textarea { max-width: 100%; padding: 6px; color: var(--text); background: var(--color-surface); border: 1px solid var(--line); border-radius: 6px; }
+.lx-sources button { padding: 6px 10px; margin: 3px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: var(--color-surface); cursor: pointer; }
+.lx-sources button:disabled { opacity: .5; cursor: default; }
+.lx-sources textarea { display: block; width: 100%; min-height: 65px; }

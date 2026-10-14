@@ -1,5 +1,14 @@
 # AGENTS.md
 
+> **LX播放修复（2026-10-14）：空的已保存白名单导致resolve后拒绝，现支持显式编辑保存；真实原生代理206、Audio进度和seek通过。343前端/239 Rust、Clippy及构建通过；最新第五十三节/7.44。**
+
+> **LX JS错误诊断与极简MP3音源（2026-10-14）：最新范围见第五十二节、PROJECT_SUMMARY.md7.43、examples/lx/README.md。开发版提供有限长且脱敏的异常name/message/stack；业务IPC仍只返回固定码。**
+
+> **LX 初始化超时修复（2026-10-14）：Probe 15秒、分阶段安全日志、普通JS严格模式兼容，336前端/235 Rust及严格Clippy/构建通过。最新续接见第五十一节和PROJECT_SUMMARY.md7.42。**
+
+> **LX 兼容层与 IPC（2026-10-13）已实现，最新335前端/232 Rust，严格Clippy及构建通过，tauri dev供验收。最新范围以第五十节、PROJECT_SUMMARY.md7.41与docs/LX_COMPAT.md为准，历史阶段等待不覆盖本轮授权。**
+
+
 > 本文件是给 AI 编码代理（Codex、Claude Code 等）在本仓库协作时的操作指南。
 > 项目：**个人工作台**（`workbench-tauri`）—— Tauri v2 + React 19 + TypeScript + Rust 桌面应用。
 
@@ -25,14 +34,14 @@ P0/P1 一致性与生命周期、P2 模块拆分及发布门禁已完成；P3 �
 | AI与桌宠 | DeepSeek流式聊天、Key/连接/余额/用量、附件、业务工具查询和写入确认、操作记录/撤销及记忆；请求停止/代际隔离；透明鲸鱼娘动作/拖拽/点击回应/菜单/台词。在线与语音能力依赖账号、网络及WebView支持。 |
 | 应用与偏好 | 内置/自定义应用、分类导航、收藏/排序/编辑/启动、业务全局搜索/快捷记账/快捷键帮助、提醒/Toast、亮暗及减少透明/动态偏好、本地启动口令（非数据加密）。 |
 | 数据基础 | SQLite业务持久化、保存后提交UI、真实事务/失败保留、JSON备份恢复、CSV/ICS/JSON-LD导入、CSV/iCal/Markdown/JSON-LD导出、7份日期快照、确认清空；原子文件、SSE解码、请求取消、模块化hooks与IPC。 |
-| 音乐播放 | 网易云/酷狗/QQ音乐/本地MusicService、四源队列、进度/音量/切歌/循环、切页收起不断播、连接复用/缓存/合并/回退/错误分类、全局唯一Audio/HMR owner/代际/播放意图/清理。酷狗VIP高级API未实施。 |
+| 音乐播放 | 网易云/酷狗/QQ音乐/本地MusicService及LX临时试听、四源持久业务与独立LX会话队列、进度/音量/切歌/循环、切页收起不断播、连接复用/缓存/合并/回退/错误分类、全局唯一Audio/HMR owner/代际/播放意图/清理。酷狗VIP高级API未实施。 |
 | 曲库与元数据 | V9目录/曲目/映射、扫描取消/进度/标签/原子导入重扫、路径与完整元数据去重、重叠/失联/移除、受控asset Range/seek；V10手动元数据及重扫保留；V11内嵌/sidecar/手动封面、异步解码及列表统一缩略图。 |
 | 歌词 | LRC及后加发现/重扫原位刷新、严格在线匹配、V12持久缓存/手动绑定、搜索预览/导入/恢复自动/重新加载、高亮/渐隐/换行/跟随、点击seek含0秒、Pointer拖动浏览/时间预览与松开恢复。 |
 | 歌单与M3U | V12本地歌单CRUD/去重添加/移除、右键新建并添加、即时刷新/失效快照/按源播放、网易云歌单独立页签、M3U/M3U8编码/路径预览确认导入及原子顺序导出。库外文件不自动导入，在线导出为稳定页面链接。 |
 | Windows系统 | 托盘显示/隐藏/退出/播放控制、全局媒体键、普通键盘焦点规则、SMTC歌曲/封面/控制桥接和降级；保持前端播放器为唯一播放权威。 |
 | 全局UI | 六入口/双轨悬浮岛/三级应用/折叠与居中响应式、全局及播放器胶囊、普通/全屏黑胶/唱针/封面骨架、舞台测量避让、顶层Portal右侧歌单/队列抽屉。 |
 | P4.5视觉 | 限侧栏/胶囊的SVG折射/RGB液态玻璃、原通透染色/高光/阴影、文字图标对比度；主界面/播放器独立JPG/PNG/GIF/MP4背景、路径配置/选择token/受控授权/暂停清理；透明歌词；11品牌图标/分类回退/上传恢复；移除DEV入口与最终文字细节修复。 |
-| 工程与发布 | 迁移追加至V15且保留V1–V14原SQL、两个lockfiles、325前端/220Rust回归（194原有+14引擎准入+12监管与存储网络）、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
+| 工程与发布 | 迁移追加至V15且保留V1–V14原SQL、两个lockfiles、335前端/232Rust回归（含LX兼容与执行网络测试）、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
 
 详细功能/限制在 PROJECT_SUMMARY.md 1.1–1.2，最终发布状态在 7.32。PROJECT_SUMMARY.md 与本文件的父目录副本和仓库副本须同步；仓库副本纳入 Git，避免只修改仓库外文档而未保存交接成果。
 
@@ -576,3 +585,46 @@ src-tauri/（Rust 后端）
 - Job是资源与故障隔离，未实施AppContainer/受限Token，不宣称原生漏洞逃逸或系统故障绝对隔离。未提交/生成安装包。原生开发验收结果及详细操作见docs/LX_PHASE2.md；父目录/仓库两份交接同步。
 
 本轮原生补记：npm run tauri dev 已保留可见“个人工作台”窗口；真实 IPC 导入/列表/执行/SSRF拦截/取消通过，8次UI探针最大6ms，Audio/src/队列/暂停位置保持。初始播放器空闲，不声称真实播放已验收；临时注册记录已清理。详见本轮 native-smoke.json、database-check.json 和 docs/LX_PHASE2.md。
+
+## 五十、LX 兼容层与业务 IPC（2026-10-13，待人工验收）
+
+- 用户已授权完成本小步，覆盖第四十九节“后续兼容层”的限制。起点323bb00、325前端/220 Rust；修改前完整Git bundle、HEAD/状态/父目录文档与SQLite一致性备份在`.codex-checkpoints/lx-compat-20261013/`。本轮V1–V15 SQL不变，未新增迁移。
+- 管理IPC为lx_pick_source_file/lx_import_source/lx_list_sources/lx_set_source_status；原生选择器只返回窗口绑定/单次/120秒token，URL下载与运行域名独立授权，保存默认停用、SHA-256原子文件+事务版本引用。启用先Probe并校验能力，旧诊断lx_test_source不再注册，不能绕过启用状态执行。
+- child-only兼容层实现on/request、send/inited、Promise/异步回调/取消、受限timer/buffer/MD5；标准LX仅解析musicUrl，搜索必须显式wb.search.v1。lx_search过滤字段与数量，lx_get_play_url只返回无Cookie的loopback媒体地址；版本/状态代际复核，注册与停用同一门控同步准入，避免已停用快照迟启动。
+- Broker扩展GET/POST/HEAD、受限Accept/Content-Type/Referer、API body/响应限额、并发4/总8请求、取消句柄；HTTPS443/精确域名/全部DNS公网/混合回答拒绝/逐跳检查保持，无系统代理/Cookie/Authorization。插件媒体最多8会话/4流，不占官方流配额，Range/HEAD/206/416及停用撤销通过。
+- 前端仅在原音乐面板新增“LX 音源”管理/搜索/解析试听。沿用唯一Audio与生命周期，新增临时lx身份/队列/HMR，禁用持久化歌单/歌词写入入口；本轮不做聚合搜索、跨源回退或版本回滚UI，不改三级导航。
+- 最终335前端（35文件）、232 Rust常规测试（207库+7兼容+14准入+4监管）、构建和严格Clippy通过。旧11个ignored与新增1个浏览器按需专项不计为遗失测试，原生故障fixture由驱动显式调用；官方/插件两项真实HTMLAudio专项均显式通过。默认高并发前端复测出现12项5000ms超时，原断言/超时不变，按maxWorkers=2完整复测通过，保留负载日志。
+- 自建Worker→Broker JSON→媒体代理全链路及Range/撤销通过；真实Edge 10秒WAV播放/暂停/seek7秒/继续播放通过。local/netease隔离页面在Supervisor/Job故障矩阵中保持同Audio/src/队列、零额外loadstart、进度/UI心跳和暂停seek。网易云为音频IPC测试替身，不冒充真实账号/CDN验收。
+- 原生真实IPC导入/启用/扩展搜索/解析/SSRF/停用回收死循环/初始化失败保持禁用通过；最初播放器空闲，8次UI探针最大5ms。只清理自建注册记录，数据库插件/版本表恢复0行；20表核验中19表与检查点一致，music_accounts仅revision/checked_at/failure_code不同，Cookie不变，不回滚现有验证状态。
+- 修复Worker提前完成时迟到HTTP回复遇关闭输入导致pipe_closed误报的竞态，监管继续读取最终输出；20轮压力回归与全部故障播放专项通过，首次失败日志保留。400/736/1280px亮暗UI检查及代表截图已查看。
+- npm run tauri dev保持运行供用户验收。Job不是AppContainer；不承诺任意原生漏洞绝对隔离，脚本未获本地文件/账号/任意网络能力。真实第三方脚本兼容、原生文件选择器交互与最终听感仍需人工验收。未提交/打包，父目录与仓库文档同步；接口/限额/证据详见docs/LX_COMPAT.md。
+
+2026-10-14续接：实现与测试结果沿用本节，补齐7.41/docs交接并重新启动开发版；不重跑旧阶段或变更账号/播放配置。
+
+## 五十一、LX 初始化超时诊断与独立预算（2026-10-14）
+
+- 针对社区 3.js 检查并启用超时，修改前保留 HEAD、完整工作区补丁、未跟踪文件和父目录文档，检查点为 `.codex-checkpoints/lx-init-timeout-20261014/`。本轮不改 SQLite/迁移/账号/用户音源文件；实际 3.js 为 10595 字节，其元数据自校验静态计算匹配，不把超时直接归因于文件大小。
+- Probe 独立预算从 5 秒调为 15 秒；搜索/解析仍为 5 秒，Broker 每请求仍最多 3 秒，Job/堆/栈/并发/白名单限制不变。Probe 截止返回 init_timeout；UI 显示“插件初始化超时，可能是脚本过大或包含复杂的同步网络请求”，失败不提交启用状态。
+- Worker 以固定枚举、每阶段一次的诊断帧传回主进程，记录 Runtime/兼容层/脚本求值/等待 inited/初始化完成耗时；主进程记录 HTTP 序号、耗时、固定结果码和状态码。脚本求值包括解析及同步执行，不冒充纯解析耗时；不输出脚本、URL、请求头/body/密钥。Worker stderr 仍是协议管道，不允许直接打印日志。
+- 修复引擎强制严格模式与普通 LX 脚本赋值语义不兼容；用户脚本自行选择 use strict，兼容层仍严格模式。未改写第三方脚本、自校验或放宽宿主能力。
+- 完整前端336项、Rust235项（207库+10兼容+14准入+4监管）、严格Clippy、两端构建通过，既有MSVC linker提示保留。新增真实进程用例覆盖5.5秒初始化成功/解析仍5秒、15秒死循环回收与后续成功、及时取消、严格模式及元数据；新增UI超时提示与禁用保留测试。日志在本轮检查点目录。
+- 开发版按用户要求重启供复测；未代替用户声称社区3.js已兼容或在线播放已通过，实际停留阶段以新的tauri-dev.err.log为准。未提交/打包。
+
+## 五十二、LX JS 错误详情与极简 MP3 测试（2026-10-14）
+
+- 用户要求为 resolve 的 script_error 增加 JS name/message/stack，并提供公开 MP3 测试音源。修改前检查点为 `.codex-checkpoints/lx-js-errors-20261014/`，包含 HEAD、工作区补丁、未跟踪文件和父目录文档；无数据库/迁移修改。
+- 兼容层同步异常、异步 Promise 拒绝、JSON body 解析错误都经私有 JsError 帧传回 Supervisor；每执行最多一次，字段限长，固定 lx-source.js 文件名保留行列。开发终端 JSON 转义并对常见凭证/URL/长 token 做启发式脱敏；不保证任意自定义文本完全无敏感信息。发布版不打印详情，业务 IPC 仍保留 init_error/script_error 等固定码。修正 token: 脱敏误遮蔽 JSON unexpected token 的问题。
+- `examples/lx/test.js` 忽略歌曲参数固定返回 SoundHelix-Song-1.mp3，白名单只需 www.soundhelix.com；同目录 README 给出本地导入/启用/默认 JSON 试听/seek 步骤。不预装、不自动启用用户源、不改播放状态；真实听感由用户复测。
+- 公开地址在本轮 HEAD 返回 200 audio/mpeg；字节0–127请求返回206、Content-Range正确。这是直接上游可达性测试，不冒充实际应用已出声。真实Worker测试已验证该文件的Probe和不同musicInfo解析均返回相同地址，媒体仍经原Broker白名单/DNS及loopback代理。
+- 前端339项全部用例验证通过（首次338通过/原releaseGate临时目录EPERM失败；保持断言单独复测2项通过），前端构建通过。Rust238项完整回归（208库+12兼容+14准入+4监管）通过；最终脱敏调整单测通过，严格Clippy通过。新增覆盖同步TypeError/JSON SyntaxError/异步RangeError、异常getter失败、日志一次/限长/脱敏/控制符、极简音源忽略参数；真实日志证据见rust-tests.log。既有MSVC提示保留。
+- Probe15秒/搜索解析5秒、HTTP3秒、Job/堆/栈/请求限额保持。开发版按用户要求重启供抓日志；最新日志目录同本轮检查点。未提交/打包。
+
+## 五十三、LX 播放域名与 Audio/SMTC 诊断修复（2026-10-14）
+
+- 已确认test音源保存的V15白名单为[]，用户截图上方域名输入仅用于新导入，Worker成功后在媒体代理创建前domain_forbidden，Audio未收到URL；不是CORS问题。
+- 列表返回真实allowed_domains，UI分开新导入与已有源的域名编辑。新增lx_set_source_domains：哈希复核、新版本事务/CAS、保留历史策略、停用并撤销旧Worker/媒体会话、重新检查启用。新增回归覆盖已保存域名显示、旧版本失败回滚及维持其它域名拒绝。
+- 开发终端增加[lx-media]校验/代理就绪日志，前端[audio]记录src赋值、durationchange、MediaError code/reason/message及网络/就绪状态；脱敏URL，保持原6监听器及唯一Audio。domain_forbidden给出明确的保存域名操作指引。
+- SMTC支持qqmusic/lx，LX封面不走系统网络取图；空id/title清空元数据，空artist/album规范为空字符串，同步失败不再Toast或无限重试，不阻塞Audio。
+- 修改前检查点`.codex-checkpoints/lx-playback-20261014/`含代码补丁/未跟踪文件/父目录文档及SQLite一致性备份，integrity=ok。无迁移变更。343前端/239 Rust、严格Clippy、两端构建通过；旧V13临时DB清理首次Win32 32，原断言未改且完整复测通过。
+- 原生复现test的空白名单拒绝，再按用户截图授权保存www.soundhelix.com并启用，保留原脚本哈希和历史版本。真实Worker→loopback代理Range206→原Audio解码成功：时长372.715秒、进度1.483秒、seek12后到13.136秒、同一个Audio。测试临时静音，结束暂停并恢复原muted；未宣称扬声器听感通过。
+- npm run tauri dev最终窗口已保留；native-playback.json/tauri-final.err.log为证据。未提交/打包；本地和其它官方音源逻辑保持，父目录/仓库交接同步。

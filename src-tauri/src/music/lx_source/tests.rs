@@ -2,6 +2,73 @@ use super::{broker::Policy, store};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 #[tokio::test]
+async fn domain_edits_are_versioned_disabled_and_stale_updates_roll_back() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    for migration in crate::migrations::migrations() {
+        sqlx::raw_sql(migration.sql).execute(&pool).await.unwrap();
+    }
+    let root = std::env::temp_dir().join(format!("wb-lx-policy-{}", uuid::Uuid::new_v4()));
+    let source = store::import(
+        &pool,
+        &root,
+        None,
+        "fixture".into(),
+        "'ok'".into(),
+        Policy::new(vec![]).unwrap(),
+    )
+    .await
+    .unwrap();
+    store::set_enabled(&pool, &source.id, &source.version, true)
+        .await
+        .unwrap();
+    store::set_domains(
+        &pool,
+        &source.id,
+        &source.version,
+        Policy::new(vec!["www.soundhelix.com".into()]).unwrap(),
+    )
+    .await
+    .unwrap();
+    let saved = store::list(&pool).await.unwrap().remove(0);
+    assert!(!saved.enabled);
+    assert_ne!(saved.version, source.version);
+    assert_eq!(saved.file_hash, source.file_hash);
+    assert_eq!(saved.allowed_domains, vec!["www.soundhelix.com"]);
+    let policy = store::load(&pool, &root, &source.id).await.unwrap().2;
+    assert!(policy
+        .validate(
+            &reqwest::Url::parse("https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")
+                .unwrap()
+        )
+        .is_ok());
+    assert!(policy
+        .validate(&reqwest::Url::parse("https://example.com/song").unwrap())
+        .is_err());
+    assert!(store::set_domains(
+        &pool,
+        &source.id,
+        &source.version,
+        Policy::new(vec!["example.com".into()]).unwrap()
+    )
+    .await
+    .is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM lx_source_versions")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(store::list(&pool).await.unwrap()[0].version, saved.version);
+    pool.close().await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn registry_update_is_atomic_versions_survive_and_hash_is_verified() {
     let root = std::env::temp_dir().join(format!("wb-lx-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&root).unwrap();

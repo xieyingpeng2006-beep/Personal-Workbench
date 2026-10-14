@@ -11,7 +11,7 @@ export const playlists = {
   save:(id:string|null,name:string)=>libraryInvoke<string>("playlist_save",{id,name}),
   delete:(id:string)=>libraryInvoke<void>("playlist_delete",{id}),
   remove:(id:string,itemId:string)=>libraryInvoke<void>("playlist_remove",{id,itemId}),
-  add:(id:string|null,songs:Song[],name:string|null=null)=>libraryInvoke<PlaylistCommit>("playlist_add",{id,songs,name}),
+  add:(id:string|null,songs:Song[],name:string|null=null)=>songs.some(song=>song.source==="lx")?Promise.reject(new Error("LX 试听曲目暂不支持保存到歌单")):libraryInvoke<PlaylistCommit>("playlist_add",{id,songs,name}),
   pick:()=>libraryInvoke<PlaylistPreview|null>("playlist_pick_import"),
   discard:(token:string)=>libraryInvoke<void>("playlist_discard_import",{token}),
   commit:(token:string,id:string|null,name:string|null)=>libraryInvoke<PlaylistCommit>("playlist_commit_import",{token,id,name}),
@@ -19,5 +19,6 @@ export const playlists = {
 };
 export function requestAddToPlaylist(event:{preventDefault:()=>void;stopPropagation:()=>void;clientX:number;clientY:number},song:Song) {
   event.preventDefault();event.stopPropagation();
+  if(song.source==="lx")return;
   window.dispatchEvent(new CustomEvent("wb-song-context",{detail:{song,x:event.clientX,y:event.clientY}}));
 }

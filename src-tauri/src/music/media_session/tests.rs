@@ -4,96 +4,118 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[test]
 #[ignore = "requires local Node/Playwright/Edge; isolated generated WAV, no external music account"]
 fn loopback_real_html_audio_play_pause_seek() {
-    tauri::async_runtime::block_on(async {
-        let size = 8000u32 * 2 * 10;
-        let mut wav = b"RIFF".to_vec();
-        wav.extend((size + 36).to_le_bytes());
-        wav.extend(b"WAVEfmt ");
-        wav.extend(16u32.to_le_bytes());
-        wav.extend(1u16.to_le_bytes());
-        wav.extend(1u16.to_le_bytes());
-        wav.extend(8000u32.to_le_bytes());
-        wav.extend(16000u32.to_le_bytes());
-        wav.extend(2u16.to_le_bytes());
-        wav.extend(16u16.to_le_bytes());
-        wav.extend(b"data");
-        wav.extend(size.to_le_bytes());
-        wav.resize(size as usize + 44, 0);
-        let wav = Arc::new(wav);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let upstream = format!("http://{}/audio.wav", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            loop {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    break;
-                };
-                let wav = wav.clone();
-                tokio::spawn(async move {
-                    let mut buffer = vec![0; 8192];
-                    let n = socket.read(&mut buffer).await.unwrap();
-                    let request = String::from_utf8_lossy(&buffer[..n]);
-                    let range = request.lines().find_map(|line| {
-                        line.to_ascii_lowercase()
-                            .strip_prefix("range: bytes=")
-                            .map(str::to_string)
-                    });
-                    let start = range
-                        .as_ref()
-                        .and_then(|r| r.split('-').next()?.parse::<usize>().ok())
-                        .unwrap_or(0);
-                    let end = range
-                        .as_ref()
-                        .and_then(|r| r.split_once('-')?.1.parse::<usize>().ok())
-                        .unwrap_or(wav.len() - 1)
-                        .min(wav.len() - 1);
-                    if start > end {
-                        return;
-                    }
-                    let status = if range.is_some() { 206 } else { 200 };
-                    let content_range = if range.is_some() {
-                        format!("Content-Range: bytes {start}-{end}/{}\r\n", wav.len())
-                    } else {
-                        String::new()
-                    };
-                    let header = format!("HTTP/1.1 {status} OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{content_range}Connection: close\r\n\r\n", end-start+1);
-                    let _ = socket.write_all(header.as_bytes()).await;
-                    if !request.starts_with("HEAD") {
-                        let _ = socket.write_all(&wav[start..=end]).await;
-                    }
+    tauri::async_runtime::block_on(real_audio_case(false));
+}
+#[test]
+#[ignore = "requires local Node/Playwright/Edge; generated WAV through plugin Broker"]
+fn lx_real_html_audio_play_pause_seek() {
+    tauri::async_runtime::block_on(real_audio_case(true));
+}
+async fn real_audio_case(plugin: bool) {
+    let size = 8000u32 * 2 * 10;
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((size + 36).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(8000u32.to_le_bytes());
+    wav.extend(16000u32.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(size.to_le_bytes());
+    wav.resize(size as usize + 44, 0);
+    let wav = Arc::new(wav);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let upstream = format!("http://{address}/audio.wav");
+    let server = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let wav = wav.clone();
+            tokio::spawn(async move {
+                let mut buffer = vec![0; 8192];
+                let n = socket.read(&mut buffer).await.unwrap();
+                let request = String::from_utf8_lossy(&buffer[..n]);
+                let range = request.lines().find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("range: bytes=")
+                        .map(str::to_string)
                 });
-            }
-        });
-        let sessions = MediaSessions::default();
-        let url = sessions
-            .create(
+                let start = range
+                    .as_ref()
+                    .and_then(|r| r.split('-').next()?.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let end = range
+                    .as_ref()
+                    .and_then(|r| r.split_once('-')?.1.parse::<usize>().ok())
+                    .unwrap_or(wav.len() - 1)
+                    .min(wav.len() - 1);
+                if start > end {
+                    return;
+                }
+                let status = if range.is_some() { 206 } else { 200 };
+                let content_range = if range.is_some() {
+                    format!("Content-Range: bytes {start}-{end}/{}\r\n", wav.len())
+                } else {
+                    String::new()
+                };
+                let header = format!("HTTP/1.1 {status} OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{content_range}Connection: close\r\n\r\n", end-start+1);
+                let _ = socket.write_all(header.as_bytes()).await;
+                if !request.starts_with("HEAD") {
+                    let _ = socket.write_all(&wav[start..=end]).await;
+                }
+            });
+        }
+    });
+    let sessions = MediaSessions::default();
+    let id = uuid::Uuid::new_v4().to_string();
+    let url = if plugin {
+        let broker = crate::lx_source::broker::Broker::fixture(
+            crate::lx_source::broker::Policy::new(vec!["example.com".into()]).unwrap(),
+            address,
+        );
+        sessions
+            .create_plugin(
                 "fixture-window",
-                &uuid::Uuid::new_v4().to_string(),
-                "fixture",
-                upstream,
-                None,
+                &id,
+                "fixture-source",
+                "https://example.com/audio.wav".into(),
+                broker,
             )
             .await
-            .unwrap();
-        let output = tokio::task::spawn_blocking(move || {
-            std::process::Command::new("node")
-                .arg(
-                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../scripts/media-proxy-browser-smoke.mjs"),
-                )
-                .env("WB_MEDIA_FIXTURE_URL", url)
-                .output()
-                .unwrap()
-        })
-        .await
-        .unwrap();
-        server.abort();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        println!("{}", String::from_utf8_lossy(&output.stdout));
-    });
+            .unwrap()
+    } else {
+        sessions
+            .create("fixture-window", &id, "fixture", upstream, None)
+            .await
+            .unwrap()
+    };
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node")
+            .arg(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../scripts/media-proxy-browser-smoke.mjs"),
+            )
+            .env("WB_MEDIA_FIXTURE_URL", url)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    server.abort();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    println!(
+        "plugin={plugin} {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 async fn fixture() -> (String, tokio::task::JoinHandle<()>, Arc<Mutex<Vec<String>>>) {
@@ -112,6 +134,12 @@ async fn fixture() -> (String, tokio::task::JoinHandle<()>, Arc<Mutex<Vec<String
                 let n = socket.read(&mut buffer).await.unwrap();
                 let request = String::from_utf8_lossy(&buffer[..n]).to_string();
                 records.lock().unwrap().push(request.clone());
+                if request.starts_with("POST /api ") {
+                    let body = r#"{"url":"https://example.com/song"}"#;
+                    let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nSet-Cookie: never=expose\r\nConnection: close\r\n\r\n{body}",body.len());
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    return;
+                }
                 if request.contains("/slow") {
                     let mut b = [0];
                     let _ = socket.read(&mut b).await;
@@ -149,6 +177,130 @@ async fn fixture() -> (String, tokio::task::JoinHandle<()>, Arc<Mutex<Vec<String
         }
     });
     (url, task, seen)
+}
+
+#[cfg(windows)]
+#[test]
+fn lx_worker_broker_proxy_range_and_revocation_preserve_official_session() {
+    use crate::lx_source::{
+        broker::{Broker, Policy},
+        protocol::Operation,
+        supervisor::Supervisor,
+    };
+    tauri::async_runtime::block_on(async {
+        let (upstream, server, seen) = fixture().await;
+        let address = reqwest::Url::parse(&upstream)
+            .unwrap()
+            .socket_addrs(|| None)
+            .unwrap()[0];
+        let broker = Broker::fixture(Policy::new(vec!["example.com".into()]).unwrap(), address);
+        let supervisor = Supervisor::default();
+        let script = r#"
+            lx.on('request',()=>new Promise((resolve,reject)=>lx.request('https://example.com/api',
+              {method:'POST',form:{id:'fixture'}},(err,response,body)=>{
+                if(err)return reject(err);
+                if(response.headers['set-cookie'])return reject(Error('leak'));
+                resolve(body.url);
+              })));
+            lx.send('inited',{status:true,sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});
+        "#;
+        let raw = supervisor
+            .start_fixture(
+                script.into(),
+                Operation::Resolve {
+                    catalog: "tx".into(),
+                    music_info: serde_json::json!({"songmid":"fixture"}),
+                    quality: "128k".into(),
+                },
+                broker.clone(),
+            )
+            .unwrap()
+            .wait()
+            .await
+            .unwrap();
+        let resolved: String = serde_json::from_str(&raw).unwrap();
+        assert_eq!(resolved, "https://example.com/song");
+        let sessions = MediaSessions::default();
+        let official = sessions
+            .create(
+                "main",
+                &uuid::Uuid::new_v4().to_string(),
+                "fixture",
+                upstream,
+                None,
+            )
+            .await
+            .unwrap();
+        let source = uuid::Uuid::new_v4().to_string();
+        let url = sessions
+            .create_plugin(
+                "main",
+                &uuid::Uuid::new_v4().to_string(),
+                &source,
+                resolved,
+                broker.clone(),
+            )
+            .await
+            .unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        assert_eq!(
+            client.head(&url).send().await.unwrap().headers()["content-length"],
+            "10"
+        );
+        for (range, expected) in [("bytes=3-6", "3456"), ("bytes=7-", "789")] {
+            let response = client
+                .get(&url)
+                .header("Range", range)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 206);
+            assert!(!response.headers().contains_key("set-cookie"));
+            assert_eq!(response.text().await.unwrap(), expected);
+        }
+        assert_eq!(
+            client
+                .get(&url)
+                .header("Range", "bytes=99-")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            416
+        );
+        assert!(seen
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| !r.to_lowercase().contains("cookie:")
+                && !r.to_lowercase().contains("authorization:")));
+        let bad = sessions
+            .create_plugin(
+                "main",
+                &uuid::Uuid::new_v4().to_string(),
+                &source,
+                "https://example.com/redirect".into(),
+                broker,
+            )
+            .await
+            .unwrap();
+        assert_eq!(client.get(bad).send().await.unwrap().status(), 502);
+        sessions.release_plugin(&source);
+        assert_eq!(client.get(url).send().await.unwrap().status(), 404);
+        assert_eq!(
+            client
+                .get(official)
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap(),
+            "0123456789"
+        );
+        sessions.release_owner("main");
+        server.abort();
+    });
 }
 
 #[test]

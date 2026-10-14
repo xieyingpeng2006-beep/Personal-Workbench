@@ -17,6 +17,40 @@ function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: 
 beforeEach(() => { vi.resetModules(); vi.resetAllMocks(); vi.stubGlobal("Audio", AudioStub); });
 afterEach(async () => { (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
 
+it('logs a media error before clearing the failing Audio and keeps lease URLs private',async()=>{
+ const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+ vi.mocked(invoke).mockImplementation(async name=>name==='lx_get_play_url'?{url:'http://127.0.0.1:1234/media/private-session'}:'');
+ const {player}=await import('../src/lib/player');
+ const {lxSong}=await import('../src/lib/music/lx');
+ await player.playSong(lxSong('source','tx',{id:'t',title:'test',artist:'',album:'',durationMs:0,musicInfo:{songmid:'test'}},'128k'));
+ const audio=player.audio as unknown as AudioStub;
+ audio.error={code:2};audio.dispatchEvent(new Event('error'));
+ expect(log).toHaveBeenCalledWith('[audio]',expect.objectContaining({event:'error',code:2,reason:'network',address:'http://127.0.0.1:1234/media/[session]'}));
+ expect(JSON.stringify(log.mock.calls)).not.toContain('private-session');
+ expect(player.error).toContain('无法播放');log.mockRestore();
+});
+
+it('explains denied plugin domains before Audio receives any address',async()=>{
+ vi.mocked(invoke).mockImplementation(name=>name==='lx_get_play_url'?Promise.reject('domain_forbidden'):Promise.resolve(''));
+ const {player}=await import('../src/lib/player');const {lxSong}=await import('../src/lib/music/lx');
+ await player.playSong(lxSong('source','tx',{id:'t',title:'test',artist:'',album:'',durationMs:0,musicInfo:{songmid:'test'}},'128k'));
+ expect(player.audio.src).toBe('');expect(player.error).toContain('已选音源运行域名');
+});
+
+it.each(['local','netease'])('plugin failures and invalidation preserve the %s Audio, progress and intent',async(source)=>{
+  vi.mocked(invoke).mockImplementation(name=>name==='lx_search'?Promise.reject('deadline_exceeded'):Promise.resolve(name==='music_play_url'?'https://fixture/audio':''));
+  const {player}=await import('../src/lib/player');
+  await player.playSong(source==='local'?localSong('fixture'):song('fixture'));
+  const audio=player.audio,src=audio.src;audio.currentTime=12;
+  const queue=player.queueFor(source as 'local'|'netease');
+  await expect(invoke('lx_search',{})).rejects.toBe('deadline_exceeded');
+  player.invalidateUrls('lx');
+  audio.currentTime=13;audio.dispatchEvent(new Event('timeupdate'));
+  expect(player.audio).toBe(audio);expect(audio.src).toBe(src);expect(player.cur).toBe(13);
+  expect(audio.paused).toBe(false);expect(player.queueFor(source as 'local'|'netease')).toBe(queue);
+  expect(player.error).toBe('');
+});
+
 describe("player request ordering", () => {
   it("never lets an old URL or finally overwrite a newer song", async () => {
     const old = deferred<string>(), latest = deferred<string>();

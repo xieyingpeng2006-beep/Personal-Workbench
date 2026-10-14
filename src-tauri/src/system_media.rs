@@ -15,7 +15,7 @@ pub struct Metadata {
 }
 impl Metadata {
     pub fn validate(&self) -> Result<(), String> {
-        if !["local", "netease", "kugou"].contains(&self.source.as_str())
+        if !["local", "netease", "kugou", "qqmusic", "lx"].contains(&self.source.as_str())
             || self.id.is_empty()
             || self.id.len() > 512
             || [&self.title, &self.artist, &self.album]
@@ -304,6 +304,10 @@ mod tests {
             cover_url: None,
         };
         assert!(metadata.validate().is_ok());
+        for source in ["qqmusic", "lx"] {
+            metadata.source = source.into();
+            assert!(metadata.validate().is_ok());
+        }
         metadata.source = "file".into();
         assert!(metadata.validate().is_err());
         metadata.source = "local".into();

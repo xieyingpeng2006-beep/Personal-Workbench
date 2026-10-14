@@ -53,7 +53,7 @@ impl Policy {
     pub fn domains(&self) -> &[String] {
         &self.domains
     }
-    fn validate(&self, url: &Url) -> Result<(), String> {
+    pub fn validate(&self, url: &Url) -> Result<(), String> {
         if url.as_str().len() > 2048
             || url.scheme() != "https"
             || !url.username().is_empty()
@@ -120,6 +120,7 @@ impl Resolve for PublicDns {
         })
     }
 }
+#[derive(Clone)]
 pub struct Broker {
     policy: Policy,
     client: reqwest::Client,
@@ -127,6 +128,24 @@ pub struct Broker {
     fixture: Option<std::net::SocketAddr>,
 }
 impl Broker {
+    #[cfg(test)]
+    pub(crate) fn fixture(policy: Policy, address: std::net::SocketAddr) -> Self {
+        Self {
+            policy,
+            fixture: Some(address),
+            client: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+        }
+    }
+
+    pub fn validate_url(&self, url: &str) -> Result<(), String> {
+        self.policy
+            .validate(&Url::parse(url).map_err(|_| "url_forbidden")?)
+    }
+
     pub fn new(policy: Policy) -> Result<Self, String> {
         static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
         let client = CLIENT
@@ -136,7 +155,6 @@ impl Broker {
                     .redirect(reqwest::redirect::Policy::none())
                     .dns_resolver(Arc::new(PublicDns))
                     .connect_timeout(Duration::from_secs(2))
-                    .timeout(Duration::from_secs(3))
                     .pool_max_idle_per_host(1)
                     .pool_idle_timeout(Duration::from_secs(15))
                     .https_only(true)
@@ -155,21 +173,93 @@ impl Broker {
             fixture: None,
         })
     }
+
     pub async fn get(&self, raw: &str) -> Result<String, String> {
+        let response = self.request(raw, Default::default(), 256 * 1024).await?;
+        if !(200..300).contains(&response.status.unwrap_or(0)) {
+            return Err("http_status".into());
+        }
+        response.body.ok_or_else(|| "http_encoding".into())
+    }
+    pub async fn download(&self, raw: &str) -> Result<String, String> {
+        let response = self
+            .request(raw, Default::default(), super::protocol::MAX_SCRIPT)
+            .await?;
+        if !(200..300).contains(&response.status.unwrap_or(0)) {
+            return Err("http_status".into());
+        }
+        response.body.ok_or_else(|| "http_encoding".into())
+    }
+    pub async fn request(
+        &self,
+        raw: &str,
+        options: super::protocol::HttpOptions,
+        limit: usize,
+    ) -> Result<super::protocol::HttpReply, String> {
+        let timeout = options.timeout.unwrap_or(3000).clamp(1, 3000);
+        tokio::time::timeout(Duration::from_millis(timeout), async {
+            let mut response = self.open(raw, &options, None).await?;
+            let status = response.status().as_u16();
+            let headers = response
+                .headers()
+                .iter()
+                .filter(|(name, _)| matches!(name.as_str(), "content-type" | "content-length"))
+                .filter_map(|(name, value)| {
+                    value
+                        .to_str()
+                        .ok()
+                        .map(|v| (name.to_string(), v.to_string()))
+                })
+                .collect();
+            if response.content_length().is_some_and(|n| n > limit as u64) {
+                return Err("http_body_limit".into());
+            }
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|_| "http_unavailable")? {
+                if bytes.len() + chunk.len() > limit {
+                    return Err("http_body_limit".into());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            let body = String::from_utf8(bytes).map_err(|_| "http_encoding")?;
+            Ok(super::protocol::HttpReply {
+                sequence: 0,
+                body: Some(body),
+                error: None,
+                status: Some(status),
+                headers,
+            })
+        })
+        .await
+        .map_err(|_| "http_timeout".to_string())?
+    }
+    pub async fn open(
+        &self,
+        raw: &str,
+        options: &super::protocol::HttpOptions,
+        range: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        validate_options(options)?;
         if raw.len() > 2048 {
             return Err("url_forbidden".into());
         }
-        tokio::time::timeout(Duration::from_secs(3), self.fetch(raw))
-            .await
-            .map_err(|_| "http_timeout".to_string())?
-    }
-    async fn fetch(&self, raw: &str) -> Result<String, String> {
         let mut url = Url::parse(raw).map_err(|_| "url_forbidden")?;
+        let mut method =
+            reqwest::Method::from_bytes(options.method.as_deref().unwrap_or("GET").as_bytes())
+                .map_err(|_| "method_forbidden")?;
+        let mut body = options.body.clone();
         for hop in 0..=3 {
             self.policy.validate(&url)?;
+            if let Some(referer) = options
+                .headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("referer"))
+                .map(|(_, value)| value)
+            {
+                self.policy
+                    .validate(&Url::parse(referer).map_err(|_| "header_forbidden")?)?;
+            }
             let transport_url = url.clone();
-            // Unit tests route the already validated URL to their own local
-            // HTTP fixture. This branch does not exist in production builds.
             #[cfg(test)]
             let transport_url = if let Some(address) = self.fixture {
                 let mut target = transport_url;
@@ -180,14 +270,22 @@ impl Broker {
             } else {
                 transport_url
             };
-            // The connector resolves through PublicDns and connects directly to
-            // those checked addresses. There is no second unchecked DNS lookup.
-            let mut response = self
+            let mut request = self
                 .client
-                .get(transport_url)
-                .header("Accept-Encoding", "identity")
-                .send()
+                .request(method.clone(), transport_url)
+                .header("Accept-Encoding", "identity");
+            for (key, value) in &options.headers {
+                request = request.header(key, value);
+            }
+            if let Some(body) = &body {
+                request = request.body(body.clone());
+            }
+            if let Some(range) = range {
+                request = request.header("Range", range);
+            }
+            let response = tokio::time::timeout(Duration::from_secs(3), request.send())
                 .await
+                .map_err(|_| "http_timeout")?
                 .map_err(|_| "http_unavailable")?;
             if response.status().is_redirection() {
                 if hop == 3 {
@@ -195,45 +293,132 @@ impl Broker {
                 }
                 let location = response
                     .headers()
-                    .get(reqwest::header::LOCATION)
+                    .get("location")
                     .and_then(|v| v.to_str().ok())
                     .ok_or("redirect_invalid")?;
-                url = url.join(location).map_err(|_| "redirect_invalid")?;
+                let next = url.join(location).map_err(|_| "redirect_invalid")?;
+                self.policy.validate(&next)?;
+                // Never forward a POST body to a different origin, even if both
+                // domains were granted for independent requests.
+                if method == reqwest::Method::POST && next.origin() != url.origin() {
+                    return Err("redirect_body_forbidden".into());
+                }
+                if response.status().as_u16() == 303
+                    || (method == reqwest::Method::POST
+                        && matches!(response.status().as_u16(), 301 | 302))
+                {
+                    method = reqwest::Method::GET;
+                    body = None;
+                }
+                url = next;
                 continue;
-            }
-            if !response.status().is_success() {
-                return Err("http_status".into());
             }
             if response
                 .headers()
-                .get(reqwest::header::CONTENT_ENCODING)
-                .is_some_and(|value| value != "identity")
+                .get("content-encoding")
+                .is_some_and(|v| v != "identity")
             {
                 return Err("encoding_forbidden".into());
             }
-            const MAX_BODY: usize = 256 * 1024;
-            if response
-                .content_length()
-                .is_some_and(|length| length > MAX_BODY as u64)
-            {
-                return Err("http_body_limit".into());
-            }
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|_| "http_unavailable")? {
-                if body.len() + chunk.len() > MAX_BODY {
-                    return Err("http_body_limit".into());
-                }
-                body.extend_from_slice(&chunk);
-            }
-            return String::from_utf8(body).map_err(|_| "http_encoding".into());
+            return Ok(response);
         }
         Err("redirect_limit".into())
     }
 }
 
+fn validate_options(options: &super::protocol::HttpOptions) -> Result<(), String> {
+    if !matches!(
+        options.method.as_deref().unwrap_or("GET"),
+        "GET" | "POST" | "HEAD"
+    ) {
+        return Err("method_forbidden".into());
+    }
+    if options.body.as_ref().is_some_and(|b| b.len() > 65536) || options.headers.len() > 8 {
+        return Err("request_limit".into());
+    }
+    if options.method.as_deref() != Some("POST") && options.body.is_some() {
+        return Err("body_forbidden".into());
+    }
+    for (key, value) in &options.headers {
+        if !matches!(
+            key.to_ascii_lowercase().as_str(),
+            "accept" | "content-type" | "referer"
+        ) || value.len() > 2048
+            || value.contains(['\r', '\n'])
+        {
+            return Err("header_forbidden".into());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn request_options_reject_credentials_headers_methods_and_body_limits_before_network() {
+        use super::super::protocol::HttpOptions;
+        let broker = Broker::new(Policy::new(vec!["example.com".into()]).unwrap()).unwrap();
+        for header in [
+            "Cookie",
+            "Authorization",
+            "Host",
+            "Proxy-Authorization",
+            "Range",
+            "Set-Cookie",
+        ] {
+            let options = HttpOptions {
+                headers: [(header.into(), "secret".into())].into(),
+                ..Default::default()
+            };
+            assert_eq!(
+                broker
+                    .request("https://example.com/", options, 1024)
+                    .await
+                    .unwrap_err(),
+                "header_forbidden"
+            );
+        }
+        for (options, error) in [
+            (
+                HttpOptions {
+                    method: Some("PUT".into()),
+                    ..Default::default()
+                },
+                "method_forbidden",
+            ),
+            (
+                HttpOptions {
+                    body: Some("body".into()),
+                    ..Default::default()
+                },
+                "body_forbidden",
+            ),
+            (
+                HttpOptions {
+                    method: Some("POST".into()),
+                    body: Some("x".repeat(65537)),
+                    ..Default::default()
+                },
+                "request_limit",
+            ),
+            (
+                HttpOptions {
+                    headers: [("Accept".into(), "audio/*\r\nCookie:secret".into())].into(),
+                    ..Default::default()
+                },
+                "header_forbidden",
+            ),
+        ] {
+            assert_eq!(
+                broker
+                    .request("https://example.com/", options, 1024)
+                    .await
+                    .unwrap_err(),
+                error
+            );
+        }
+    }
     #[test]
     fn exact_domains_and_url_boundary() {
         let p = Policy::new(vec!["EXAMPLE.COM".into()]).unwrap();

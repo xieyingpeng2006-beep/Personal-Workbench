@@ -14,9 +14,10 @@ pub struct Source {
     pub version: String,
     pub file_hash: String,
     pub enabled: bool,
+    pub allowed_domains: Vec<String>,
 }
 
-fn regular(path: &Path, directory: bool) -> Result<(), String> {
+pub(super) fn regular(path: &Path, directory: bool) -> Result<(), String> {
     let metadata = std::fs::symlink_metadata(path).map_err(|_| "source_file_unavailable")?;
     #[cfg(windows)]
     {
@@ -117,21 +118,55 @@ pub async fn import(
         version,
         file_hash: digest,
         enabled: false,
+        allowed_domains: policy.domains().to_vec(),
     })
 }
 pub async fn list(pool: &SqlitePool) -> Result<Vec<Source>, String> {
-    let rows=sqlx::query("SELECT s.id,s.name,s.current_version,v.file_hash,s.enabled FROM lx_sources s JOIN lx_source_versions v ON v.source_id=s.id AND v.id=s.current_version ORDER BY s.name,s.id")
+    let rows=sqlx::query("SELECT s.id,s.name,s.current_version,v.file_hash,s.enabled,v.allowed_domains FROM lx_sources s JOIN lx_source_versions v ON v.source_id=s.id AND v.id=s.current_version ORDER BY s.name,s.id")
         .fetch_all(pool).await.map_err(|_| "registry_read")?;
-    Ok(rows
-        .into_iter()
-        .map(|row| Source {
-            id: row.get("id"),
-            name: row.get("name"),
-            version: row.get("current_version"),
-            file_hash: row.get("file_hash"),
-            enabled: row.get("enabled"),
+    rows.into_iter()
+        .map(|row| {
+            Ok(Source {
+                id: row.get("id"),
+                name: row.get("name"),
+                version: row.get("current_version"),
+                file_hash: row.get("file_hash"),
+                enabled: row.get("enabled"),
+                allowed_domains: serde_json::from_str(row.get("allowed_domains"))
+                    .map_err(|_| "policy_invalid".to_string())?,
+            })
         })
-        .collect())
+        .collect()
+}
+
+/// Permission edits create a new disabled version and preserve the old grants.
+pub async fn set_domains(
+    pool: &SqlitePool,
+    id: &str,
+    expected: &str,
+    policy: Policy,
+) -> Result<(), String> {
+    let version = uuid::Uuid::new_v4().to_string();
+    let domains = serde_json::to_string(policy.domains()).map_err(|_| "policy_invalid")?;
+    let mut tx = pool.begin().await.map_err(|_| "registry_unavailable")?;
+    let copied = sqlx::query("INSERT INTO lx_source_versions(id,source_id,file_hash,byte_length,allowed_domains) SELECT ?,source_id,file_hash,byte_length,? FROM lx_source_versions WHERE id=? AND source_id=?")
+        .bind(&version).bind(domains).bind(expected).bind(id).execute(&mut *tx).await.map_err(|_| "registry_write")?;
+    if copied.rows_affected() != 1 {
+        return Err("source_version_changed".into());
+    }
+    let changed = sqlx::query(
+        "UPDATE lx_sources SET current_version=?,enabled=0 WHERE id=? AND current_version=?",
+    )
+    .bind(version)
+    .bind(id)
+    .bind(expected)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| "registry_write")?;
+    if changed.rows_affected() != 1 {
+        return Err("source_version_changed".into());
+    }
+    tx.commit().await.map_err(|_| "registry_commit".into())
 }
 pub async fn load(
     pool: &SqlitePool,
@@ -161,4 +196,31 @@ pub async fn is_current(pool: &SqlitePool, source: &str, version: &str) -> Resul
     } else {
         Err("source_version_changed".into())
     }
+}
+
+pub async fn enabled(pool: &SqlitePool, id: &str) -> Result<bool, String> {
+    sqlx::query_scalar::<_, bool>("SELECT enabled FROM lx_sources WHERE id=?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|_| "registry_read".into())
+        .map(|v| v.unwrap_or(false))
+}
+pub async fn set_enabled(
+    pool: &SqlitePool,
+    id: &str,
+    version: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    let result = sqlx::query("UPDATE lx_sources SET enabled=? WHERE id=? AND current_version=?")
+        .bind(enabled)
+        .bind(id)
+        .bind(version)
+        .execute(pool)
+        .await
+        .map_err(|_| "registry_write")?;
+    if result.rows_affected() != 1 {
+        return Err("source_version_changed".into());
+    }
+    Ok(())
 }

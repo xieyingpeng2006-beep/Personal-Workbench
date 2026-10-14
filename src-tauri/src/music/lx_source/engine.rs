@@ -186,6 +186,7 @@ fn install_broker(ctx: &rquickjs::Ctx<'_>, id: &str) -> Result<(), &'static str>
                     id: id.clone(),
                     sequence: next,
                     url,
+                    options: Default::default(),
                 })?;
                 let mut output = io::stdout().lock();
                 output
@@ -232,6 +233,9 @@ pub fn run_supervised() -> i32 {
         || !(25..=15000).contains(&request.timeout_ms)
     {
         return 2;
+    }
+    if request.operation.is_some() {
+        return super::lx_compat::run(request);
     }
     let send = |event: &Event| -> Result<(), String> {
         let frame = protocol::encode(event)?;

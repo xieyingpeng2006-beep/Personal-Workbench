@@ -3,6 +3,8 @@
 
 // Admission-only child entry. This module is deliberately absent from the Tauri
 // library: creating a JS runtime must never be part of normal app startup.
+#[path = "music/lx_source/compat.rs"]
+mod lx_compat;
 #[path = "music/lx_source/engine.rs"]
 mod lx_engine;
 #[path = "music/lx_source/protocol.rs"]

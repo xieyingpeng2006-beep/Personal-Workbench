@@ -11,6 +11,37 @@ pub struct Execute {
     pub id: String,
     pub script: String,
     pub timeout_ms: u64,
+    #[serde(default)]
+    pub operation: Option<Operation>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Operation {
+    Probe,
+    Search {
+        catalog: String,
+        query: String,
+        cursor: Option<String>,
+    },
+    Resolve {
+        catalog: String,
+        music_info: serde_json::Value,
+        quality: String,
+    },
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct HttpOptions {
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub timeout: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -19,10 +50,27 @@ pub enum Event {
     Started {
         id: String,
     },
+    Diagnostic {
+        id: String,
+        stage: InitStage,
+        elapsed_ms: u64,
+    },
+    JsError {
+        id: String,
+        name: String,
+        message: String,
+        stack: String,
+    },
     Http {
         id: String,
         sequence: u32,
         url: String,
+        #[serde(default)]
+        options: HttpOptions,
+    },
+    HttpCancel {
+        id: String,
+        sequence: u32,
     },
     Completed {
         id: String,
@@ -34,12 +82,28 @@ pub enum Event {
     },
 }
 
-#[derive(Serialize, Deserialize)]
+/// Fixed, bounded diagnostics only; never accept plugin log text or URLs.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InitStage {
+    RuntimeReady,
+    CompatReady,
+    ScriptEvalStart,
+    ScriptEvalEnd,
+    AwaitInited,
+    Inited,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpReply {
     pub sequence: u32,
     pub body: Option<String>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub status: Option<u16>,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
 }
 
 pub fn encode(value: &impl Serialize) -> Result<Vec<u8>, String> {

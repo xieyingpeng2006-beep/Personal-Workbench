@@ -40,6 +40,9 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 use tauri::Manager;
                 window
+                    .state::<lx_source::importer::Imports>()
+                    .release_owner(window.label());
+                window
                     .state::<music::media_session::MediaSessions>()
                     .release_owner(window.label());
                 #[cfg(windows)]
@@ -50,6 +53,8 @@ pub fn run() {
         })
         .manage(requests::Requests::default())
         .manage(lx_source::RegistryLock::default())
+        .manage(lx_source::commands::RuntimeState::default())
+        .manage(lx_source::importer::Imports::default())
         .manage(lx_source::supervisor::Supervisor::default())
         .manage(music::media_session::MediaSessions::default())
         .manage(music::account::AccountTasks::default())
@@ -77,9 +82,13 @@ pub fn run() {
             system_integration::system_player_disconnect,
             system_integration::system_media_metadata,
             requests::cancel_request,
-            lx_source::lx_import_source,
-            lx_source::lx_list_sources,
-            lx_source::lx_test_source,
+            lx_source::commands::lx_import_source,
+            lx_source::commands::lx_list_sources,
+            lx_source::importer::lx_pick_source_file,
+            lx_source::commands::lx_set_source_status,
+            lx_source::commands::lx_set_source_domains,
+            lx_source::commands::lx_search,
+            lx_source::commands::lx_get_play_url,
             persistence::execute_transaction,
             playlists::playlist_list,
             playlists::playlist_items,

@@ -5,6 +5,7 @@ import { MusicError } from "./errors";
 import { netease } from "./adapters/netease";
 import { kugou } from "./adapters/kugou";
 import { qqmusic } from "./adapters/qqmusic";
+import { lx } from "./adapters/lx";
 import { local } from "./adapters/local";
 import { LocalLyricCache } from "./lyricCache";
 import { isDbReady } from "../db";
@@ -49,7 +50,7 @@ export class MusicService {
   private lyricLookup: RequestContext | null = null;
   private accountListeners = new Set<(source: SourceId) => void>();
   private accountEpochs = new Map<SourceId, number>();
-  constructor(adapters: MusicSourceAdapter[] = [netease, kugou, qqmusic, local]) {
+  constructor(adapters: MusicSourceAdapter[] = [netease, kugou, qqmusic, local, lx]) {
     this.sources = new Map(adapters.map(adapter => [adapter.id, adapter]));
   }
   adapter(id: SourceId) {
@@ -83,7 +84,7 @@ export class MusicService {
     const current = () => { assertCurrent(ctx); if (epoch !== this.version(track.ref.source)) throw new RequestCancelled(); };
     return this.read(ctx, async () => {
       const target = options.target ?? track;
-      const persistent = isDbReady() && !target.sessionUrl;
+      const persistent = isDbReady() && !target.sessionUrl && target.ref.source !== "lx";
       const key = this.lyricCache.key(target);
       const stored: StoredLyrics | null = persistent ? await lyricStore.read(target, key, ctx) : null;
       current();
@@ -232,7 +233,7 @@ export class MusicService {
     const task = this.resolve(track, ctx, epoch).then(resource => {
       try { assertCurrent(ctx); if (epoch !== this.version(track.ref.source)) throw new RequestCancelled(); }
       catch (error) { resource.release?.(); throw error; }
-      if (track.ref.source !== "local") {
+      if (track.ref.source !== "local" && track.ref.source !== "lx") {
         resource = { ...resource, expiresAt: Date.now() + 60_000 };
         if (this.urls.size >= 64) this.urls.delete(this.urls.keys().next().value!);
         this.urls.set(key, resource);

@@ -1,7 +1,7 @@
 use super::{
     broker::{Broker, Policy},
     job::{Child, Job},
-    protocol::{self, Event, Execute, HttpReply},
+    protocol::{self, Event, Execute, HttpReply, Operation},
 };
 use std::{
     collections::HashMap,
@@ -89,6 +89,81 @@ impl Supervisor {
         policy: Policy,
         timeout: Duration,
     ) -> Result<String, String> {
+        self.start_program(
+            exe,
+            owner,
+            source,
+            script,
+            Broker::new(policy)?,
+            (timeout, None),
+        )?
+        .wait()
+        .await
+    }
+    pub async fn execute_lx(
+        &self,
+        exe: PathBuf,
+        owner: String,
+        source: String,
+        script: String,
+        policy: Policy,
+        operation: Operation,
+    ) -> Result<String, String> {
+        self.start_lx(exe, owner, source, script, policy, operation)?
+            .wait()
+            .await
+    }
+    /// Register synchronously while the caller holds the registry gate.
+    pub fn start_lx(
+        &self,
+        exe: PathBuf,
+        owner: String,
+        source: String,
+        script: String,
+        policy: Policy,
+        operation: Operation,
+    ) -> Result<Pending, String> {
+        let timeout = if matches!(operation, Operation::Probe) {
+            Duration::from_secs(15)
+        } else {
+            Duration::from_secs(5)
+        };
+        self.start_program(
+            exe,
+            owner,
+            source,
+            script,
+            Broker::new(policy)?,
+            (timeout, Some(operation)),
+        )
+    }
+    #[cfg(test)]
+    pub(crate) fn start_fixture(
+        &self,
+        script: String,
+        operation: Operation,
+        broker: Broker,
+    ) -> Result<Pending, String> {
+        self.start_program(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug/workbench-tauri.exe"),
+            "fixture".into(),
+            "fixture".into(),
+            script,
+            broker,
+            (Duration::from_secs(5), Some(operation)),
+        )
+    }
+    fn start_program(
+        &self,
+        exe: PathBuf,
+        owner: String,
+        source: String,
+        script: String,
+        broker: Broker,
+        settings: (Duration, Option<Operation>),
+    ) -> Result<Pending, String> {
+        let (timeout, operation) = settings;
+        let initialization = matches!(operation, Some(Operation::Probe));
         if script.is_empty()
             || script.len() > protocol::MAX_SCRIPT
             || !(25..=15000).contains(&timeout.as_millis())
@@ -125,8 +200,8 @@ impl Supervisor {
                 let result = run_worker(
                     &exe,
                     &registration.run,
-                    &script,
-                    policy,
+                    (&script, operation),
+                    broker,
                     timeout,
                     deadline,
                     runtime,
@@ -135,11 +210,36 @@ impl Supervisor {
                 let _ = sender.send(result);
             })
             .map_err(|_| "supervisor_unavailable")?;
-        let result = tokio::time::timeout(timeout + Duration::from_secs(1), receiver)
+        Ok(Pending {
+            guard,
+            receiver,
+            timeout,
+            initialization,
+        })
+    }
+}
+/// Dropping before the first poll also kills a registered worker.
+pub struct Pending {
+    guard: CancelOnDrop,
+    receiver: tokio::sync::oneshot::Receiver<Result<String, String>>,
+    timeout: Duration,
+    initialization: bool,
+}
+impl Pending {
+    pub async fn wait(self) -> Result<String, String> {
+        let result = tokio::time::timeout(self.timeout + Duration::from_secs(1), self.receiver)
             .await
-            .map_err(|_| "deadline_exceeded")?
-            .map_err(|_| "supervisor_failed")?;
-        drop(guard);
+            .map_err(|_| "deadline_exceeded".to_string())
+            .and_then(|value| value.map_err(|_| "supervisor_failed".to_string()))
+            .and_then(|value| value)
+            .map_err(|error| {
+                if self.initialization && error == "deadline_exceeded" {
+                    "init_timeout".into()
+                } else {
+                    error
+                }
+            });
+        drop(self.guard);
         result
     }
 }
@@ -147,15 +247,32 @@ impl Supervisor {
 fn run_worker(
     exe: &std::path::Path,
     run: &Run,
-    script: &str,
-    policy: Policy,
+    program: (&str, Option<Operation>),
+    broker: Broker,
     timeout: Duration,
     deadline: Instant,
     runtime: tokio::runtime::Handle,
 ) -> Result<String, String> {
     run.check(deadline)?;
+    let began = Instant::now();
+    let id = uuid::Uuid::new_v4().to_string();
+    let operation = match program.1 {
+        Some(Operation::Probe) => "probe",
+        Some(Operation::Search { .. }) => "search",
+        Some(Operation::Resolve { .. }) => "resolve",
+        None => "diagnostic",
+    };
+    eprintln!(
+        "[lx-worker {id}] start operation={operation} bytes={} budget_ms={}",
+        program.0.len(),
+        timeout.as_millis()
+    );
     let (child, mut output, mut input) = Child::spawn(exe, protocol::WORKER_ARG, run.job.clone())?;
-    let (sender, receiver) = std::sync::mpsc::sync_channel::<Vec<u8>>(1);
+    eprintln!(
+        "[lx-worker {id}] spawned elapsed_ms={}",
+        began.elapsed().as_millis()
+    );
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
     // A faulty child may never read stdin. Isolate writes so the watchdog can
     // kill it, which releases the OS pipe before this thread is joined.
     let writer = std::thread::Builder::new()
@@ -168,21 +285,47 @@ fn run_worker(
             }
         })
         .map_err(|_| "pipe_unavailable")?;
-    let result = (|| {
-        let id = uuid::Uuid::new_v4().to_string();
+    let mut last_stage = None;
+    let mut diagnostic_mask = 0u8;
+    let mut error_reported = false;
+    let mut http_started = HashMap::<u32, Instant>::new();
+    let result: Result<String, String> = (|| {
         sender
             .try_send(protocol::encode(&Execute {
                 id: id.clone(),
-                script: script.into(),
+                script: program.0.into(),
+                operation: program.1,
                 timeout_ms: timeout.as_millis() as u64,
             })?)
             .map_err(|_| "pipe_closed")?;
-        let broker = Broker::new(policy)?;
+        let mut network = NetworkTasks::default();
         let mut buffer = Vec::new();
         let mut started = false;
         let mut sequence = 0;
         loop {
             run.check(deadline)?;
+            let finished: Vec<u32> = network
+                .0
+                .iter()
+                .filter(|(_, task)| task.is_finished())
+                .map(|(id, _)| *id)
+                .collect();
+            for sequence in finished {
+                let task = network.0.remove(&sequence).unwrap();
+                let mut reply = match runtime.block_on(task) {
+                    Ok(Ok(reply)) => reply,
+                    Ok(Err(error)) => failure(sequence, error),
+                    Err(_) => failure(sequence, "http_cancelled".into()),
+                };
+                reply.sequence = sequence;
+                if let Some(start) = http_started.remove(&sequence) {
+                    eprintln!("[lx-worker {id}] http_end sequence={sequence} duration_ms={} outcome={} status={:?}", start.elapsed().as_millis(), reply.error.as_deref().unwrap_or("ok"), reply.status);
+                }
+                // The child may complete without waiting for outstanding HTTP.
+                // A closed input must not hide its already buffered final frame.
+                // At most eight replies exist; the 16-slot queue cannot overflow.
+                let _ = sender.try_send(protocol::encode(&reply)?);
+            }
             let available = Child::available(&output)?;
             if available > 0 {
                 let mut chunk = vec![0; available.min(16384)];
@@ -207,6 +350,25 @@ fn run_worker(
                 buffer.drain(..size + 4);
                 match event {
                     Event::Started { id: event_id } if event_id == id && !started => started = true,
+                    Event::Diagnostic {
+                        id: event_id,
+                        stage,
+                        elapsed_ms,
+                    } if event_id == id
+                        && started
+                        && elapsed_ms <= timeout.as_millis() as u64 + 1000 =>
+                    {
+                        let bit = 1u8 << stage as u8;
+                        if diagnostic_mask & bit != 0 {
+                            return Err("protocol_error".into());
+                        }
+                        diagnostic_mask |= bit;
+                        last_stage = Some(stage);
+                        eprintln!(
+                            "[lx-worker {id}] stage={stage:?} worker_ms={elapsed_ms} host_ms={}",
+                            began.elapsed().as_millis()
+                        );
+                    }
                     Event::Completed {
                         id: event_id,
                         result,
@@ -214,12 +376,38 @@ fn run_worker(
                         run.check(deadline)?;
                         return Ok(result);
                     }
+                    Event::JsError {
+                        id: event_id,
+                        name,
+                        message,
+                        stack,
+                    } if event_id == id
+                        && started
+                        && !error_reported
+                        && name.len() <= 256
+                        && message.len() <= 2048
+                        && stack.len() <= 8192 =>
+                    {
+                        error_reported = true;
+                        // Developer diagnostics only. Never propagate arbitrary JS text to IPC/UI.
+                        // Escape terminal controls and redact common credential/URL payloads.
+                        if cfg!(debug_assertions) {
+                            eprintln!(
+                                "[lx-worker {id}] js_error name={} message={} stack={}",
+                                diagnostic_text(&name),
+                                diagnostic_text(&message),
+                                diagnostic_text(&stack)
+                            );
+                        }
+                    }
                     Event::Failed { id: event_id, code } if event_id == id && started => {
                         // Only fixed codes cross the boundary; never forward worker text.
                         return Err(match code.as_str() {
                             "deadline_exceeded" => "deadline_exceeded",
                             "output_limit" => "output_limit",
                             "invalid_result" => "invalid_result",
+                            "init_error" => "init_error",
+                            "unsupported_capability" => "unsupported_capability",
                             _ => "script_error",
                         }
                         .into());
@@ -228,27 +416,38 @@ fn run_worker(
                         id: event_id,
                         sequence: next,
                         url,
+                        options,
                     } if event_id == id && started && next == sequence + 1 && next <= 8 => {
                         sequence = next;
-                        let response = runtime.block_on(async {
-                            let fetch = broker.get(&url); tokio::pin!(fetch);
-                            loop { tokio::select! {
-                                response = &mut fetch => break response,
-                                _ = tokio::time::sleep(Duration::from_millis(10)) => { run.check(deadline)?; }
-                            } }
-                        });
-                        run.check(deadline)?;
-                        let (body, error) = match response {
-                            Ok(body) => (Some(body), None),
-                            Err(error) => (None, Some(error)),
-                        };
-                        sender
-                            .try_send(protocol::encode(&HttpReply {
-                                sequence,
-                                body,
-                                error,
-                            })?)
-                            .map_err(|_| "pipe_closed")?;
+                        if network.0.len() >= 4 {
+                            eprintln!("[lx-worker {id}] http_rejected sequence={next} reason=concurrency_limit");
+                            let _ = sender
+                                .try_send(protocol::encode(&failure(next, "http_busy".into()))?);
+                        } else {
+                            http_started.insert(next, Instant::now());
+                            eprintln!(
+                                "[lx-worker {id}] http_start sequence={next} elapsed_ms={}",
+                                began.elapsed().as_millis()
+                            );
+                            let broker = broker.clone();
+                            network.0.insert(
+                                next,
+                                runtime.spawn(async move {
+                                    broker.request(&url, options, 256 * 1024).await
+                                }),
+                            );
+                        }
+                    }
+                    Event::HttpCancel {
+                        id: event_id,
+                        sequence: cancel_id,
+                    } if event_id == id && started && cancel_id > 0 && cancel_id <= sequence => {
+                        if let Some(task) = network.0.remove(&cancel_id) {
+                            task.abort();
+                            if let Some(start) = http_started.remove(&cancel_id) {
+                                eprintln!("[lx-worker {id}] http_cancel sequence={cancel_id} duration_ms={}", start.elapsed().as_millis());
+                            }
+                        }
                     }
                     _ => return Err("protocol_error".into()),
                 }
@@ -262,5 +461,81 @@ fn run_worker(
     drop(child); // kill + reap, BEFORE waiting for a blocked pipe writer
     drop(sender);
     let _ = writer.join();
+    eprintln!("[lx-worker {id}] finished elapsed_ms={} last_stage={last_stage:?} pending_http={} outcome={}", began.elapsed().as_millis(), http_started.len(), result.as_ref().map(|_| "ok").unwrap_or_else(|error| error.as_str()));
     result
+}
+
+#[derive(Default)]
+struct NetworkTasks(HashMap<u32, tokio::task::JoinHandle<Result<HttpReply, String>>>);
+impl Drop for NetworkTasks {
+    fn drop(&mut self) {
+        for task in self.0.values() {
+            task.abort();
+        }
+    }
+}
+fn failure(sequence: u32, error: String) -> HttpReply {
+    HttpReply {
+        sequence,
+        body: None,
+        error: Some(error),
+        status: None,
+        headers: Default::default(),
+    }
+}
+
+fn diagnostic_text(text: &str) -> String {
+    let lines: Vec<String> = text
+        .lines()
+        .take(16)
+        .map(|line| {
+            let lower = line.to_ascii_lowercase();
+            if [
+                "cookie",
+                "authorization",
+                "api_key",
+                "apikey",
+                "api-key",
+                "password",
+                "token=",
+                "\"token\":",
+                "access_token",
+                "refresh_token",
+                "bearer ",
+                "secret=",
+            ]
+            .iter()
+            .any(|key| lower.contains(key))
+            {
+                return "[redacted credential detail]".into();
+            }
+            line.split_whitespace()
+                .map(|word| {
+                    if word.contains("://") || word.len() > 96 {
+                        "[redacted]"
+                    } else {
+                        word
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    // JSON encoding makes CR/LF/ESC and quotes inert in the terminal.
+    serde_json::to_string(&lines.join("\n")).unwrap_or_else(|_| "\"unavailable\"".into())
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::diagnostic_text;
+    #[test]
+    fn details_keep_error_context_but_redact_credentials_urls_and_controls() {
+        let log = diagnostic_text("cannot read property 'aesEncrypt'\n at resolve (lx-source.js:12:4)\nAPI_KEY=private\nhttps://example.com/?token=private\n\u{1b}[2J");
+        assert!(log.contains("aesEncrypt"));
+        assert!(log.contains("lx-source.js:12:4"));
+        assert!(!log.contains("private"));
+        assert!(!log.contains('\u{1b}'));
+        assert!(diagnostic_text("failed https://example.com/signed").contains("[redacted]"));
+        assert!(diagnostic_text("unexpected token: 'undefined'").contains("undefined"));
+    }
 }

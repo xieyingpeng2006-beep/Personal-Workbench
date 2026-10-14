@@ -1,13 +1,15 @@
 import type { RequestScope } from "../requests";
 
-export type SourceId = "netease" | "kugou" | "qqmusic" | "local";
-export type TrackRef = { source: "netease" | "kugou" | "qqmusic"; sourceTrackId: string }
+export type SourceId = "netease" | "kugou" | "qqmusic" | "local" | "lx";
+export type TrackRef = { source: "netease" | "kugou" | "qqmusic" | "lx"; sourceTrackId: string }
   | { source: "local"; libraryTrackId: string };
 export interface Song {
   source: string; id: string; name: string; artist: string; album: string;
+  lx?: import("./lx").LxRoute;
   pic: string; durationMs: number; fee?: number; localUrl?: string;
 }
 export interface Track {
+  lx?: import("./lx").LxRoute;
   ref: TrackRef; title: string; artists: string[]; album?: string;
   durationMs: number | null; coverUrl?: string;
   access: "unknown" | "public" | "account_required" | "unavailable";

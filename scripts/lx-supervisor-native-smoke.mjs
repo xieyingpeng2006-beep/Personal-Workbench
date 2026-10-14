@@ -1,3 +1,4 @@
+// Historical phase-two diagnostic protocol. Superseded by lx-compat-native-smoke.mjs; lx_test_source is no longer registered.
 // Requires a development WebView2 at localhost CDP 19227. Creates one temporary
 // disabled source through real IPC, then removes only that source. Never changes
 // playback, accounts, queues or preferences. Hash files remain as harmless orphans.
