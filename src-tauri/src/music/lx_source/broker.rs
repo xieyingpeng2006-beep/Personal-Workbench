@@ -65,6 +65,12 @@ impl Policy {
         }
         let host = url.host_str().ok_or("url_forbidden")?;
         if !self.domains.iter().any(|d| d == host) {
+            if cfg!(debug_assertions) {
+                eprintln!(
+                    "[lx-broker] outcome=domain_forbidden host={host:?} allowed_domains={:?}",
+                    self.domains
+                );
+            }
             return Err("domain_forbidden".into());
         }
         Ok(())
@@ -239,6 +245,35 @@ impl Broker {
         options: &super::protocol::HttpOptions,
         range: Option<&str>,
     ) -> Result<reqwest::Response, String> {
+        self.open_inner(raw, options, range, false).await
+    }
+
+    /// Native media requests only. No plugin headers or application credentials.
+    pub async fn open_media(
+        &self,
+        raw: &str,
+        method: reqwest::Method,
+        range: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        self.open_inner(
+            raw,
+            &super::protocol::HttpOptions {
+                method: Some(method.to_string()),
+                ..Default::default()
+            },
+            range,
+            true,
+        )
+        .await
+    }
+
+    async fn open_inner(
+        &self,
+        raw: &str,
+        options: &super::protocol::HttpOptions,
+        range: Option<&str>,
+        media: bool,
+    ) -> Result<reqwest::Response, String> {
         validate_options(options)?;
         if raw.len() > 2048 {
             return Err("url_forbidden".into());
@@ -248,14 +283,14 @@ impl Broker {
             reqwest::Method::from_bytes(options.method.as_deref().unwrap_or("GET").as_bytes())
                 .map_err(|_| "method_forbidden")?;
         let mut body = options.body.clone();
+        let mut headers: std::collections::BTreeMap<String, String> = options
+            .headers
+            .iter()
+            .map(|(key, value)| (key.to_ascii_lowercase(), value.clone()))
+            .collect();
         for hop in 0..=3 {
             self.policy.validate(&url)?;
-            if let Some(referer) = options
-                .headers
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case("referer"))
-                .map(|(_, value)| value)
-            {
+            if let Some(referer) = headers.get("referer") {
                 self.policy
                     .validate(&Url::parse(referer).map_err(|_| "header_forbidden")?)?;
             }
@@ -274,8 +309,17 @@ impl Broker {
                 .client
                 .request(method.clone(), transport_url)
                 .header("Accept-Encoding", "identity");
-            for (key, value) in &options.headers {
+            for (key, value) in &headers {
                 request = request.header(key, value);
+            }
+            // A fixed public platform origin, derived anew for each validated hop.
+            // Never reuse a plugin-supplied Referer or forward it to another CDN.
+            let referer = media.then(|| media_referer(&url)).flatten();
+            if let Some(referer) = referer {
+                request = request.header("Referer", referer);
+            }
+            if media && cfg!(debug_assertions) {
+                eprintln!("[lx-media] upstream_start host={:?} method={method} hop={hop} range={} netease_referer={}", url.host_str(), range.is_some(), referer.is_some());
             }
             if let Some(body) = &body {
                 request = request.body(body.clone());
@@ -287,6 +331,13 @@ impl Broker {
                 .await
                 .map_err(|_| "http_timeout")?
                 .map_err(|_| "http_unavailable")?;
+            if media && cfg!(debug_assertions) {
+                eprintln!(
+                    "[lx-media] upstream_response host={:?} hop={hop} status={}",
+                    url.host_str(),
+                    response.status().as_u16()
+                );
+            }
             if response.status().is_redirection() {
                 if hop == 3 {
                     return Err("redirect_limit".into());
@@ -302,6 +353,15 @@ impl Broker {
                 // domains were granted for independent requests.
                 if method == reqwest::Method::POST && next.origin() != url.origin() {
                     return Err("redirect_body_forbidden".into());
+                }
+                if next.origin() != url.origin() {
+                    // Domain grants do not authorize forwarding a service key to
+                    // another origin. Removal is permanent across the redirect chain.
+                    for key in ["x-request-key", "referer"] {
+                        if headers.remove(key).is_some() {
+                            eprintln!("[lx-broker] header_dropped name={key} reason=cross_origin_redirect");
+                        }
+                    }
                 }
                 if response.status().as_u16() == 303
                     || (method == reqwest::Method::POST
@@ -326,6 +386,14 @@ impl Broker {
     }
 }
 
+fn media_referer(url: &Url) -> Option<&'static str> {
+    let host = url.host_str()?;
+    ["music.126.net", "music.163.com"]
+        .iter()
+        .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+        .then_some("https://music.163.com/")
+}
+
 fn validate_options(options: &super::protocol::HttpOptions) -> Result<(), String> {
     if !matches!(
         options.method.as_deref().unwrap_or("GET"),
@@ -339,17 +407,59 @@ fn validate_options(options: &super::protocol::HttpOptions) -> Result<(), String
     if options.method.as_deref() != Some("POST") && options.body.is_some() {
         return Err("body_forbidden".into());
     }
+    let mut seen = std::collections::HashSet::new();
     for (key, value) in &options.headers {
+        let normalized = key.to_ascii_lowercase();
+        // This deny list remains authoritative even if the allow list grows.
+        if matches!(
+            normalized.as_str(),
+            "cookie" | "authorization" | "host" | "proxy-authorization" | "set-cookie"
+        ) {
+            log_header_rejection(&normalized, "forbidden_header");
+            return Err("header_forbidden".into());
+        }
         if !matches!(
-            key.to_ascii_lowercase().as_str(),
-            "accept" | "content-type" | "referer"
-        ) || value.len() > 2048
-            || value.contains(['\r', '\n'])
-        {
+            normalized.as_str(),
+            "accept" | "content-type" | "referer" | "user-agent" | "x-request-key"
+        ) {
+            log_header_rejection(&normalized, "not_allowlisted");
+            return Err("header_forbidden".into());
+        }
+        if value.len() > 2048 || reqwest::header::HeaderValue::from_str(value).is_err() {
+            log_header_rejection(&normalized, "invalid_value");
+            return Err("header_forbidden".into());
+        }
+        if !seen.insert(normalized.clone()) {
+            log_header_rejection(&normalized, "duplicate_name");
             return Err("header_forbidden".into());
         }
     }
     Ok(())
+}
+
+fn header_log_name(key: &str) -> &str {
+    // Only fixed names are logged: even an arbitrary header name can contain a secret.
+    match key {
+        "cookie"
+        | "authorization"
+        | "host"
+        | "proxy-authorization"
+        | "set-cookie"
+        | "range"
+        | "accept"
+        | "content-type"
+        | "referer"
+        | "user-agent"
+        | "x-request-key" => key,
+        _ => "[unlisted]",
+    }
+}
+
+fn log_header_rejection(key: &str, reason: &str) {
+    eprintln!(
+        "[lx-broker] header_rejected name={} reason={reason} outcome=header_forbidden",
+        header_log_name(key)
+    );
 }
 
 #[cfg(test)]
@@ -361,11 +471,15 @@ mod tests {
         let broker = Broker::new(Policy::new(vec!["example.com".into()]).unwrap()).unwrap();
         for header in [
             "Cookie",
+            "cOoKiE",
             "Authorization",
+            "AUTHORIZATION",
             "Host",
+            "hOsT",
             "Proxy-Authorization",
             "Range",
             "Set-Cookie",
+            "X-Unlisted",
         ] {
             let options = HttpOptions {
                 headers: [(header.into(), "secret".into())].into(),
@@ -416,6 +530,213 @@ mod tests {
                     .await
                     .unwrap_err(),
                 error
+            );
+        }
+    }
+    #[test]
+    fn custom_headers_are_bounded_case_insensitive_and_logs_use_fixed_names() {
+        use super::super::protocol::HttpOptions;
+        assert!(validate_options(&HttpOptions {
+            headers: [
+                ("User-Agent".into(), "lx-music-desktop/2.0.0".into()),
+                ("X-Request-Key".into(), "fixture-key".into())
+            ]
+            .into(),
+            ..Default::default()
+        })
+        .is_ok());
+        for headers in [
+            [
+                ("user-agent".into(), "ok".into()),
+                ("User-Agent".into(), "duplicate".into()),
+            ]
+            .into(),
+            [("x-request-key".into(), "x".repeat(2049))].into(),
+            [("user-agent".into(), "ok\r\nCookie: fixture".into())].into(),
+            [("x-request-key".into(), "bad\0value".into())].into(),
+        ] {
+            assert_eq!(
+                validate_options(&HttpOptions {
+                    headers,
+                    ..Default::default()
+                })
+                .unwrap_err(),
+                "header_forbidden"
+            );
+        }
+        assert_eq!(header_log_name("cookie"), "cookie");
+        assert_eq!(header_log_name("authorization"), "authorization");
+        assert_eq!(header_log_name("secret-in-header-name\n"), "[unlisted]");
+    }
+
+    #[tokio::test]
+    async fn allowed_headers_reach_server_rejections_are_isolated_and_redirects_strip_keys() {
+        use super::super::protocol::HttpOptions;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut data = Vec::new();
+                while !data.ends_with(b"\r\n\r\n") {
+                    let mut buf = [0; 1024];
+                    let n = stream.read(&mut buf).await.unwrap();
+                    assert!(n > 0 && data.len() + n <= 16384);
+                    data.extend_from_slice(&buf[..n]);
+                }
+                let request = String::from_utf8(data).unwrap().to_ascii_lowercase();
+                let path = request.split_whitespace().nth(1).unwrap().to_string();
+                tx.send(request).unwrap();
+                let target = match path.as_str() {
+                    "/same" => Some("https://example.com/final"),
+                    "/cross" => Some("https://other.example/back"),
+                    "/back" => Some("https://example.com/final"),
+                    "/denied" => Some("https://unapproved.example/final"),
+                    "/media-hop" => Some("https://m2.music.126.net/media-away"),
+                    "/media-away" => Some("https://other.example/final"),
+                    _ => None,
+                };
+                let response = if let Some(target) = target {
+                    format!("HTTP/1.1 302 Found\r\nLocation: {target}\r\nSet-Cookie: fixture=never-forward\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into()
+                };
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let broker = Broker::fixture(
+            Policy::new(vec!["example.com".into(), "other.example".into()]).unwrap(),
+            address,
+        );
+        let options = HttpOptions {
+            headers: [
+                ("uSeR-aGeNt".into(), "fixture-agent".into()),
+                ("X-Request-Key".into(), "fixture-key".into()),
+                ("Referer".into(), "https://example.com/origin".into()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let blocked = HttpOptions {
+            headers: [("Cookie".into(), "never-forward".into())].into(),
+            ..Default::default()
+        };
+        let (bad, good) = tokio::join!(
+            broker.request("https://example.com/final", blocked, 1024),
+            broker.request("https://example.com/final", options.clone(), 1024)
+        );
+        assert_eq!(bad.unwrap_err(), "header_forbidden");
+        assert_eq!(good.unwrap().body.as_deref(), Some("ok"));
+        let first = received.recv().await.unwrap();
+        assert!(first.contains("user-agent: fixture-agent\r\n"));
+        assert!(first.contains("x-request-key: fixture-key\r\n"));
+        assert!(!first.contains("cookie:") && !first.contains("authorization:"));
+        assert!(received.try_recv().is_err());
+        assert!(broker
+            .request("https://unapproved.example/final", options.clone(), 1024)
+            .await
+            .is_err());
+        assert!(received.try_recv().is_err());
+        broker
+            .request("https://example.com/same", options.clone(), 1024)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let request = received.recv().await.unwrap();
+            assert!(request.contains("x-request-key: fixture-key\r\n"));
+            assert!(!request.contains("cookie:"));
+        }
+        broker
+            .request("https://example.com/cross", options.clone(), 1024)
+            .await
+            .unwrap();
+        assert!(received.recv().await.unwrap().contains("x-request-key:"));
+        for _ in 0..2 {
+            let request = received.recv().await.unwrap();
+            assert!(
+                !request.contains("x-request-key:")
+                    && !request.contains("referer:")
+                    && !request.contains("cookie:")
+            );
+            assert!(request.contains("user-agent: fixture-agent\r\n"));
+        }
+        assert_eq!(
+            broker
+                .request("https://example.com/denied", options, 1024)
+                .await
+                .unwrap_err(),
+            "domain_forbidden"
+        );
+        received.recv().await.unwrap();
+        assert!(received.try_recv().is_err());
+        let media_broker = Broker::fixture(
+            Policy::new(vec![
+                "m1.music.126.net".into(),
+                "m2.music.126.net".into(),
+                "other.example".into(),
+            ])
+            .unwrap(),
+            address,
+        );
+        media_broker
+            .open_media(
+                "https://m1.music.126.net/media-hop",
+                reqwest::Method::GET,
+                Some("bytes=0-127"),
+            )
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let request = received.recv().await.unwrap();
+            assert!(request.contains("referer: https://music.163.com/\r\n"));
+            assert!(request.contains("range: bytes=0-127\r\n"));
+            assert!(
+                !request.contains("cookie:")
+                    && !request.contains("x-request-key:")
+                    && !request.contains("authorization:")
+            );
+        }
+        assert!(!received.recv().await.unwrap().contains("referer:"));
+        // Media grants stay exact even when the target looks like a NetEase CDN.
+        assert_eq!(
+            media_broker
+                .open_media(
+                    "https://unapproved.music.126.net/final",
+                    reqwest::Method::GET,
+                    None
+                )
+                .await
+                .unwrap_err(),
+            "domain_forbidden"
+        );
+        assert!(received.try_recv().is_err());
+        // Native Referer is not implicitly added to script/API requests.
+        media_broker
+            .open(
+                "https://m1.music.126.net/final",
+                &HttpOptions::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(!received.recv().await.unwrap().contains("referer:"));
+        server.abort();
+        let _ = server.await;
+    }
+    #[test]
+    fn media_referer_is_limited_to_netease_domain_boundaries() {
+        for host in ["music.163.com", "m1.music.126.net", "music.126.net"] {
+            assert_eq!(
+                media_referer(&Url::parse(&format!("https://{host}/")).unwrap()),
+                Some("https://music.163.com/")
+            );
+        }
+        for host in ["music.126.net.evil.com", "fakemusic.126.net", "example.com"] {
+            assert_eq!(
+                media_referer(&Url::parse(&format!("https://{host}/")).unwrap()),
+                None
             );
         }
     }

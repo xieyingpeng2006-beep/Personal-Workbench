@@ -105,15 +105,25 @@ fn sqlite_save_failure_keeps_previous_cookie_and_verification() {
 }
 #[test]
 fn v14_migration_preserves_existing_tables_and_durable_status_after_reopen() {
+    async fn close_database(pool: SqlitePool) {
+        // A returned pooled connection can take the background close_hard path
+        // after pool.close(). That path drops SQLite without awaiting its worker.
+        // With one test connection, explicitly close it and await worker shutdown
+        // before checking persistence or deleting the Windows file.
+        pool.acquire().await.unwrap().close().await.unwrap();
+        pool.close().await;
+    }
     tauri::async_runtime::block_on(async {
         let path = std::env::temp_dir().join(format!("wb-account-{}.db", uuid::Uuid::new_v4()));
-        let pool = SqlitePool::connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&path)
-                .create_if_missing(true),
-        )
-        .await
-        .unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
         for migration in crate::migrations::migrations() {
             sqlx::raw_sql(migration.sql).execute(&pool).await.unwrap();
         }
@@ -125,16 +135,18 @@ fn v14_migration_preserves_existing_tables_and_durable_status_after_reopen() {
             .fetch_all(&pool)
             .await
             .is_ok());
-        pool.close().await;
-        let pool =
-            SqlitePool::connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&path))
-                .await
-                .unwrap();
+        close_database(pool).await;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
         let row = account(&pool, "kugou").await.unwrap().unwrap();
         assert_eq!(row.cookie, "token=old; token=new");
         assert_eq!(row.status, "verified");
         assert!(row.checked_at.is_some());
-        pool.close().await;
-        std::fs::remove_file(path).unwrap();
+        close_database(pool).await;
+        std::fs::remove_file(&path).unwrap();
+        assert!(!path.exists());
     });
 }

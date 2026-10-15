@@ -110,3 +110,23 @@ SMTC元数据校验补齐qqmusic/lx来源；LX不提供系统封面网络地址�
 原脚本修复后已越过 console.group 并进入 HTTP。当前准确阻塞为 `UnsupportedAPIError: Unsupported API: lx.request headers User-Agent, X-Request-Key (header_forbidden)`，调用栈 `lx-source.js:42:18 -> 104:24 -> 276:56`。Broker 仍只授权 Accept/Content-Type/Referer，未静默放宽网络/凭证请求头能力。该结果不是解析成功或真实播放验收；后续适配需针对这两个请求头及跨域重定向的转发策略处理，而不是盲目增加加密算法。
 
 本轮检查点在父目录 `.codex-checkpoints/lx-resolve-20261014/`：before.bundle/head.txt、before-resolve.log、after-resolve.log。新增 opt-in 测试 `local_source_resolve_diagnostic` 由 LX_DIAGNOSTIC_SCRIPT 指定本机文件，使用空域名策略、不改写脚本、不联网、不修改数据库。原脚本不复制进仓库。最终验证结果见 AGENTS 第五十四节与 PROJECT_SUMMARY 7.45。
+
+## 2026-10-14：HTTP 请求头授权与 V14 测试清理
+
+HTTP Broker 的请求头允许列表现在是 Accept、Content-Type、Referer、User-Agent、X-Request-Key（大小写不敏感）。Cookie、Authorization、Host、Proxy-Authorization、Set-Cookie 有优先禁止规则；其它未列入允许列表的头仍拒绝。字段数仍最多8、单值2048字节，非法控制字符、CR/LF注入和大小写重复头均拒绝。
+
+每跳继续检查已保存的精确域名、HTTPS443和公网DNS。User-Agent由插件提供，不注入宿主账号；Host由HTTP客户端按实际目标生成，插件不能覆盖。X-Request-Key同源重定向保留，跨源跳转时与Referer一起永久移除，即使后续跳回原域名也不恢复；跨域POST body仍拒绝，不改旧限制。
+
+日志示例：`[lx-broker] header_rejected name=cookie reason=forbidden_header outcome=header_forbidden`。只打印固定头名称和固定原因，不打印值、URL、Cookie或Key，未知头名称显示[unlisted]；跨域移除记录header_dropped。拒绝只影响该次请求，合法并行请求仍继续，Worker可捕获回调错误并继续执行。含禁止头的单次请求整体拒绝，不静默删除后伪装成原请求成功。compat.js的诊断允许列表同步更新。
+
+V14迁移SQL与账号业务代码不改。原测试的pool.close()可能与连接归还时的后台SQLite关闭竞态相遇；测试改用max_connections=1，显式取得并close连接以等待SQLite worker退出，再关闭池、重开验证、关闭并删除临时文件。保留全部原断言，新增文件确实删除断言；没有添加忽略错误/无限重试/固定sleep。最终验证、检查点及dev状态见AGENTS第五十五节与PROJECT_SUMMARY7.46。
+
+## 2026-10-15：3.js 域名拒绝、脚本日志与网易云媒体 Referer
+
+用户本次0:00无声的实际终端证据为 `resolve outcome=script_error`，`Error: domain_forbidden`，源调用栈 `lx-source.js:42:18 -> 104:24 -> 276:56`。这次未返回musicUrl、未创建新的媒体会话。只读核对V15显示3.js版本保存的域名为空或仅music.163.com，原脚本API_URL实际为 `88.lxmusic.xn--fiqs8s`。需要在当前选中音源的运行域名中明确授权实际解析服务，保存并重新启用；网易云分类不等于脚本直接访问网易云官方API。未自动修改用户域名授权或数据库。
+
+开发版console通过独立、有界协议事件转发到宿主stderr，包含operation、level、源文件location和message。每次执行最多32条、每条512字符；JS/native发送端和Supervisor均验证边界，超过后省略后续日志。保留文字执行节点及对象自有数字code/statusCode，不递归序列化响应、musicInfo、headers或调用对象getter/toJSON。URL与常见凭证标记脱敏，宿主再次脱敏并JSON转义终端控制字符；发布版关闭console转发。现有js_error的name/message/stack继续保留，业务IPC仍是固定码。不是无损的原始console转储。
+
+Broker的domain_forbidden开发日志补充规范化host和实际allowed_domains，避免只显示泛化失败。媒体访问走独立open_media入口，在每跳通过原精确域名/HTTPS443/公网DNS检查后，对music.126.net、music.163.com及其真正子域补固定 `Referer: https://music.163.com/`。这是无凭证的宿主常量，不要求额外授权Referer本身；脚本自带Referer仍执行原策略。跳到其它域名不携带此常量，不新增Cookie/Authorization或通配域名授权。终端新增upstream_start（host、方法、hop、Range是否存在、Referer是否启用）、upstream_response（HTTP状态）、upstream_failed（固定原因），不记录签名URL或正文。
+
+检查点 `.codex-checkpoints/lx-console-20261015/` 保留本轮前的全部未提交补丁及旧终端证据；上轮请求头/V14修复保留。验证结果及最终dev状态见AGENTS第五十六节与PROJECT_SUMMARY7.47。真实第三方在线解析和听感仍需使用获授权的目标域名复测。

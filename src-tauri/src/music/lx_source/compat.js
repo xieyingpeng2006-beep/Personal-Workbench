@@ -1,7 +1,7 @@
 (function (emit, poll, now, cryptoApi, codec, config, diagnostics) {
   'use strict';
   const parse = JSON.parse, stringify = JSON.stringify;
-  const {inited:markInited,error:reportError} = diagnostics;
+  const {inited:markInited,error:reportError,console:reportConsole,consoleEnabled} = diagnostics;
   const text = String, slice = Function.prototype.call.bind(String.prototype.slice);
   let reported = false;
   function report(cause) {
@@ -40,7 +40,7 @@
     if (body !== undefined && typeof body !== 'string') throw Error('invalid_body');
     // Retain the plugin call site: a later HTTP callback otherwise has only drive's stack.
     const callsite = new Error('lx.request');
-    const blockedHeaders = Object.keys(headers).filter(key => !['accept','content-type','referer'].includes(key.toLowerCase()));
+    const blockedHeaders = Object.keys(headers).filter(key => !['accept','content-type','referer','user-agent','x-request-key'].includes(key.toLowerCase()));
     requests.set(id, {callback, stack:callsite.stack, blockedHeaders});
     emit(stringify({sequence:id,url,options:{method,headers,body,timeout:options.timeout}}));
     return () => { if (requests.delete(id)) emit(stringify({cancel:id})); };
@@ -72,12 +72,40 @@
     wb:Object.freeze({version:1,registerSearch(fn){if(search||typeof fn!=='function')throw Error('invalid_handler');search=fn;}}),
     utils:Object.freeze({buffer,crypto:cryptoApi,zlib:Object.freeze({})}),
   }),writable:false,configurable:false});
-  // Console formatting is a supported no-op. Never print arbitrary plugin data.
-  const quiet = () => {};
+  // Bounded developer milestones, never recursively serialize plugin objects.
+  const descriptor = Object.getOwnPropertyDescriptor;
+  const ErrorCtor = Error;
+  let consoleCount = 0;
+  function consoleValue(value) {
+    if (typeof value === 'string') return value.length > 256 ? '[long string omitted]' : value;
+    if (value === null || ['number','boolean','undefined'].includes(typeof value)) return text(value);
+    // API response status is useful; bodies, musicInfo, getters and toJSON are not inspected.
+    let status = '';
+    try {
+      for (const key of ['code','statusCode']) {
+        const field = descriptor(value,key);
+        if (field && typeof field.value === 'number') status += ' '+key+'='+text(field.value);
+      }
+    } catch {}
+    return '[object omitted'+status+']';
+  }
+  function consoleWrite(level,args) {
+    if (!consoleEnabled || consoleCount >= 32) return;
+    if (level === 'assert' && args[0]) return;
+    consoleCount++;
+    try {
+      const message = args.slice(level === 'assert' ? 1 : 0,8).map(consoleValue).join(' ');
+      // Redact before truncation so a credential marker cannot be separated from its value.
+      const safe = /cookie|authorization|api[_-]?key|x-request-key|password|token|bearer|secret/i.test(message)
+        ? '[redacted credential detail]'
+        : message.replace(/\S*:\/\/\S*/g,'[url omitted]');
+      reportConsole(level,slice(safe,0,512),slice(new ErrorCtor().stack || '',0,2048));
+    } catch {} // Logging must not change source execution.
+  }
   Object.defineProperty(globalThis,'console',{value:Object.freeze(Object.fromEntries(
     ['log','warn','error','info','debug','trace','dir','dirxml','table','assert','clear',
       'group','groupCollapsed','groupEnd','count','countReset','time','timeLog','timeEnd']
-      .map(name=>[name,quiet]))) });
+      .map(name=>[name,(...args)=>consoleWrite(name,args)]))) });
   globalThis.setTimeout = (fn, delay=0, ...args) => {
     if(typeof fn!=='function'||timers.size>=32) throw Error('timer_limit');
     const id=++timerId; timers.set(id,{at:now()+Math.max(0,Math.min(15000,Number(delay)||0)),fn,args});return id;

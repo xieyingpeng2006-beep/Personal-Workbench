@@ -367,13 +367,9 @@ async fn upstream(
     range: Option<&str>,
 ) -> Result<reqwest::Response, String> {
     if let Some(plugin) = &lease.plugin {
-        let options = crate::lx_source::protocol::HttpOptions {
-            method: Some(method.to_string()),
-            ..Default::default()
-        };
         let response = plugin
             .broker
-            .open(lease.url.as_str(), &options, range)
+            .open_media(lease.url.as_str(), method, range)
             .await?;
         if matches!(response.status().as_u16(), 200 | 206) {
             let mime = response
@@ -507,7 +503,12 @@ async fn serve(
     };
     let response = match upstream {
         Ok(response) => response,
-        Err(_) => return Ok(reply(502)),
+        Err(error) => {
+            if lease.plugin.is_some() && cfg!(debug_assertions) {
+                eprintln!("[lx-media] upstream_failed outcome={error}");
+            }
+            return Ok(reply(502));
+        }
     };
     let status = response.status();
     if !matches!(status.as_u16(), 200 | 206 | 416) {

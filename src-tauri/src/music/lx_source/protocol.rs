@@ -61,6 +61,12 @@ pub enum Event {
         message: String,
         stack: String,
     },
+    Console {
+        id: String,
+        level: String,
+        message: String,
+        stack: String,
+    },
     Http {
         id: String,
         sequence: u32,

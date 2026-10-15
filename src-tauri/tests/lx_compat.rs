@@ -276,6 +276,30 @@ async fn console_groups_at_resolve_entry_do_not_block_network_or_result() {
 }
 
 #[tokio::test]
+async fn console_flood_is_bounded_and_does_not_break_worker_protocol() {
+    let script = format!("{INIT}lx.on('request',async()=>{{for(let i=0;i<1000;i++)console.log('step',i);return 'ok'}});");
+    assert_eq!(run(&script, resolve()).await.unwrap(), "ok");
+}
+
+#[tokio::test]
+async fn forbidden_header_does_not_abort_other_worker_requests() {
+    let script = format!(
+        r#"{INIT}lx.on('request',async()=>{{
+        const call=headers=>new Promise(resolve=>lx.request('https://example.com/',{{headers}},err=>resolve(err.message)));
+        return await Promise.all([call({{Cookie:'fixture-only'}}),call({{'User-Agent':'fixture-agent','X-Request-Key':'fixture-key'}})]);
+    }});"#
+    );
+    let result = run(&script, resolve()).await.unwrap();
+    assert_eq!(
+        result,
+        json!([
+            "Unsupported API: lx.request headers Cookie (header_forbidden)",
+            "domain_forbidden"
+        ])
+    );
+}
+
+#[tokio::test]
 async fn bounded_buffer_utf8_and_encoding_helpers_match_known_vectors() {
     let script = format!(
         r#"{INIT}lx.on('request',async()=>{{

@@ -288,6 +288,7 @@ fn run_worker(
     let mut last_stage = None;
     let mut diagnostic_mask = 0u8;
     let mut error_reported = false;
+    let mut console_count = 0u8;
     let mut http_started = HashMap::<u32, Instant>::new();
     let result: Result<String, String> = (|| {
         sender
@@ -401,6 +402,48 @@ fn run_worker(
                             );
                         }
                     }
+                    Event::Console {
+                        id: event_id,
+                        level,
+                        message,
+                        stack,
+                    } if event_id == id
+                        && started
+                        && console_count < 32
+                        && message.len() <= 2048
+                        && stack.len() <= 8192
+                        && matches!(
+                            level.as_str(),
+                            "log"
+                                | "warn"
+                                | "error"
+                                | "info"
+                                | "debug"
+                                | "trace"
+                                | "dir"
+                                | "dirxml"
+                                | "table"
+                                | "assert"
+                                | "clear"
+                                | "group"
+                                | "groupCollapsed"
+                                | "groupEnd"
+                                | "count"
+                                | "countReset"
+                                | "time"
+                                | "timeLog"
+                                | "timeEnd"
+                        ) =>
+                    {
+                        console_count += 1;
+                        if cfg!(debug_assertions) {
+                            eprintln!("[lx-worker {id}] console operation={operation} level={level} location={} message={}",
+                                diagnostic_text(&source_location(&stack)), diagnostic_text(&message));
+                            if console_count == 32 {
+                                eprintln!("[lx-worker {id}] console_limit count=32 further_messages=omitted");
+                            }
+                        }
+                    }
                     Event::Failed { id: event_id, code } if event_id == id && started => {
                         // Only fixed codes cross the boundary; never forward worker text.
                         return Err(match code.as_str() {
@@ -512,6 +555,7 @@ fn diagnostic_text(text: &str) -> String {
                 "api_key",
                 "apikey",
                 "api-key",
+                "x-request-key",
                 "password",
                 "token=",
                 "\"token\":",

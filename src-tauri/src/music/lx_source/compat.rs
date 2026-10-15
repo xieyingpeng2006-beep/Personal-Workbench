@@ -247,6 +247,33 @@ fn evaluate(request: &Execute) -> Result<String, &'static str> {
             })
             .map_err(|_| "engine_unavailable")?;
         let observers = rquickjs::Object::new(ctx.clone()).map_err(|_| "engine_unavailable")?;
+        let console_id = request.id.clone();
+        let mut console_count = 0u8;
+        let console = Function::new(
+            ctx.clone(),
+            rquickjs::function::MutFn::new(
+                move |level: String, message: String, stack: String| -> rquickjs::Result<()> {
+                    if !cfg!(debug_assertions) || console_count >= 32 {
+                        return Ok(());
+                    }
+                    console_count += 1;
+                    send(&Event::Console {
+                        id: console_id.clone(),
+                        level: level.chars().take(20).collect(),
+                        message: message.chars().take(512).collect(),
+                        stack: stack.chars().take(2048).collect(),
+                    })
+                    .map_err(|_| rquickjs::Error::new_from_js("diagnostic", "pipe"))
+                },
+            ),
+        )
+        .map_err(|_| "engine_unavailable")?;
+        observers
+            .set("console", console)
+            .map_err(|_| "engine_unavailable")?;
+        observers
+            .set("consoleEnabled", cfg!(debug_assertions))
+            .map_err(|_| "engine_unavailable")?;
         observers
             .set("inited", inited)
             .map_err(|_| "engine_unavailable")?;

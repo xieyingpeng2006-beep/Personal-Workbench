@@ -1,5 +1,9 @@
 # AGENTS.md
 
+> **3.js 域名与日志（2026-10-15）：本次resolve实际为script_error/Error domain_forbidden，源请求88.lxmusic.xn--fiqs8s而已保存授权仅music.163.com。新增有界脱敏console、拒绝域名和媒体状态日志；LX网易云CDN补固定Referer。348前端/249 Rust、严格Clippy及构建通过。最新第五十六节/7.47。**
+
+> **LX请求头策略/V14测试修复（2026-10-15）：已允许User-Agent与X-Request-Key，继续禁止Cookie/Authorization/Host；跨源移除Key，拒绝日志脱敏且不阻断其它请求。V14清理修复，346前端/247 Rust通过。最新第五十五节/7.46。**
+
 > **3.js resolve定位与基础Polyfill（2026-10-14）：console.group缺失已修复；当前明确阻塞为User-Agent/X-Request-Key请求头未支持。346前端/34项LX集成、严格Clippy及构建通过；Rust全量仍有1项既有V14临时DB清理失败。见第五十四节/7.45。**
 
 > **LX播放修复（2026-10-14）：空的已保存白名单导致resolve后拒绝，现支持显式编辑保存；真实原生代理206、Audio进度和seek通过。343前端/239 Rust、Clippy及构建通过；最新第五十三节/7.44。**
@@ -640,3 +644,25 @@ src-tauri/（Rust 后端）
 - 原3.js修复后越过console.group并发起HTTP，当前明确阻塞为UnsupportedAPIError: Unsupported API: lx.request headers User-Agent, X-Request-Key (header_forbidden)。源脚本调用栈42:18→104:24→276:56；Broker原请求头/域名/DNS/重定向策略未放宽。这不代表解析或第三方在线播放已成功，下一适配点是这两个请求头及跨域转发策略。
 - 346项前端和构建通过，最终诊断6项复测通过；LX集成34项（16兼容+14准入+4监管）串行全通过，新增本地原脚本opt-in诊断也显式通过，256KiB边界最终复测通过。Rust库全量209通过/1失败：既有V14测试在所有迁移/重开持久化断言完成后，tests.rs:138删除临时DB遇Win32 32，单独复测仍失败；未改断言或账号模块，不宣称全部Rust通过。此前高并发LX测试超时、原Job故障用例超时均保留日志，串行LX/Job专项已通过。严格Clippy、fmt检查、Rust构建通过，MSVC既有链接提示保留。
 - npm run tauri dev已重新启动供用户复测；最终进程/窗口状态见本轮日志与dev-status.json。未提交/打包。根目录与仓库AGENTS/PROJECT_SUMMARY同步，详见docs/LX_COMPAT.md；原第三方脚本未复制进仓库。
+
+## 五十五、LX 自定义请求头白名单与 V14 测试清理（2026-10-15）
+
+- 用户明确授权允许必要请求头、拒绝凭证/Host头并记录安全日志、修复V14临时数据库清理和重启dev。起点640a59b、工作区干净；父目录检查点`.codex-checkpoints/lx-headers-20261014/`保留before.bundle、HEAD/状态及父目录文档。本轮跨日续接完成，没有修改用户数据库、账号、源脚本、域名策略或迁移SQL。
+- Broker精确允许Accept/Content-Type/Referer/User-Agent/X-Request-Key，大小写不敏感；Cookie/Authorization/Host/Proxy-Authorization/Set-Cookie独立优先拒绝，其它未列入白名单的头也拒绝。保持8字段/每值2048字节，拒绝控制符注入和大小写重复字段；Host由HTTP客户端生成，插件无权覆盖。
+- 每跳仍检查已授权域名及原HTTPS443/DNS公网策略。X-Request-Key同源跳转保留；跨源跳转永久移除X-Request-Key和Referer，即使跳回原域名也不恢复。跨域POST body旧拒绝保持。新增header_rejected/header_dropped固定字段日志，只显示已知头名/原因，不输出值、任意头名、URL或Key。
+- 含禁止头的请求在联网前整体失败并返回header_forbidden，不静默删头后假装成功；其它合法并发请求继续，Worker可捕获该回调错误。compat.js同步允许列表，保留安全错误详情及原脚本调用栈。
+- V14失败根因定位为测试归还池连接/SQLite后台关闭与Windows删除文件的竞态。仅将该磁盘测试限定单连接，并显式await PoolConnection.close等待SQLite worker退出，再关闭池、重开验证、关闭并删除；原迁移/持久化断言全部保留，新增文件删除断言。未修改迁移或账号业务，无忽略错误/固定sleep/无限重试。
+- 346前端测试与构建通过；Rust212库测试全通过，会话中断后补跑35集成（17兼容+14准入+4监管）全通过，总247项。V14原用例连续5轮通过；最终Broker6项复核及严格Clippy通过。新增真实本地HTTP覆盖允许头送达、禁止头/注入/重复拒绝、非法请求不影响并发合法请求、同源/跨源/跳回/未授权重定向；真实Worker验证拒绝Cookie后合法头请求继续。来源真实音频URL与听感仍交由用户在dev验收。
+- 交接继续同步父目录及仓库AGENTS/PROJECT_SUMMARY；接口策略见docs/LX_COMPAT.md，未提交/打包。最终构建和开发窗口状态另记于本节末尾。
+
+最终收尾（2026-10-15）：严格Clippy与Rust构建通过，既有MSVC链接提示保留。npm run tauri dev已启动，个人工作台窗口Responding=True；dev-status.json、tauri-dev.out.log/tauri-dev.err.log为证据。累计346前端/247 Rust通过，真实3.js在线解析结果由用户复测。
+
+## 五十六、3.js 域名诊断、console透传与媒体Referer（2026-10-15）
+
+- 用户要求查看0:00无声的实际日志、打印resolve异常、透传3.js执行节点、为网易云媒体代理补Referer并重启dev。检查点`.codex-checkpoints/lx-console-20261015/`保留本轮前未提交补丁、HEAD/状态、父目录交接和旧终端证据，保留上轮请求头与V14清理修改。
+- 旧dev实际多次resolve为script_error，Error/message=domain_forbidden，原脚本调用栈lx-source.js:42:18→104:24→276:56；尚未返回musicUrl，未进入新的代理音频请求。只读V15核对3.js授权为空或仅music.163.com，原API_URL实际为88.lxmusic.xn--fiqs8s。必须在当前源的运行域名明确授权实际服务并保存/重新启用；本轮未自动改域名、数据库或脚本。
+- 开发console改为独立协议事件：operation/level/location/message，最多32条、每条512字符，JS/native/宿主均有界校验；保留执行文本与对象自身数字code/statusCode，不展开musicInfo/响应正文/请求头，不调用getter/toJSON。URL和常见凭证标记脱敏，宿主再脱敏和转义终端字符；发布版关闭。业务IPC固定错误码、原js_error的name/message/stack保留。
+- Broker拒绝域名日志明确host/allowed_domains。新增仅原生媒体使用的open_media，在每跳通过原域名/HTTPS443/公网DNS校验后，对music.126.net/music.163.com及真正子域发送固定公开Referer=https://music.163.com/；跨到其它域不发送。不会新增目标授权，不读取Cookie/Authorization，不放宽插件自带Referer校验；脚本API请求不自动加此头。新增upstream_start/response/failed，显示host、方法、跳数、Range/Referer开关、HTTP状态或固定失败原因。
+- npm test 348项与前端构建通过；cargo test --offline --locked -- --test-threads=1全通过：213库+18兼容+14准入+4监管=249项，13项既有opt-in忽略。新增/扩展真实本地HTTP验证Referer与Range送达、跨网易云CDN重新设置、跳到其它域移除、未授权CDN仍拒绝、脚本API不自动加Referer；1000条console不破坏Worker协议，日志脱敏/状态码/发布静默前端测试通过。严格Clippy与Rust构建通过，既有MSVC链接提示保留。
+- 原版3.js的本机opt-in诊断额外通过：空策略、不联网，终端确实出现Handle Action(musicUrl)、source wy、quality 128k、musicInfo [object omitted]、请求开始、被拒绝域名、Error完整脱敏调用栈及最终script_error；real-source-diagnostic.log为证据。这是日志与拒绝路径验证，不是第三方在线解析成功或听感验收。
+- npm run tauri dev用最终代码启动供用户复测；最终进程/窗口状态另存dev-status.json，日志tauri-dev.err.log/out.log。没有修改Audio/官方播放/迁移SQL，没有提交或打包。父目录与仓库AGENTS/PROJECT_SUMMARY同步，详见docs/LX_COMPAT.md最新节。
