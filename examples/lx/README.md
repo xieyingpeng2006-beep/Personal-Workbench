@@ -1,5 +1,7 @@
 # 极简播放测试
 
+网易云官方接口测试另见 [NETEASE_OFFICIAL_TEST.md](./NETEASE_OFFICIAL_TEST.md) 和 [netease-official-test.js](./netease-official-test.js)：只请求网易云官方服务，支持手动填写MUSIC_U的受限通道，不依赖第三方解析。
+
 1. 打开音乐面板的“LX 音源”，运行域名白名单填写 `www.soundhelix.com`（不加协议、路径或通配符）。
 2. 点“选择本地 .js”，选择本目录的 `test.js`；点“检查并启用”。
 3. 展开“用歌曲信息解析试听”，保留默认 JSON，点“解析并试听”。任意合法歌曲信息对象都会返回同一条 MP3；无需 Cookie、API key 或加密库。

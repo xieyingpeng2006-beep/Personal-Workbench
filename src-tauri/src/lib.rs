@@ -87,6 +87,7 @@ pub fn run() {
             lx_source::importer::lx_pick_source_file,
             lx_source::commands::lx_set_source_status,
             lx_source::commands::lx_set_source_domains,
+            lx_source::commands::lx_remove_source,
             lx_source::commands::lx_search,
             lx_source::commands::lx_get_play_url,
             persistence::execute_transaction,

@@ -63,6 +63,25 @@ impl Drop for Supervisor {
     }
 }
 impl Supervisor {
+    /// Caller holds the registry gate, so no replacement run can start here.
+    pub async fn cancel_source_and_wait(&self, source: &str) -> Result<(), String> {
+        self.cancel_source(source);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if !self
+                .active
+                .lock()
+                .map_err(|_| "supervisor_unavailable")?
+                .contains_key(source)
+            {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err("source_stop_timeout".into());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
     pub fn cancel_source(&self, source: &str) {
         if let Ok(active) = self.active.lock() {
             if let Some(run) = active.get(source) {

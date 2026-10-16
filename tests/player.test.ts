@@ -17,6 +17,28 @@ function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: 
 beforeEach(() => { vi.resetModules(); vi.resetAllMocks(); vi.stubGlobal("Audio", AudioStub); });
 afterEach(async () => { (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
 
+it('removing an LX source stops only its playback and keeps other plugin queue entries',async()=>{
+ vi.mocked(invoke).mockImplementation(async name=>name==='lx_get_play_url'?{url:'http://127.0.0.1/media/test'}:'');
+ const {player}=await import('../src/lib/player');const {lxSong}=await import('../src/lib/music/lx');
+ const item={id:'t',title:'test',artist:'',album:'',durationMs:0,musicInfo:{songmid:'t'}};
+ const removed=lxSong('remove','tx',item,'128k'),kept=lxSong('keep','tx',item,'128k');
+ await player.setQueue([removed,kept],0);
+ const audio=player.audio;player.removeLxSource('remove');
+ expect(player.audio).toBe(audio);expect(audio.paused).toBe(true);expect(audio.src).toBe('');
+ expect(player.queueFor('lx')).toEqual([kept]);expect(player.loading).toBe(false);
+ expect(vi.mocked(invoke).mock.calls.filter(([name])=>name==='lx_get_play_url')).toHaveLength(1);
+});
+it.each(['local','netease','lx'])('removing another plugin preserves current %s playback',async(source)=>{
+ vi.mocked(invoke).mockImplementation(async name=>name==='lx_get_play_url'?{url:'http://127.0.0.1/media/test'}:name==='music_play_url'?'https://fixture/audio':'');
+ const {player}=await import('../src/lib/player');const {lxSong}=await import('../src/lib/music/lx');
+ const item={id:'t',title:'test',artist:'',album:'',durationMs:0,musicInfo:{songmid:'t'}};
+ await player.playSong(source==='local'?localSong('l'):source==='lx'?lxSong('keep','tx',item,'128k'):song('n'));
+ player.addToQueue(lxSong('remove','tx',item,'128k'));
+ const audio=player.audio,src=audio.src;audio.currentTime=12;
+ player.removeLxSource('remove');
+ expect(player.audio).toBe(audio);expect(audio.src).toBe(src);expect(audio.currentTime).toBe(12);expect(audio.paused).toBe(false);
+});
+
 it('logs a media error before clearing the failing Audio and keeps lease URLs private',async()=>{
  const log=vi.spyOn(console,'error').mockImplementation(()=>{});
  vi.mocked(invoke).mockImplementation(async name=>name==='lx_get_play_url'?{url:'http://127.0.0.1:1234/media/private-session'}:'');

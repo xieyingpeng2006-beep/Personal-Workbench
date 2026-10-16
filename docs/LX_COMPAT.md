@@ -130,3 +130,33 @@ V14迁移SQL与账号业务代码不改。原测试的pool.close()可能与连�
 Broker的domain_forbidden开发日志补充规范化host和实际allowed_domains，避免只显示泛化失败。媒体访问走独立open_media入口，在每跳通过原精确域名/HTTPS443/公网DNS检查后，对music.126.net、music.163.com及其真正子域补固定 `Referer: https://music.163.com/`。这是无凭证的宿主常量，不要求额外授权Referer本身；脚本自带Referer仍执行原策略。跳到其它域名不携带此常量，不新增Cookie/Authorization或通配域名授权。终端新增upstream_start（host、方法、hop、Range是否存在、Referer是否启用）、upstream_response（HTTP状态）、upstream_failed（固定原因），不记录签名URL或正文。
 
 检查点 `.codex-checkpoints/lx-console-20261015/` 保留本轮前的全部未提交补丁及旧终端证据；上轮请求头/V14修复保留。验证结果及最终dev状态见AGENTS第五十六节与PROJECT_SUMMARY7.47。真实第三方在线解析和听感仍需使用获授权的目标域名复测。
+
+## 2026-10-16：纯官方测试音源与手动 MUSIC_U 的精确例外
+
+按用户最新要求停止适配第三方3.js，新增examples/lx/netease-official-test.js和独立测试说明。它使用已有网易云官方普通表单播放接口（ids/br），没有调用加密API；不因空直链而猜测需要AES/RSA。校验输入、HTTP/业务/歌曲状态、实际id、空URL、试听标志及网易云媒体域名，HTTP媒体URL升级HTTPS后仍经原精确域名授权与媒体代理。Probe不联网，开发日志仅固定节点、数字码和CDN域名，不打印凭证/签名URL/响应正文。
+
+用户本轮明确授权脚本通过lx.request携带手填Cookie，覆盖此前全面禁止Cookie的要求，但仅增加以下例外：目标必须是HTTPS443的music.163.com/api/song/enhance/player/url（不带query/userinfo/fragment），方法POST，Cookie只包含非空MUSIC_U值；保持2048字节/字段总数/重复头/控制字符校验。域名仍需已保存授权。任意重定向永久移除Cookie；媒体代理不接收它。其它Cookie和Authorization/Host/Proxy-Authorization/Set-Cookie仍拒绝，日志不含值。不读取宿主账号/数据库凭证、不新增迁移或Cookie jar。
+
+占位值为空的脚本纳入仓库。用户应在仓库外个人副本填写自己的MUSIC_U值再导入；含凭证副本会随正常脚本导入保存在本机，不应提交或分享。测试方法及可区分的错误码见examples/lx/NETEASE_OFFICIAL_TEST.md。匿名在线HTTP 200/code200/item404无URL不等于播放成功；带真实凭证与出声仍需用户验证。检查点、测试和dev状态见第五十七节/7.48。
+
+## 2026-10-16：完整 Cookie 过滤与 JSON 歌曲输入
+
+用户本轮明确要求从完整Cookie中只放行MUSIC_U，覆盖上一节对额外Cookie字段整次拒绝的行为。Broker现在对最多8192字节的原始Cookie进行有界解析，仅保留唯一非空MUSIC_U，输出仍限制2048字节。其它字段全部丢弃；重复MUSIC_U（即使值相同）、空值、控制字符或超限仍拒绝。最终HTTP请求只使用校验过滤后的头Map。精确官方接口/方法、已保存域名、公网DNS及任意重定向剥离规则保持；Authorization/Host等仍拒绝。
+
+安全日志`header_sanitized name=cookie retained=MUSIC_U discarded_fields=N`只打印固定保留名和丢弃数量，拒绝仅打印固定原因。脚本1.1.0同时支持原始值、MUSIC_U=值、完整Cookie，提前提取唯一字段，避免旧脚本在完整Cookie前再拼一个MUSIC_U=。仓库占位保持空，用户已填写内容保留在本机私人修正版中，不进入提交/测试/文档。
+
+表单原有JSON.parse正确，新增DOM回归确认`{"songmid":"1430287528"}`作为对象传递；脚本兼容对象、JSON字符串，以及JSON对象误填进songmid字段的情况。有界解析后只接受数字ID，不对对象调用String充当ID，明确拒绝空值/数组/非法数字。回归确认发出ids=[1430287528]。不放宽IPC歌曲字段过滤，不改Audio。
+
+验证和当前导入源同步结果见第五十八节/7.49，本轮检查点`.codex-checkpoints/netease-input-fix-20261016/`。
+# 删除已导入音源（2026-10-16）
+
+音源管理面板在“检查并启用”附近提供“删除音源”，二次确认显示名称和停止任务/试听提示。取消不调用后端；确认后的提交不可假取消。只删除用户选择的音源，不自动批量清理旧测试插件。
+
+`lx_remove_source({id, expectedVersion?})` 在统一 RegistryLock 下校验可选版本、先写入停用状态、失效能力/运行代际、撤销插件媒体会话并等待 Windows Job/Worker 回收，再事务删除 V15 注册记录和该源全部历史版本。不读取脚本即可删除损坏或缺失文件的注册项；停用/回收失败不继续删除，SQL 失败保留记录及脚本。V1–V15 SQL 未改动。
+
+脚本清理限于应用数据目录 `lx-sources/<SHA-256>.js`，保留被其他音源任意历史版本引用的哈希；原始导入文件不删除。文件路径只由校验后的哈希生成，拒绝链接、reparse point 和目录，不递归删除。成功提交后仅清理没有任何版本引用的文件。
+
+SQLite 与文件系统不能组成同一个原子事务，故先写受控目录中的 `remove-<UUID>.json` 哈希清单，再提交数据库删除。文件被占用时返回 `{cleanup_pending:true}`，界面明确提示“记录已删除，文件清理失败”并提供重试；清单不含脚本或凭证，保留至清理成功。重新打开管理面板会重试已删除记录对应的清单（每次最多 64 份）；事务失败且记录仍存在时绝不自动删除它。每次重试重新检查共享引用，避免误删后来导入的相同脚本。
+
+前端仅移除目标插件的临时队列项，目标插件正在播放/解析时停止并取消；不自动播放其他歌曲，也不重建 Audio，其他插件/官方/本地播放保持。新增前端确认/取消/提交/失败/重试/卸载和播放隔离测试；Rust 覆盖全版本删除、共享历史引用、CAS、事务回滚、缺失/错误类型文件、Windows 文件占用和恢复、真实 Worker 回收。`scripts/lx-remove-native-smoke.mjs` 仅操作自己创建的临时音源，经真实 IPC 校验数据库、哈希文件、运行任务、媒体租约及现有状态不变。
+

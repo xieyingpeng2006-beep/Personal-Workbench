@@ -10,6 +10,7 @@ export function LxSources(){
   const [catalog,setCatalog]=useState('tx'),[quality,setQuality]=useState('128k'),[query,setQuery]=useState('');
   const [tracks,setTracks]=useState<LxTrack[]>([]),[manual,setManual]=useState('{"songmid":"","name":"测试歌曲"}');
   const [busy,setBusy]=useState(false),[cancellable,setCancellable]=useState(false),[message,setMessage]=useState('');
+  const [removing,setRemoving]=useState<LxSource|null>(null),[cleanupId,setCleanupId]=useState<string|null>(null);
   const mounted=useRef(true),generation=useRef(0),request=useRef<string|null>(null);
   const source=sources.find(s=>s.id===selected);
   const caps=source?.capabilities;
@@ -19,7 +20,7 @@ export function LxSources(){
   const cancel=()=>{generation.current++;if(request.current)void invoke('cancel_request',{requestId:request.current}).catch(()=>{});request.current=null;setBusy(false);};
   useEffect(()=>{mounted.current=true;void lxList().then(items=>{if(mounted.current)setSources(items);}).catch(()=>{if(mounted.current)setMessage('音源列表读取失败');});return()=>{mounted.current=false;generation.current++;if(request.current)void invoke('cancel_request',{requestId:request.current}).catch(()=>{});};},[]);
   async function run(work:(id:string)=>Promise<void>,canCancel=true){
-    if(busy)return;const g=++generation.current,id=crypto.randomUUID();request.current=id;setBusy(true);setCancellable(canCancel);setMessage('');
+    if(busy)return;const g=++generation.current,id=crypto.randomUUID();request.current=canCancel?id:null;setBusy(true);setCancellable(canCancel);setMessage('');
     try{await work(id);}catch(error){if(mounted.current&&g===generation.current)setMessage(String(error)==='init_timeout'?'插件初始化超时，可能是脚本过大或包含复杂的同步网络请求':String(error));}
     finally{if(mounted.current&&g===generation.current){setBusy(false);request.current=null;}}
   }
@@ -45,6 +46,24 @@ export function LxSources(){
     player.invalidateUrls('lx');await refresh();
     if(mounted.current)setMessage('运行域名已保存，音源已停用，请重新检查并启用。');
   },false);}
+  function removeSource(target:LxSource|string){void run(async()=>{
+    const id=typeof target==='string'?target:target.id;
+    let result:{cleanup_pending:boolean};
+    try {
+      result=await invoke('lx_remove_source',{id,expectedVersion:typeof target==='string'?null:target.version});
+    } catch(error) {
+      // A failed deletion can have safely disabled the source. Refresh that state.
+      await refresh().catch(()=>{});
+      throw error;
+    }
+    player.removeLxSource(id);
+    if(mounted.current){
+      setRemoving(null);setCleanupId(result.cleanup_pending?id:null);
+      setSources(items=>items.filter(item=>item.id!==id));
+      setSelected(value=>value===id?'':value);setTracks([]);
+      setMessage(result.cleanup_pending?'音源记录已删除，但部分脚本文件清理失败，请重试清理。':'音源及不再被其他音源引用的脚本已删除。');
+    }
+  },false);}
   function play(track:LxTrack){if(source)void player.setQueue([lxSong(source.id,catalog,track,quality)],0);}
   return <section className="lx-sources" aria-label="LX 音源管理">
     <p>脚本默认禁用。运行域名需精确填写，包含 API 和音频 CDN；插件不会获得账号或本地文件权限。</p>
@@ -57,7 +76,7 @@ export function LxSources(){
       <button disabled={busy||!url} onClick={()=>void imported(false)}>从 URL 导入</button>
       <button disabled={busy} onClick={()=>void imported(true)}>选择本地 .js</button>
     </div>
-    <select aria-label="已导入音源" value={selected} disabled={busy} onChange={e=>{cancel();setSelected(e.target.value);setTracks([]);}}>
+    <select aria-label="已导入音源" value={selected} disabled={busy} onChange={e=>{cancel();setRemoving(null);setSelected(e.target.value);setTracks([]);}}>
       <option value="">选择音源</option>{sources.map(s=><option key={s.id} value={s.id}>{s.name} · {s.enabled?'已启用':'已禁用'}</option>)}
     </select>
     {source&&<>
@@ -67,6 +86,12 @@ export function LxSources(){
       <button disabled={busy} onClick={saveDomains}>保存运行域名</button>
       <button disabled={busy} onClick={()=>status(true)}>{source.enabled?'检查能力':'检查并启用'}</button>
       <button disabled={busy||!source.enabled} onClick={()=>status(false)}>停用并取消任务</button>
+      <button disabled={busy||!!cleanupId} onClick={()=>setRemoving(source)}>删除音源</button>
+      {removing&&<div role="alertdialog" aria-label="确认删除音源">
+        <p>永久删除“{removing.name}”及其全部版本？此操作无法撤销。若音源正在运行，将先停用、取消任务并停止该音源的试听。</p>
+        <button disabled={busy} onClick={()=>removeSource(removing)}>确认删除</button>
+        <button disabled={busy} onClick={()=>setRemoving(null)}>取消删除</button>
+      </div>}
       {caps&&<>
         <select aria-label="插件平台" disabled={busy} value={catalog} onChange={e=>{cancel();setCatalog(e.target.value);setTracks([]);}}>{Object.keys(caps.sources).map(c=><option key={c}>{c}</option>)}</select>
         <select aria-label="插件音质" disabled={busy} value={quality} onChange={e=>setQuality(e.target.value)}>{(caps.sources[catalog]?.qualitys??[]).map(q=><option key={q}>{q}</option>)}</select>
@@ -76,6 +101,7 @@ export function LxSources(){
       </>}
     </>}
     {busy&&cancellable&&<button onClick={cancel}>取消等待</button>}
+    {cleanupId&&<button disabled={busy} onClick={()=>removeSource(cleanupId)}>重试清理脚本</button>}
     {message&&<p role="status">{message}</p>}
   </section>;
 }

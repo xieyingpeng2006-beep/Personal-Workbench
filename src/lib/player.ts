@@ -412,6 +412,20 @@ export class PlayerEngine {
       if (this.queues.local[index].id === id) this.removeFromQueue(index, "local");
     }
   }
+  removeLxSource(sourceId: string) {
+    if (this.disposed) return;
+    const current = this.queues.lx[this.indexes.lx];
+    for (const song of this.queues.lx) {
+      if (song.lx?.sourceId === sourceId) musicService.invalidate(fromSong(song));
+    }
+    this.queues.lx = this.queues.lx.filter(song => song.lx?.sourceId !== sourceId);
+    this.indexes.lx = current ? this.queues.lx.indexOf(current) : -1;
+    if (this.playbackSource === 'lx' && this.activeSong?.lx?.sourceId === sourceId) {
+      this.cancelPending(); this.activeSong = null; this.resolvedSong = null;
+      this.cur = 0; this.dur = 0; this.lyrics = ''; this.error = '';
+    }
+    this.emit();
+  }
   next() { if (this.queue.length) this.playAt((this.index + 1) % this.queue.length, true); }
   prev() { if (this.queue.length) this.playAt((this.index - 1 + this.queue.length) % this.queue.length, true); }
   private async resume() {

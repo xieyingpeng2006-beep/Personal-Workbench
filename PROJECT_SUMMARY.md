@@ -1,5 +1,7 @@
 # 个人工作台：项目现状与续接记录
 
+> **2026-10-16 LX删除音源已实现：确认删除、安全回收运行任务和媒体会话、注册/全部版本及无共享引用脚本清理，失败清理可重试。364前端/257 Rust、严格Clippy及构建通过，真实dev联调通过，用户人工界面验收待完成。见7.50/AGENTS第五十九节。**
+
 > 更新日期：2026-10-12。项目目录：`WORKBENCH_ROOT\workbench-tauri`。
 > **当前交付：已完成下表所列全部功能；P4.5 已完成，用户于 2026-10-11 明确确认全部验收通过。Windows x64 NSIS release 已成功打包（34.27 MiB），产物与校验值见 7.32。**
 > 本文件与 AGENTS.md 同时保存在工作区根目录和 workbench-tauri 仓库中，仓库副本纳入 Git。续接先读本节、7.32 和 AGENTS.md 第四十一节。
@@ -918,3 +920,38 @@ cargo build --offline --locked
 - npm test 348项与前端构建通过；cargo test --offline --locked -- --test-threads=1全通过：213库+18兼容+14准入+4监管=249项，13项既有opt-in忽略。新增/扩展真实本地HTTP验证Referer与Range送达、跨网易云CDN重新设置、跳到其它域移除、未授权CDN仍拒绝、脚本API不自动加Referer；1000条console不破坏Worker协议，日志脱敏/状态码/发布静默前端测试通过。严格Clippy与Rust构建通过，既有MSVC链接提示保留。
 - 原版3.js的本机opt-in诊断额外通过：空策略、不联网，终端确实出现Handle Action(musicUrl)、source wy、quality 128k、musicInfo [object omitted]、请求开始、被拒绝域名、Error完整脱敏调用栈及最终script_error；real-source-diagnostic.log为证据。这是日志与拒绝路径验证，不是第三方在线解析成功或听感验收。
 - npm run tauri dev用最终代码启动供用户复测；最终进程/窗口状态另存dev-status.json，日志tauri-dev.err.log/out.log。没有修改Audio/官方播放/迁移SQL，没有提交或打包。父目录与仓库AGENTS/PROJECT_SUMMARY同步，详见docs/LX_COMPAT.md最新节。
+
+## 7.48 纯官方网易云测试音源与手填MUSIC_U（2026-10-16）
+
+- 用户明确停止第三方3.js适配，要求仅官方接口的测试脚本、可手动填Cookie、按需加密库和测试方法。检查点`.codex-checkpoints/netease-official-20261016/`保存起点e113518的before.bundle和父目录交接；起点工作区干净。没有继续修改或调用第三方服务。
+- 新增examples/lx/netease-official-test.js：仅官方music.163.com/api/song/enhance/player/url，POST表单ids/br=128000，wy/128k，probe无网络；校验数字songmid、HTTP/业务码、对应条目id/code、空URL、试听及真正网易云媒体域名，HTTP直链升级HTTPS仍经过Broker/媒体代理。只记录固定步骤、数字码和CDN域名。测试说明NETEASE_OFFICIAL_TEST.md含完整导入/授权/JSON/手填MUSIC_U/错误码/Range与出声验收步骤。
+- 普通表单接口不调用AES/RSA/sign/WebCrypto，无需新增polyfills或第三方库；不得将空直链猜成缺加密库。本脚本不是完整weapi/eapi实现。匿名直接请求的HTTP与顶层code均200，所测样例歌曲item404无URL；不是播放成功，也不能断言填Cookie必能解决。
+- 用户本次手填Cookie授权覆盖历史全面禁Cookie限制，仅增加精确POST https://music.163.com/api/song/enhance/player/url、无query/userinfo/fragment的单一MUSIC_U例外；需要目标域名已有授权，保持2048字节、头总数/重复头/CRLF与控制字符检查，禁止其它Cookie字段。任意重定向含同源307/308永久移除Cookie，CDN不带Cookie；Authorization/Host/Proxy-Authorization/Set-Cookie仍拒绝。日志仅固定头名与原因，无Cookie值。未读取宿主账号、未新增迁移或cookie jar。
+- 仓库模板MUSIC_U保持空。用户应复制到个人目录手动填入值再导入，不在歌曲JSON填凭证。含凭证副本会按正常脚本保存到本机，不提交或分享；本轮未接触真实Cookie。已有3.js/域名/官方音乐源/唯一Audio均不改。
+- 351前端测试与构建通过；Rust全量215库+18兼容+14准入+4监管=251通过，13个既有opt-in忽略。新增真实HTTP测试覆盖凭证仅送达精确接口、错误域名/路径/方法/附加Cookie/重复头/头注入拒绝、同源跳转剥离与跨域POST继续拒绝。真实Worker运行新脚本+本地HTTP+loopback Range206联调通过，确认Cookie只到API、CDN无Cookie且带Referer。该夹具不是线上歌曲出声证明。
+- 严格Clippy首轮发现新增测试MutexGuard作用域跨await，已用明确词法作用域修复并保留原断言；最终链路专项、严格Clippy、Rust构建通过。既有MSVC链接提示保留。npm run tauri dev已启动，最终原生检查/窗口状态追加在本节末尾，证据位于本轮检查点。没有提交或打包，父目录与仓库交接同步。
+
+最终原生检查（2026-10-16）：真实dev通过IPC临时导入空MUSIC_U模板，probe outcome=ok且无HTTP；wy/128k/songmid186016经真实Worker/Broker请求网易云官方接口，HTTP200、API code200、track code404，最终Error official_no_url_404，位置lx-source.js:38:95，resolve=script_error。尚无musicUrl/代理播放，不宣称账号或出声成功。临时诊断源已停用并按自己的ID事务清理，已有源/播放器不操作；无凭证脚本哈希文件按正常存储保留。native-official-result.json及tauri-dev.err.log记录证据。最终个人工作台窗口PID24124、Responding=True，dev-status.json已保存。
+
+## 7.49 官方测试Cookie过滤与JSON歌曲ID修复（2026-10-16）
+
+- 用户要求修复完整Cookie被official_music_u_only拒绝及official_invalid_songmid，并重启dev。检查点`.codex-checkpoints/netease-input-fix-20261016/`保留已有未提交补丁、交接、测试文件及私人源副本，前一轮工作保留。原本机示例实际填入完整Cookie，旧脚本又前置MUSIC_U=；没有将任何凭证值写入交接或测试。
+- Broker返回校验过滤后的header Map供实际请求使用：原始Cookie最多8192字节，仅保留唯一非空MUSIC_U、输出最多2048字节，其它字段丢弃；重复/空值/控制字符/超限仍拒绝。保持精确官方播放POST接口/域名授权/公网DNS/重定向剥离和Authorization/Host等拒绝。header_sanitized只记录固定保留名和丢弃数量，不输出输入字段名或值。
+- 测试脚本升1.1.0，支持原始MUSIC_U值、单字段或完整Cookie，发送前提取唯一字段，不再对完整Cookie盲目增加前缀。用户已填配置保存在本轮private目录的个人修正版及原版，仓库模板恢复空占位；新增空占位回归。含配置副本不提交/分享，后续日志及源码检查避免原样打印它。
+- UI已有JSON.parse，无需修改表单逻辑；新增DOM回归确认{"songmid":"1430287528"}完整对象传至歌曲musicInfo。脚本增加有界提取，兼容对象、JSON字符串和误粘在songmid内的JSON对象，校验安全整数/数字串、拒绝无效输入。回归确认最终表单ids=[1430287528]，不将对象String化为ID。没有修改IPC字段白名单/单Audio。
+- 355前端测试及构建通过；Rust216库+18兼容+14准入+4监管=252通过，既有13个opt-in忽略，严格Clippy与Rust构建通过。真实本地HTTP断言仅MUSIC_U到达服务器，无tracking/csrf，重定向仍移除；>2048的整串Cookie过滤后可发送、重复/空/注入/超限拒绝；真实Worker使用完整Cookie测试值的联调通过。MSVC既有链接提示保留。
+- 已只读确认唯一启用的导入源与用户当前旧文件哈希匹配。dev启动后通过正常导入/启用IPC更新同一sourceId的新版本，保留名称、凭证配置和已保存域名，并用用户给出的1430287528做官方请求诊断；实际结果追加于下文。没有修改其它源或账号，没有提交/打包。父目录与仓库交接同步。
+
+最终原生验证（2026-10-16）：已核验旧version并通过正常IPC更新唯一匹配的已导入官方测试音源，同一sourceId保留名称/手填配置/域名，旧版本留存，新版已启用。用户给出的1430287528通过ID校验；脚本先提取MUSIC_U，Broker记录header_sanitized（仅MUSIC_U，未打印值），HTTP请求outcome=ok/status200。官方顶层code200、歌曲条目code404，无URL；最终Error official_no_url_404，源位置lx-source.js:74:95，resolve仍为script_error。两个输入错误已排除，但不能据此认定账号有效或已能出声。未创建音频播放、未操作原Audio。native-result.json/tauri-dev.err.log和dev-status.json为证据，dev已重启并正常响应。
+
+## 7.50 LX 音源删除与受控脚本清理（2026-10-16）
+
+- 用户明确授权增加删除按钮、二次确认、lx_remove_source、V15注册/版本永久删除、受控脚本清理和启用源安全停用，并要求测试与dev验收。修改前检查点`.codex-checkpoints/lx-remove-20261016/`保存HEAD、已有未提交补丁、未跟踪文件和交接，前两轮官方测试改动保留。没有批量删除用户积累的旧源，由用户在界面选择。
+- 新增lx_remove_source({id,expectedVersion?})，RegistryLock覆盖版本复核、先停用、运行代际/能力失效、媒体会话撤销、Worker取消并等待回收和后续删除；2秒仍未回收返回source_stop_timeout并保留注册记录。删除不依赖读取脚本，缺失/损坏文件不会阻止删除注册项。V15两表事务删除该源和所有历史版本，V1–V15 SQL不改。
+- 哈希脚本只清理app_data/lx-sources内不再被任何源版本引用的文件；共享历史引用保留，原始导入文件不删除。固定UUID/哈希构造路径，拒绝链接/reparse/目录，不递归清理。数据库提交前保存只含哈希的remove-UUID.json清单，事务失败不删文件；提交后清理失败明确返回cleanup_pending并保留重试清单。重新打开管理面板每次重试最多64份已提交删除的清单，注册仍存在的清单绝不自动删除。
+- 前端确认显示名称和不可撤销/停止试听提示；提交期间禁用操作且无假取消，成功后移除列表选择/结果及该插件队列。player.removeLxSource仅停止目标插件正在播放/解析的音频，不自动切歌、不重建Audio；其他插件/官方/本地播放保持。文件清理失败有独立重试按钮，提交失败刷新真实停用状态但不假报删除成功，面板卸载后成功提交仍处理播放器清理。
+- 新增前端确认/取消/提交/失败/重试/卸载与播放器隔离回归；Rust覆盖全版本/共享历史引用/CAS/回滚/缺失文件/目录拒绝/Windows文件占用/重试恢复和真实Worker隔离回收。原生脚本scripts/lx-remove-native-smoke.mjs只创建删除自身fixture，检查真实IPC、数据库记录、哈希文件、媒体租约、Worker与现有状态保持。最终测试和dev结果追加于下文。
+
+最终验证（2026-10-16）：前端364项全通过，npm run build通过；Rust全量中220库/18兼容/14准入通过，新增监管夹具曾因缺少合法inited及request handler失败，补齐测试夹具后5项监管完整复测通过，合计257项通过、13项既有opt-in忽略。严格Clippy与Rust构建通过，保留原MSVC链接提示。日志位于本轮检查点，初次错误日志保留，不以删除断言规避失败。
+
+npm run tauri dev已启动；scripts/lx-remove-native-smoke.mjs通过真实IPC创建同哈希两个临时源及新增版本，启用后创建媒体租约和死循环resolve，再调用删除。确认Worker取消、旧媒体URL HEAD返回404、SQL两表目标记录均0、独占脚本删除/共享脚本保留/最后引用删除后清理、重复删除安全。原有全部音源列表与单Audio/src/暂停状态/五源队列比较不变；临时fixture全部通过新删除IPC清理。证据native-remove.json、native-remove.log、tauri-dev.err.log及dev-status.json；真实界面交互仍供用户人工验收。未提交或打包，父目录与仓库交接同步。

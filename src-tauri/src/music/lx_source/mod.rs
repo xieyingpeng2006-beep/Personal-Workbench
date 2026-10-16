@@ -22,6 +22,9 @@ pub mod supervisor {
         }
     }
     impl Supervisor {
+        pub async fn cancel_source_and_wait(&self, _source: &str) -> Result<(), String> {
+            Ok(())
+        }
         pub fn cancel_source(&self, _source: &str) {}
         pub fn cancel_owner(&self, _owner: Option<&str>) {}
         pub fn start_lx(

@@ -4,6 +4,36 @@ use workbench_tauri_lib::lx_source::{broker::Policy, supervisor::Supervisor};
 fn exe() -> PathBuf {
     env!("CARGO_BIN_EXE_workbench-tauri").into()
 }
+#[tokio::test]
+async fn source_removal_waits_for_worker_reaping_without_cancelling_other_sources() {
+    use workbench_tauri_lib::lx_source::protocol::Operation;
+    let s = Supervisor::default();
+    let removed = s
+        .start_lx(
+            exe(),
+            "window".into(),
+            "removed".into(),
+            "while(true){}".into(),
+            Policy::new(vec![]).unwrap(),
+            Operation::Probe,
+        )
+        .unwrap();
+    let other = s
+        .start_lx(
+            exe(),
+            "window".into(),
+            "other".into(),
+            "lx.on('request',()=> 'ok');setTimeout(()=>lx.send(lx.EVENT_NAMES.inited,{status:true,sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}}),600)".into(),
+            Policy::new(vec![]).unwrap(),
+            Operation::Probe,
+        )
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    s.cancel_source_and_wait("removed").await.unwrap();
+    assert_eq!(removed.wait().await.unwrap_err(), "cancelled");
+    assert_eq!(run(&s, "removed", "'reaped'").await.unwrap(), "reaped");
+    assert!(other.wait().await.is_ok());
+}
 async fn run(s: &Supervisor, id: &str, script: &str) -> Result<String, String> {
     s.execute(
         exe(),

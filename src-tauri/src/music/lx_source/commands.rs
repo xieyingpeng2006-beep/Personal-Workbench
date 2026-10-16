@@ -102,6 +102,9 @@ pub struct SourceView {
 #[tauri::command]
 pub async fn lx_list_sources(app: tauri::AppHandle) -> Result<Vec<SourceView>, String> {
     let pool = crate::persistence::database_pool(&app.state()).await?;
+    let gate = app.state::<RegistryLock>();
+    let _guard = gate.0.lock().await;
+    store::retry_removed_files(&pool, &root(&app)?).await;
     let list = store::list(&pool).await?;
     let runtime = app.state::<RuntimeState>();
     let caps = runtime.caps.lock().map_err(|_| "source_state")?;
@@ -170,6 +173,26 @@ pub async fn lx_set_source_domains(
     }
     store::set_domains(&pool, &source_id, &version, policy).await?;
     invalidate(&app, &source_id)
+}
+
+#[tauri::command]
+pub async fn lx_remove_source(
+    app: tauri::AppHandle,
+    id: String,
+    expected_version: Option<String>,
+) -> Result<store::RemoveResult, String> {
+    let id = uuid::Uuid::parse_str(&id)
+        .map_err(|_| "source_id_invalid")?
+        .to_string();
+    let pool = crate::persistence::database_pool(&app.state()).await?;
+    let gate = app.state::<RegistryLock>();
+    let _guard = gate.0.lock().await;
+    store::disable_for_removal(&pool, &id, expected_version.as_deref()).await?;
+    invalidate(&app, &id)?;
+    app.state::<Supervisor>()
+        .cancel_source_and_wait(&id)
+        .await?;
+    store::remove(&pool, &root(&app)?, &id).await
 }
 
 #[tauri::command]

@@ -274,20 +274,16 @@ impl Broker {
         range: Option<&str>,
         media: bool,
     ) -> Result<reqwest::Response, String> {
-        validate_options(options)?;
         if raw.len() > 2048 {
             return Err("url_forbidden".into());
         }
         let mut url = Url::parse(raw).map_err(|_| "url_forbidden")?;
+        let mut headers =
+            validate_options(options, !media && official_cookie_scope(&url, options))?;
         let mut method =
             reqwest::Method::from_bytes(options.method.as_deref().unwrap_or("GET").as_bytes())
                 .map_err(|_| "method_forbidden")?;
         let mut body = options.body.clone();
-        let mut headers: std::collections::BTreeMap<String, String> = options
-            .headers
-            .iter()
-            .map(|(key, value)| (key.to_ascii_lowercase(), value.clone()))
-            .collect();
         for hop in 0..=3 {
             self.policy.validate(&url)?;
             if let Some(referer) = headers.get("referer") {
@@ -348,6 +344,11 @@ impl Broker {
                     .and_then(|v| v.to_str().ok())
                     .ok_or("redirect_invalid")?;
                 let next = url.join(location).map_err(|_| "redirect_invalid")?;
+                // Explicit MUSIC_U input belongs only to the original official API
+                // request. Never forward it, even on a same-origin 307/308.
+                if headers.remove("cookie").is_some() {
+                    eprintln!("[lx-broker] header_dropped name=cookie reason=redirect_stripped");
+                }
                 self.policy.validate(&next)?;
                 // Never forward a POST body to a different origin, even if both
                 // domains were granted for independent requests.
@@ -394,7 +395,51 @@ fn media_referer(url: &Url) -> Option<&'static str> {
         .then_some("https://music.163.com/")
 }
 
-fn validate_options(options: &super::protocol::HttpOptions) -> Result<(), String> {
+fn official_cookie_scope(url: &Url, options: &super::protocol::HttpOptions) -> bool {
+    options.method.as_deref() == Some("POST")
+        && url.as_str() == "https://music.163.com/api/song/enhance/player/url"
+}
+
+fn filter_music_u(value: &str) -> Result<(String, usize), String> {
+    // Bound the pasted browser header before parsing, then apply the ordinary
+    // outbound header limit to the single retained field. Never log input names/values.
+    if value.len() > 8192 || value.bytes().any(|b| !(0x20..=0x7e).contains(&b)) {
+        return Err("invalid_value".into());
+    }
+    let mut retained = None;
+    let mut discarded = 0;
+    for part in value
+        .split(';')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        if let Some((name, token)) = part.split_once('=') {
+            if name.trim() == "MUSIC_U" {
+                let token = token.trim();
+                if retained.is_some()
+                    || token.is_empty()
+                    || token
+                        .bytes()
+                        .any(|b| !(0x21..=0x7e).contains(&b) || matches!(b, b',' | b'"' | b'\\'))
+                {
+                    return Err("invalid_or_duplicate_music_u".into());
+                }
+                retained = Some(format!("MUSIC_U={token}"));
+                continue;
+            }
+        }
+        discarded += 1;
+    }
+    let retained = retained
+        .filter(|value| value.len() <= 2048)
+        .ok_or_else(|| "missing_or_oversize_music_u".to_string())?;
+    Ok((retained, discarded))
+}
+
+fn validate_options(
+    options: &super::protocol::HttpOptions,
+    official_cookie: bool,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
     if !matches!(
         options.method.as_deref().unwrap_or("GET"),
         "GET" | "POST" | "HEAD"
@@ -408,24 +453,39 @@ fn validate_options(options: &super::protocol::HttpOptions) -> Result<(), String
         return Err("body_forbidden".into());
     }
     let mut seen = std::collections::HashSet::new();
+    let mut headers = std::collections::BTreeMap::new();
     for (key, value) in &options.headers {
         let normalized = key.to_ascii_lowercase();
-        // This deny list remains authoritative even if the allow list grows.
+        if normalized == "cookie" && !official_cookie {
+            log_header_rejection("cookie", "official_music_u_only");
+            return Err("header_forbidden".into());
+        }
+        // The user's explicit MUSIC_U exception never grants other credentials.
         if matches!(
             normalized.as_str(),
-            "cookie" | "authorization" | "host" | "proxy-authorization" | "set-cookie"
+            "authorization" | "host" | "proxy-authorization" | "set-cookie"
         ) {
             log_header_rejection(&normalized, "forbidden_header");
             return Err("header_forbidden".into());
         }
         if !matches!(
             normalized.as_str(),
-            "accept" | "content-type" | "referer" | "user-agent" | "x-request-key"
+            "accept" | "content-type" | "referer" | "user-agent" | "x-request-key" | "cookie"
         ) {
             log_header_rejection(&normalized, "not_allowlisted");
             return Err("header_forbidden".into());
         }
-        if value.len() > 2048 || reqwest::header::HeaderValue::from_str(value).is_err() {
+        let value = if normalized == "cookie" {
+            let (filtered, discarded) = filter_music_u(value).map_err(|reason| {
+                log_header_rejection("cookie", &reason);
+                "header_forbidden".to_string()
+            })?;
+            eprintln!("[lx-broker] header_sanitized name=cookie retained=MUSIC_U discarded_fields={discarded}");
+            filtered
+        } else {
+            value.clone()
+        };
+        if value.len() > 2048 || reqwest::header::HeaderValue::from_str(&value).is_err() {
             log_header_rejection(&normalized, "invalid_value");
             return Err("header_forbidden".into());
         }
@@ -433,8 +493,9 @@ fn validate_options(options: &super::protocol::HttpOptions) -> Result<(), String
             log_header_rejection(&normalized, "duplicate_name");
             return Err("header_forbidden".into());
         }
+        headers.insert(normalized, value);
     }
-    Ok(())
+    Ok(headers)
 }
 
 fn header_log_name(key: &str) -> &str {
@@ -465,6 +526,179 @@ fn log_header_rejection(key: &str, reason: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pasted_cookie_is_filtered_before_the_outbound_limit_without_ambiguous_fields() {
+        let input = format!(
+            "tracking={}; MUSIC_U=fixture; __csrf=discard;",
+            "x".repeat(3000)
+        );
+        assert_eq!(
+            filter_music_u(&input).unwrap(),
+            ("MUSIC_U=fixture".into(), 2)
+        );
+        for input in [
+            "MUSIC_U=first; MUSIC_U=second",
+            "MUSIC_U=; MUSIC_U=valid",
+            "tracking=only",
+            "MUSIC_U=ok; tracking=bad\r\nInjected: x",
+        ] {
+            assert!(filter_music_u(input).is_err());
+        }
+        assert!(filter_music_u(&format!("MUSIC_U={}", "x".repeat(2041))).is_err());
+        assert!(filter_music_u(&format!("tracking={}; MUSIC_U=ok", "x".repeat(8192))).is_err());
+    }
+    #[tokio::test]
+    async fn manual_music_u_is_scoped_to_the_exact_official_api_and_never_redirected() {
+        use super::super::protocol::HttpOptions;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (tx, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let server = tokio::spawn(async move {
+            for index in 0..3 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut data = Vec::new();
+                let end = loop {
+                    let mut buf = [0; 2048];
+                    let n = stream.read(&mut buf).await.unwrap();
+                    assert!(n > 0 && data.len() + n <= 16384);
+                    data.extend_from_slice(&buf[..n]);
+                    if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break end + 4;
+                    }
+                };
+                let head = String::from_utf8(data[..end].to_vec())
+                    .unwrap()
+                    .to_ascii_lowercase();
+                let length: usize = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .unwrap_or("0")
+                    .parse()
+                    .unwrap();
+                while data.len() < end + length {
+                    let mut buf = [0; 2048];
+                    let n = stream.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    data.extend_from_slice(&buf[..n]);
+                }
+                tx.send(head).unwrap();
+                let response = match index {
+                    0 => "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://music.163.com/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    1 => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    _ => "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://other.example/final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                };
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let broker = Broker::fixture(
+            Policy::new(vec!["music.163.com".into(), "other.example".into()]).unwrap(),
+            address,
+        );
+        let endpoint = "https://music.163.com/api/song/enhance/player/url";
+        let options = HttpOptions {
+            method: Some("POST".into()),
+            headers: [(
+                "cOoKiE".into(),
+                "tracking=discard; MUSIC_U=fixture-only; __csrf=discard;".into(),
+            )]
+            .into(),
+            body: Some("ids=%5B1%5D&br=128000".into()),
+            ..Default::default()
+        };
+        for target in [
+            "https://other.example/api/song/enhance/player/url",
+            "https://music.163.com.evil.com/api/song/enhance/player/url",
+            "https://music.163.com/other",
+            "https://music.163.com/api/song/enhance/player/url?x=1",
+            "http://music.163.com/api/song/enhance/player/url",
+            "https://user@music.163.com/api/song/enhance/player/url",
+            "https://music.163.com:444/api/song/enhance/player/url",
+        ] {
+            assert_eq!(
+                broker
+                    .request(target, options.clone(), 1024)
+                    .await
+                    .unwrap_err(),
+                "header_forbidden"
+            );
+        }
+        for value in [
+            "",
+            "MUSIC_U=",
+            "other=fixture",
+            "MUSIC_U=first; MUSIC_U=second",
+            "MUSIC_U=fixture\r\nHost: other.example",
+            "MUSIC_U=fixture,other",
+            "MUSIC_U=has space",
+        ] {
+            let mut invalid = options.clone();
+            invalid.headers.insert("cOoKiE".into(), value.into());
+            assert_eq!(
+                broker.request(endpoint, invalid, 1024).await.unwrap_err(),
+                "header_forbidden"
+            );
+        }
+        let mut get = options.clone();
+        get.method = Some("GET".into());
+        get.body = None;
+        assert_eq!(
+            broker.request(endpoint, get, 1024).await.unwrap_err(),
+            "header_forbidden"
+        );
+        let mut duplicate = options.clone();
+        duplicate
+            .headers
+            .insert("Cookie".into(), "MUSIC_U=other".into());
+        assert_eq!(
+            broker.request(endpoint, duplicate, 1024).await.unwrap_err(),
+            "header_forbidden"
+        );
+        for forbidden in ["Authorization", "Host", "Proxy-Authorization"] {
+            let mut invalid = options.clone();
+            invalid.headers.insert(forbidden.into(), "fixture".into());
+            assert_eq!(
+                broker.request(endpoint, invalid, 1024).await.unwrap_err(),
+                "header_forbidden"
+            );
+        }
+        let denied = Broker::fixture(Policy::new(vec![]).unwrap(), address);
+        assert_eq!(
+            denied
+                .request(endpoint, options.clone(), 1024)
+                .await
+                .unwrap_err(),
+            "domain_forbidden"
+        );
+        assert!(received.try_recv().is_err());
+        assert_eq!(
+            broker
+                .request(endpoint, options.clone(), 1024)
+                .await
+                .unwrap()
+                .status,
+            Some(200)
+        );
+        let first = received.recv().await.unwrap();
+        assert!(first.contains("cookie: music_u=fixture-only\r\n"));
+        assert!(
+            !first.contains("tracking=")
+                && !first.contains("__csrf=")
+                && !first.contains("discard")
+        );
+        assert!(!received.recv().await.unwrap().contains("cookie:"));
+        assert_eq!(
+            broker.request(endpoint, options, 1024).await.unwrap_err(),
+            "redirect_body_forbidden"
+        );
+        assert!(received
+            .recv()
+            .await
+            .unwrap()
+            .contains("cookie: music_u=fixture-only\r\n"));
+        server.await.unwrap();
+        assert!(received.try_recv().is_err());
+    }
     #[tokio::test]
     async fn request_options_reject_credentials_headers_methods_and_body_limits_before_network() {
         use super::super::protocol::HttpOptions;
@@ -536,14 +770,17 @@ mod tests {
     #[test]
     fn custom_headers_are_bounded_case_insensitive_and_logs_use_fixed_names() {
         use super::super::protocol::HttpOptions;
-        assert!(validate_options(&HttpOptions {
-            headers: [
-                ("User-Agent".into(), "lx-music-desktop/2.0.0".into()),
-                ("X-Request-Key".into(), "fixture-key".into())
-            ]
-            .into(),
-            ..Default::default()
-        })
+        assert!(validate_options(
+            &HttpOptions {
+                headers: [
+                    ("User-Agent".into(), "lx-music-desktop/2.0.0".into()),
+                    ("X-Request-Key".into(), "fixture-key".into())
+                ]
+                .into(),
+                ..Default::default()
+            },
+            false
+        )
         .is_ok());
         for headers in [
             [
@@ -556,10 +793,13 @@ mod tests {
             [("x-request-key".into(), "bad\0value".into())].into(),
         ] {
             assert_eq!(
-                validate_options(&HttpOptions {
-                    headers,
-                    ..Default::default()
-                })
+                validate_options(
+                    &HttpOptions {
+                        headers,
+                        ..Default::default()
+                    },
+                    false
+                )
                 .unwrap_err(),
                 "header_forbidden"
             );

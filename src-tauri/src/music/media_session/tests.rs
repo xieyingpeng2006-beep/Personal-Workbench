@@ -134,6 +134,12 @@ async fn fixture() -> (String, tokio::task::JoinHandle<()>, Arc<Mutex<Vec<String
                 let n = socket.read(&mut buffer).await.unwrap();
                 let request = String::from_utf8_lossy(&buffer[..n]).to_string();
                 records.lock().unwrap().push(request.clone());
+                if request.starts_with("POST /api/song/enhance/player/url ") {
+                    let body = r#"{"code":200,"data":[{"id":123,"code":200,"url":"http://m1.music.126.net/song"}]}"#;
+                    let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    return;
+                }
                 if request.starts_with("POST /api ") {
                     let body = r#"{"url":"https://example.com/song"}"#;
                     let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nSet-Cookie: never=expose\r\nConnection: close\r\n\r\n{body}",body.len());
@@ -177,6 +183,83 @@ async fn fixture() -> (String, tokio::task::JoinHandle<()>, Arc<Mutex<Vec<String
         }
     });
     (url, task, seen)
+}
+
+#[cfg(windows)]
+#[test]
+fn official_example_worker_and_media_proxy_keep_manual_cookie_off_cdn() {
+    use crate::lx_source::{
+        broker::{Broker, Policy},
+        protocol::Operation,
+        supervisor::Supervisor,
+    };
+    tauri::async_runtime::block_on(async {
+        let (upstream, server, seen) = fixture().await;
+        let address = reqwest::Url::parse(&upstream)
+            .unwrap()
+            .socket_addrs(|| None)
+            .unwrap()[0];
+        let broker = Broker::fixture(
+            Policy::new(vec!["music.163.com".into(), "m1.music.126.net".into()]).unwrap(),
+            address,
+        );
+        let script = include_str!("../../../../examples/lx/netease-official-test.js").replace(
+            "const MUSIC_U = '';",
+            "const MUSIC_U = 'tracking=discard; MUSIC_U=fixture-only; __csrf=discard;';",
+        );
+        let raw = Supervisor::default()
+            .start_fixture(
+                script,
+                Operation::Resolve {
+                    catalog: "wy".into(),
+                    music_info: serde_json::json!({"songmid":"123"}),
+                    quality: "128k".into(),
+                },
+                broker.clone(),
+            )
+            .unwrap()
+            .wait()
+            .await
+            .unwrap();
+        let url: String = serde_json::from_str(&raw).unwrap();
+        assert_eq!(url, "https://m1.music.126.net/song");
+        let sessions = MediaSessions::default();
+        let local = sessions
+            .create_plugin(
+                "main",
+                &uuid::Uuid::new_v4().to_string(),
+                "fixture-official",
+                url,
+                broker,
+            )
+            .await
+            .unwrap();
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(local)
+            .header("Range", "bytes=3-6")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.text().await.unwrap(), "3456");
+        {
+            let records = seen.lock().unwrap();
+            assert_eq!(records.len(), 2);
+            assert!(records[0]
+                .to_ascii_lowercase()
+                .contains("cookie: music_u=fixture-only\r\n"));
+            assert!(!records[0].contains("tracking=") && !records[0].contains("__csrf="));
+            assert!(!records[1].to_ascii_lowercase().contains("cookie:"));
+            assert!(records[1]
+                .to_ascii_lowercase()
+                .contains("referer: https://music.163.com/\r\n"));
+        }
+        server.abort();
+        let _ = server.await;
+    });
 }
 
 #[cfg(windows)]
