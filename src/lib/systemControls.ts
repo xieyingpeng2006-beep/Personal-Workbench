@@ -83,7 +83,7 @@ export class SystemControls {
     if (this.disposed || !this.connected) return;
     const song = this.player.displaySong ?? this.player.song;
     const metadata = song?.id?.trim() && song.name?.trim() ? { source: song.source, id: song.id, title: song.name, artist: song.artist??'', album: song.album??'',
-      coverUrl: song.source === "local" || song.source === "lx" ? null : this.player.coverUrl || song.pic || null } : null;
+      coverUrl: song.source === "local" ? null : this.player.coverUrl || song.pic || null } : null;
     // Local URLs are intentionally excluded: Rust resolves the database track ID.
     const value = JSON.stringify([metadata, this.player.coverUrl ?? ""]);
     if (value === this.lastMedia) return;

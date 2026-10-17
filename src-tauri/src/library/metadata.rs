@@ -68,6 +68,13 @@ pub fn enrich(
                 .filter(|artist| !artist.is_empty())
                 .map(str::to_string)
                 .collect();
+            if candidate.artists.is_empty() {
+                candidate.artists = tag
+                    .artist()
+                    .filter(|a| !a.trim().is_empty())
+                    .map(|a| vec![a.trim().to_string()])
+                    .unwrap_or_default();
+            }
             candidate.artists.dedup();
             candidate.album = tag
                 .album()

@@ -128,7 +128,10 @@ fn playback_request(id: &str, cookie: &str) -> Result<reqwest::RequestBuilder, S
     })
 }
 
-pub(super) async fn netease_play_url(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
+pub(super) async fn netease_play_url(
+    app: &tauri::AppHandle,
+    id: &str,
+) -> Result<Option<String>, String> {
     let id = response::input_id(id)?;
     let cookie = read_cookie(app, "netease")
         .await
@@ -139,34 +142,7 @@ pub(super) async fn netease_play_url(app: &tauri::AppHandle, id: &str) -> Result
         Some("playback"),
     )
     .await?;
-    let missing = match response::playback(&data) {
-        Ok(Some(url)) => return Ok(url),
-        Ok(None) => Some(response::playback_missing(&data)),
-        Err(error) if cookie.is_none() && error.starts_with("[auth_required]") => Some(error),
-        Err(error) => return Err(error),
-    };
-    let resp = super::media_session::public_outer(
-        format!("https://music.163.com/song/media/outer/url?id={id}.mp3"),
-        cookie,
-    )
-    .await?;
-    let result = response::outer_url(
-        resp.status(),
-        resp.url().as_str(),
-        resp.headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok()),
-    );
-    match (missing, result) {
-        (Some(missing), Err(error)) => {
-            let detail = error
-                .split_once("] ")
-                .map(|(_, detail)| detail)
-                .unwrap_or(&error);
-            Err(format!("{missing}；公共外链回退失败：{detail}"))
-        }
-        (_, result) => result,
-    }
+    response::playback(&data)
 }
 
 pub(super) async fn netease_lyric(app: &tauri::AppHandle, id: &str) -> Result<String, String> {

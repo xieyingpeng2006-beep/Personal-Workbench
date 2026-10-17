@@ -1,5 +1,8 @@
 # AGENTS.md
 
+> **P5.0（2026-10-17）：用户已授权完成全部四项任务；当前仅本地曲库与网易云官方通道。酷狗/QQ音乐/LX解析及JS引擎依赖已删除，V17删除插件注册表并过滤旧来源；多文件/原生拖拽导入、500px JPEG封面、歌单批量添加和无直链温和提示已实现。最终验证及限制见第六十节、docs/P5_LOCAL.md；本条覆盖历史音源能力及阶段等待描述。**
+
+
 > **LX删除音源（2026-10-16）：新增确认删除、lx_remove_source、安全停用/Worker回收/媒体撤销、V15全版本事务删除及共享哈希文件清理。文件占用明确提示并保留可恢复清单。364前端/257 Rust用例、严格Clippy及构建通过；真实dev删除联调通过，现有用户音源不自动删除。最新第五十九节/7.50。**
 
 > **官方测试输入修复（2026-10-16）：完整Cookie提取唯一MUSIC_U、丢弃其它字段；脚本兼容对象/JSON字符串的songmid，确切1430287528用例通过。仓库凭证占位恢复为空，个人配置保留在本机私人副本。355前端/252 Rust、严格Clippy及构建通过；最新第五十八节/7.49。**
@@ -46,14 +49,14 @@ P0/P1 一致性与生命周期、P2 模块拆分及发布门禁已完成；P3 �
 | AI与桌宠 | DeepSeek流式聊天、Key/连接/余额/用量、附件、业务工具查询和写入确认、操作记录/撤销及记忆；请求停止/代际隔离；透明鲸鱼娘动作/拖拽/点击回应/菜单/台词。在线与语音能力依赖账号、网络及WebView支持。 |
 | 应用与偏好 | 内置/自定义应用、分类导航、收藏/排序/编辑/启动、业务全局搜索/快捷记账/快捷键帮助、提醒/Toast、亮暗及减少透明/动态偏好、本地启动口令（非数据加密）。 |
 | 数据基础 | SQLite业务持久化、保存后提交UI、真实事务/失败保留、JSON备份恢复、CSV/ICS/JSON-LD导入、CSV/iCal/Markdown/JSON-LD导出、7份日期快照、确认清空；原子文件、SSE解码、请求取消、模块化hooks与IPC。 |
-| 音乐播放 | 网易云/酷狗/QQ音乐/本地MusicService及LX临时试听、四源持久业务与独立LX会话队列、进度/音量/切歌/循环、切页收起不断播、连接复用/缓存/合并/回退/错误分类、全局唯一Audio/HMR owner/代际/播放意图/清理。酷狗VIP高级API未实施。 |
-| 曲库与元数据 | V9目录/曲目/映射、扫描取消/进度/标签/原子导入重扫、路径与完整元数据去重、重叠/失联/移除、受控asset Range/seek；V10手动元数据及重扫保留；V11内嵌/sidecar/手动封面、异步解码及列表统一缩略图。 |
+| 音乐播放 | 网易云官方搜索/免费可用歌曲/歌词、本地原文件播放，双源队列；VIP/无版权无直链温和提示。全局唯一Audio、HMR owner、取消、暂停意图与媒体会话保留。酷狗/QQ音乐/LX解析已删除。 |
+| 曲库与元数据 | 目录及多文件导入、窗口拖拽、MP3/FLAC/OGG原样播放、加密文件识别跳过、标签/同名LRC、去重及受控asset；新封面最大500px JPEG。手动元数据及旧PNG封面兼容。 |
 | 歌词 | LRC及后加发现/重扫原位刷新、严格在线匹配、V12持久缓存/手动绑定、搜索预览/导入/恢复自动/重新加载、高亮/渐隐/换行/跟随、点击seek含0秒、Pointer拖动浏览/时间预览与松开恢复。 |
 | 歌单与M3U | V12本地歌单CRUD/去重添加/移除、右键新建并添加、即时刷新/失效快照/按源播放、网易云歌单独立页签、M3U/M3U8编码/路径预览确认导入及原子顺序导出。库外文件不自动导入，在线导出为稳定页面链接。 |
 | Windows系统 | 托盘显示/隐藏/退出/播放控制、全局媒体键、普通键盘焦点规则、SMTC歌曲/封面/控制桥接和降级；保持前端播放器为唯一播放权威。 |
 | 全局UI | 六入口/双轨悬浮岛/三级应用/折叠与居中响应式、全局及播放器胶囊、普通/全屏黑胶/唱针/封面骨架、舞台测量避让、顶层Portal右侧歌单/队列抽屉。 |
 | P4.5视觉 | 限侧栏/胶囊的SVG折射/RGB液态玻璃、原通透染色/高光/阴影、文字图标对比度；主界面/播放器独立JPG/PNG/GIF/MP4背景、路径配置/选择token/受控授权/暂停清理；透明歌词；11品牌图标/分类回退/上传恢复；移除DEV入口与最终文字细节修复。 |
-| 工程与发布 | 迁移追加至V15且保留V1–V14原SQL、两个lockfiles、335前端/232Rust回归（含LX兼容与执行网络测试）、严格Clippy、浏览器及原生开发烟测、前端构建失败阻断发布、Windows x64 NSIS release。 |
+| 工程与发布 | V17追加迁移、两个lockfiles、前端/Rust回归、严格Clippy及构建；P5源码与原P4.5安装包分开，最终结果见第六十节。 |
 
 详细功能/限制在 PROJECT_SUMMARY.md 1.1–1.2，最终发布状态在 7.32。PROJECT_SUMMARY.md 与本文件的父目录副本和仓库副本须同步；仓库副本纳入 Git，避免只修改仓库外文档而未保存交接成果。
 
@@ -100,14 +103,14 @@ src/（React 前端）
 src-tauri/（Rust 后端）
 ├── src/lib.rs       # 应用组合、插件/状态与 IPC 注册
 ├── src/deepseek.rs  # DeepSeek AI（流式对话/余额/密钥存储）
-├── src/music.rs     # 音乐源聚合（网易云/酷狗/QQ音乐；分源模块与共享HTTP）
+├── src/music.rs     # 网易云官方聚合（共享HTTP与媒体会话）
 ├── src/persistence.rs # 复用 SQL 插件连接池的真实事务 execute_transaction
 ├── src/requests.rs  # 按窗口 + 请求 ID 取消网络任务
 ├── src/sse.rs       # 字节级 SSE 解码与流式 completion 累积
 ├── src/files.rs     # 文件 IPC、默认任务路径、原子写入/可选读取
 ├── src/snapshot.rs # 快照命令、有效日期、保留 7 份轮换
 ├── src/launcher.rs # 应用启动和开始菜单快捷方式
-├── src/migrations.rs # V1–V13 SQL 与迁移列表（仅追加）
+├── src/migrations.rs # V1–V15及V17 SQL与迁移列表（仅追加）
 ├── src/library/     # 本地曲库、标签/封面/歌词/受控 asset
 ├── src/lyrics.rs    # SQLite 歌词缓存与手动绑定
 ├── src/playlists.rs # 本地歌单事务、M3U/M3U8
@@ -140,7 +143,7 @@ src-tauri/（Rust 后端）
 - **`lnk` crate API**：`ShellLink::open(path, lnk::encoding::WINDOWS_1252)` 是**两个参数**；取目标用 `link.link_target()`（没有 `local_base_path()`/`arguments()` 方法）。
 - **`reqwest` `.form()`**：元组必须全 `String`（`("br", "320000".to_string())`），不能混 `&str`。
 - **`app.path()`**：需要 `use tauri::Manager;` 才能调用。
-- **音乐直链**：网易云 outer url 会重定向到 `http`（WebView 混合内容拦截），需在 Rust 跟随重定向并转 `https`；酷狗免费直链极不稳定，前端 `player.ts` 已做「酷狗失败→网易云同名回退」。
+- **音乐直链**：P5仅调用网易云官方API，缺失直链返回audio_url_present=false；不得恢复第三方音源或跨源解析回退。
 
 ## 五、WebView2 相关
 
@@ -707,3 +710,14 @@ src-tauri/（Rust 后端）
 最终验证（2026-10-16）：前端364项全通过，npm run build通过；Rust全量中220库/18兼容/14准入通过，新增监管夹具曾因缺少合法inited及request handler失败，补齐测试夹具后5项监管完整复测通过，合计257项通过、13项既有opt-in忽略。严格Clippy与Rust构建通过，保留原MSVC链接提示。日志位于本轮检查点，初次错误日志保留，不以删除断言规避失败。
 
 npm run tauri dev已启动；scripts/lx-remove-native-smoke.mjs通过真实IPC创建同哈希两个临时源及新增版本，启用后创建媒体租约和死循环resolve，再调用删除。确认Worker取消、旧媒体URL HEAD返回404、SQL两表目标记录均0、独占脚本删除/共享脚本保留/最后引用删除后清理、重复删除安全。原有全部音源列表与单Audio/src/暂停状态/五源队列比较不变；临时fixture全部通过新删除IPC清理。证据native-remove.json、native-remove.log、tauri-dev.err.log及dev-status.json；真实界面交互仍供用户人工验收。未提交或打包，父目录与仓库交接同步。
+
+## 六十、P5.0 本地曲库与网易云官方通道（2026-10-17）
+
+- 最新用户指令为继续完成全部四项任务，覆盖中途“任务二前停止”；本轮实现范围见docs/P5_LOCAL.md。修改前工作区干净，检查点WORKBENCH_ROOT\.codex-checkpoints\p5-local-20261017保存before.bundle；迁移前数据库另保存在private/before-v17.db，私有文件不提交或分享。
+- 删除酷狗/QQ音乐/LX前后端解析模块、注册命令、UI、专项测试和rquickjs依赖。只保留local/netease类型、队列和账号配置；独立应用启动器网站快捷方式继续保留。历史V1–V15 SQL逐一比较无变化，追加用户指定V17（此前无V16）。V17删除两张插件注册表；旧来源歌单/歌词在读取时白名单过滤，先过滤再解析快照，不影响本地及网易云记录。
+- 新增library_pick_files/library_import_files，多选及常驻主窗口原生拖拽导入，单批最多5000文件，不触发全目录音频扫描。MP3/FLAC/OGG原样播放；加密扩展名在打开前跳过并返回指定友好提示。Lofty提取Ogg标签/内嵌picture，同名LRC自动关联，新封面最大500px JPEG，旧PNG兼容；真实事务/取消/去重/文件授权保持。
+- 曲库右键增加仅移除索引；歌单详情增加可搜索/跨搜索勾选/分页的批量添加弹窗。M3U新增文件夹选择入口，无M3U时明确Toast。网易云官方免费请求保留，无直链返回audio_url_present=false并显示普通提示；删除第三方与outer URL解析回退。全局唯一Audio、媒体代际、暂停恢复及账号落盘契约保持。
+- 最终前端33文件313项、Rust160项全通过，4项既有opt-in默认忽略；另显式运行真实Edge媒体代理Audio测试1项通过（进度/暂停/7秒seek/恢复）。npm run build、cargo fmt --check、严格cargo clippy --offline --locked --all-targets -- -D warnings及cargo build --offline --locked通过。Clippy首轮发现删除音源后的单元素循环，已修复并通过复查与相关SMTC测试；保留既有MSVC链接器提示。最初前端releaseGate因并发编译超时，最终双worker全量运行通过，未削弱断言。
+- npm run tauri dev已启动，最终主窗口PID3676、Responding=True。真实用户库V17 success=1，两张LX表不存在，integrity_check=ok、foreign_key_check=0；启动前已本机备份。scripts/p5-native-smoke.mjs通过真实IPC导入3个合成文件并跳过1个加密扩展名，批量歌单3项；三格式均真实WebView播放、asset Range206、暂停/seek/恢复且同一Audio，最后删除测试自身记录/临时歌单，原音频保留。
+- 原生界面自动检查因用户已打开播放器/弹窗而停止，未强制点击、关闭或重置用户界面；无新界面人工验收结论。资源管理器实际拖拽、亮暗主题外观及真实账号歌曲体验待用户验收；拖拽监听和UI流程有DOM回归。dev日志曾出现ResizeObserver loop提示，未在用户操作中继续自动干预，不能宣称日志完全无错误。只读确认当前运行UI仅有网易云/本地曲库/我的歌单/账号四个标签。
+- 证据：frontend-tests-final.log、frontend-build-final.log、rust-tests-final.log、clippy-final.log、rust-build-final.log、media-browser-final.log、native-smoke.log、migration-check.json及tauri-dev日志，均位于本轮检查点。没有提交或打包；父目录和仓库AGENTS.md/PROJECT_SUMMARY.md同步。本机用户源脚本原文件保留，插件系统不再加载它们。

@@ -1,3 +1,4 @@
+import { NETEASE_UNAVAILABLE_MESSAGE } from "./music/errors";
 /* 音乐播放引擎（Word APP5 需求3）：全局单例，切页/关闭面板不断播 */
 import { RequestScope, RequestCancelled } from "./requests";
 import { fromSong, toSong, trackKey } from "./music/bridge";
@@ -13,8 +14,8 @@ const songKey = (song: Song) => trackKey(fromSong(song));
 
 export class PlayerEngine {
   audio = new Audio();
-  private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], qqmusic: [], local: [], lx: [] };
-  private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, qqmusic: -1, local: -1, lx: -1 };
+  private queues: Record<SourceId, Song[]> = { netease: [], local: [] };
+  private indexes: Record<SourceId, number> = { netease: -1, local: -1 };
   private playbackSource: SourceId = "netease";
   private restoredQueue = false;
   get queue() { return this.queues[this.playbackSource]; }
@@ -209,7 +210,7 @@ export class PlayerEngine {
   invalidateUrls(source?: SourceId) {
     if (this.disposed) return;
     musicService.invalidateUrls(source);
-    if (this.loading && (!source || this.activeSong?.source === source || (source === "netease" && this.activeSong?.source === "kugou"))) this.cancelPending();
+    if (this.loading && (!source || this.activeSong?.source === source)) this.cancelPending();
   }
 
   playSong(s: Song, restart = false): Promise<void> {
@@ -345,13 +346,13 @@ export class PlayerEngine {
       }
     } catch (error) {
       if (current() && !(error instanceof RequestCancelled)) {
-        this.audioDiagnostic('resolve_or_play_rejected');
+        if (String(error) !== NETEASE_UNAVAILABLE_MESSAGE) this.audioDiagnostic('resolve_or_play_rejected');
         musicService.invalidate(fromSong(s));
         // Autoplay rejection does not invalidate the media already assigned.
         // A subsequent user gesture can resume it without another URL lookup.
         if (this.audio.error) this.loadedKey = null;
         this.playIntent = false; this.canAdvance = false; this.syncPlaying();
-        this.error = "播放失败：" + (String(error)==='domain_forbidden'?'音频域名未获授权，请在 LX 音源的“已选音源运行域名”中保存对应域名并重新启用。':String(error)); this.emit();
+        this.error = String(error) === NETEASE_UNAVAILABLE_MESSAGE ? NETEASE_UNAVAILABLE_MESSAGE : "播放失败：" + String(error); this.emit();
       }
     } finally {
       if (current()) {
@@ -411,20 +412,6 @@ export class PlayerEngine {
     for (let index = this.queues.local.length - 1; index >= 0; index--) {
       if (this.queues.local[index].id === id) this.removeFromQueue(index, "local");
     }
-  }
-  removeLxSource(sourceId: string) {
-    if (this.disposed) return;
-    const current = this.queues.lx[this.indexes.lx];
-    for (const song of this.queues.lx) {
-      if (song.lx?.sourceId === sourceId) musicService.invalidate(fromSong(song));
-    }
-    this.queues.lx = this.queues.lx.filter(song => song.lx?.sourceId !== sourceId);
-    this.indexes.lx = current ? this.queues.lx.indexOf(current) : -1;
-    if (this.playbackSource === 'lx' && this.activeSong?.lx?.sourceId === sourceId) {
-      this.cancelPending(); this.activeSong = null; this.resolvedSong = null;
-      this.cur = 0; this.dur = 0; this.lyrics = ''; this.error = '';
-    }
-    this.emit();
   }
   next() { if (this.queue.length) this.playAt((this.index + 1) % this.queue.length, true); }
   prev() { if (this.queue.length) this.playAt((this.index - 1 + this.queue.length) % this.queue.length, true); }

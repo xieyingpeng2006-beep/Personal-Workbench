@@ -8,7 +8,7 @@ import { isDbReady } from "../../lib/db";
 import type { Song } from "../../lib/music/types";
 
 export function PlaylistContextMenu() {
-  const [menu,setMenu]=useState<{song:Song;x:number;y:number}|null>(null),[song,setSong]=useState<Song|null>(null),[list,setList]=useState<LocalPlaylist[]>([]);
+  const [menu,setMenu]=useState<{song:Song;x:number;y:number;remove?:()=>void}|null>(null),[song,setSong]=useState<Song|null>(null),[list,setList]=useState<LocalPlaylist[]>([]);
   const [id,setId]=useState(""),[name,setName]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState("");
   const scope=useRef(new RequestScope()),mounted=useRef(false),guard=useRef(false),menuButton=useRef<HTMLButtonElement>(null);
   const menuRef=useRef(menu);menuRef.current=menu;
@@ -28,8 +28,9 @@ export function PlaylistContextMenu() {
     try{const result=await playlists.add(id||null,[song],id?null:name);if(!result.persisted)throw Error("后端未确认添加成功");window.dispatchEvent(new Event("wb-playlists-changed"));if(mounted.current)close();}
     catch(cause){if(mounted.current)setError(String(cause));}finally{guard.current=false;if(mounted.current)setBusy(false);}
   };
-  return createPortal(<>{menu&&<div role="menu" className="mp-song-menu" style={{left:Math.max(8,Math.min(menu.x,window.innerWidth-184)),top:Math.max(8,Math.min(menu.y,window.innerHeight-60))}} onPointerDown={event=>event.stopPropagation()}>
-    <button ref={menuButton} role="menuitem" onClick={()=>void open()}>添加到歌单</button></div>}
+  return createPortal(<>{menu&&<div role="menu" className="mp-song-menu" style={{left:Math.max(8,Math.min(menu.x,window.innerWidth-184)),top:Math.max(8,Math.min(menu.y,window.innerHeight-(menu.remove?100:60)))}} onPointerDown={event=>event.stopPropagation()}>
+    <button ref={menuButton} role="menuitem" onClick={()=>void open()}>添加到歌单</button>
+    {menu.remove && <button role="menuitem" onClick={() => { menu.remove?.(); setMenu(null); }}>从曲库移除</button>}</div>}
     {song&&<LibraryDialog title="添加到歌单" locked={busy} onClose={close}><p>{song.name} · {song.artist}</p>
       <select className="input" aria-label="选择歌单" disabled={busy||loading} value={id} onChange={event=>setId(event.target.value)}><option value="">新建歌单</option>{list.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select>
       {!id&&<input className="input" aria-label="新歌单名称" maxLength={100} value={name} disabled={busy} onChange={event=>setName(event.target.value)}/>}

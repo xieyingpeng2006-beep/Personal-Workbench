@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { fromSong } from "../bridge";
 import { assertCurrent, musicInvoke } from "../context";
-import { MusicError, musicError } from "../errors";
+import { MusicError, musicError, NETEASE_UNAVAILABLE_MESSAGE } from "../errors";
 import type { AccountStatus, MusicSourceAdapter, Song, SourceId, TrackRef } from "../types";
 
 export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapter {
@@ -33,15 +33,17 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
       };
       ctx.signal.addEventListener("abort", release, { once: true });
       try {
-        const url = await musicInvoke<string>(ctx, "music_play_url", { source: id, id: remoteId(track.ref), mediaSessionId });
-        if (typeof url !== "string" || !url.trim()) throw new MusicError("unavailable", id === "qqmusic" ? "该歌曲暂无版权/需VIP，或解析失败" : "音源未返回播放地址");
+        const result = await musicInvoke<string | { audio_url_present: boolean; url: string | null }>(ctx, "music_play_url", { source: id, id: remoteId(track.ref), mediaSessionId });
+        if (typeof result === "object" && result?.audio_url_present === false) throw new MusicError("unavailable", NETEASE_UNAVAILABLE_MESSAGE);
+        const url = typeof result === "string" ? result : result?.url;
+        if (typeof url !== "string" || !url.trim()) throw new MusicError("unavailable", "音源未返回播放地址");
         assertCurrent(ctx);
         // A completed resource belongs to the player, no longer to the resolver request.
         ctx.signal.removeEventListener("abort", release);
         const proxied = /^http:\/\/127\.0\.0\.1:\d+\/media\//.test(url);
         return { requestedRef: track.ref, resolvedTrack: track, url, release: proxied ? release : undefined,
           suspend: proxied ? () => invoke<void>("music_suspend_session", { sessionId: mediaSessionId }).catch(() => {}) : undefined };
-      } catch (error) { ctx.signal.removeEventListener("abort", release); throw error; }
+      } catch (error) { release(); throw error; }
     },
     async lyrics(ref, ctx) {
       const lrc = await musicInvoke<string>(ctx, "music_lyric", { source: id, id: remoteId(ref) });

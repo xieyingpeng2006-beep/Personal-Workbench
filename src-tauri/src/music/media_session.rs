@@ -24,16 +24,11 @@ use tokio::{
 };
 
 type Body = UnsyncBoxBody<Bytes, Box<dyn std::error::Error + Send + Sync>>;
-struct PluginMedia {
-    source: String,
-    broker: crate::lx_source::broker::Broker,
-}
 struct Lease {
     owner: String,
     url: reqwest::Url,
     source: String,
     cookie: Option<String>,
-    plugin: Option<PluginMedia>,
     cancelled: watch::Sender<u64>,
     touched: Mutex<Instant>,
     revoked: AtomicBool,
@@ -74,8 +69,6 @@ impl Drop for MediaSessions {
 fn cdn(source: &str, host: &str) -> bool {
     let suffixes: &[&str] = match source {
         "netease" => &["music.126.net", "music.163.com"],
-        "qqmusic" => &["stream.qqmusic.qq.com", "qqmusic.tc.qq.com"],
-        "kugou" => &["kugou.com", "kugou.com.cn", "kgimg.com"],
         _ => &[],
     };
     suffixes
@@ -100,8 +93,7 @@ fn validate_url(source: &str, url: &reqwest::Url) -> Result<(), String> {
 fn referer(source: &str) -> &'static str {
     match source {
         "netease" => "https://music.163.com/",
-        "qqmusic" => "https://y.qq.com/",
-        _ => "https://www.kugou.com/",
+        _ => "https://music.163.com/",
     }
 }
 // Platform cookies belong to API origins; signed CDN URLs normally authenticate themselves.
@@ -110,10 +102,7 @@ fn cookie_host(source: &str, host: &str) -> bool {
     if source == "fixture" && host == "127.0.0.1" {
         return true;
     }
-    matches!(
-        (source, host),
-        ("netease", "music.163.com") | ("qqmusic", "u.y.qq.com") | ("kugou", "wwwapi.kugou.com")
-    )
+    matches!((source, host), ("netease", "music.163.com"))
 }
 fn reply(status: u16) -> Response<Body> {
     Response::builder()
@@ -208,34 +197,7 @@ impl MediaSessions {
         uuid::Uuid::parse_str(id).map_err(|_| "[invalid_response] 媒体会话 ID 无效")?;
         let url = reqwest::Url::parse(&url).map_err(|_| "[invalid_response] 音频地址无效")?;
         validate_url(source, &url)?;
-        self.create_record(owner, id, source, url, (cookie, None))
-            .await
-    }
-    pub async fn create_plugin(
-        &self,
-        owner: &str,
-        id: &str,
-        source: &str,
-        url: String,
-        broker: crate::lx_source::broker::Broker,
-    ) -> Result<String, String> {
-        uuid::Uuid::parse_str(id).map_err(|_| "invalid_session")?;
-        broker.validate_url(&url)?;
-        let url = reqwest::Url::parse(&url).map_err(|_| "url_forbidden")?;
-        self.create_record(
-            owner,
-            id,
-            "lx",
-            url,
-            (
-                None,
-                Some(PluginMedia {
-                    source: source.into(),
-                    broker,
-                }),
-            ),
-        )
-        .await
+        self.create_record(owner, id, source, url, cookie).await
     }
     async fn create_record(
         &self,
@@ -243,9 +205,8 @@ impl MediaSessions {
         id: &str,
         source: &str,
         url: reqwest::Url,
-        authority: (Option<String>, Option<PluginMedia>),
+        cookie: Option<String>,
     ) -> Result<String, String> {
-        let (cookie, plugin) = authority;
         let port = self.port().await?;
         let mut closed = self
             .closed
@@ -269,15 +230,7 @@ impl MediaSessions {
             }
             keep
         });
-        if (plugin.is_some()
-            && leases
-                .values()
-                .filter(|lease| lease.plugin.is_some())
-                .count()
-                >= 8)
-            || leases.len() >= 64
-            || leases.contains_key(id)
-        {
+        if leases.len() >= 64 || leases.contains_key(id) {
             return Err("[service] 媒体会话数量超限或 ID 重复".into());
         }
         let (cancelled, _) = watch::channel(0);
@@ -288,25 +241,13 @@ impl MediaSessions {
                 url,
                 source: source.into(),
                 cookie,
-                plugin,
+
                 cancelled,
                 touched: Mutex::new(Instant::now() - Duration::from_secs(86400 - 120)),
                 revoked: AtomicBool::new(false),
             }),
         );
         Ok(format!("http://127.0.0.1:{port}/media/{id}"))
-    }
-    pub fn release_plugin(&self, source: &str) {
-        if let Ok(mut leases) = self.leases.lock() {
-            leases.retain(|_, lease| {
-                if lease.plugin.as_ref().is_some_and(|p| p.source == source) {
-                    lease.revoke();
-                    false
-                } else {
-                    true
-                }
-            });
-        }
     }
     pub fn release(&self, owner: &str, id: &str) -> Result<(), String> {
         uuid::Uuid::parse_str(id).map_err(|_| "[invalid_response] 媒体会话 ID 无效")?;
@@ -366,32 +307,6 @@ async fn upstream(
     method: reqwest::Method,
     range: Option<&str>,
 ) -> Result<reqwest::Response, String> {
-    if let Some(plugin) = &lease.plugin {
-        let response = plugin
-            .broker
-            .open_media(lease.url.as_str(), method, range)
-            .await?;
-        if matches!(response.status().as_u16(), 200 | 206) {
-            let mime = response
-                .headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("")
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim();
-            if !(mime.starts_with("audio/")
-                || matches!(
-                    mime,
-                    "application/octet-stream" | "application/ogg" | "video/mp4"
-                ))
-            {
-                return Err("media_type_forbidden".into());
-            }
-        }
-        return Ok(response);
-    }
     let mut url = lease.url.clone();
     for _ in 0..5 {
         validate_url(&lease.source, &url)?;
@@ -431,24 +346,6 @@ async fn upstream(
     Err("[service] 音频重定向次数超限".into())
 }
 
-pub(super) async fn public_outer(
-    url: String,
-    cookie: Option<String>,
-) -> Result<reqwest::Response, String> {
-    let (cancelled, _) = watch::channel(0);
-    let lease = Lease {
-        owner: String::new(),
-        url: reqwest::Url::parse(&url).map_err(|_| "[invalid_response] 音频地址无效")?,
-        source: "netease".into(),
-        cookie,
-        plugin: None,
-        cancelled,
-        touched: Mutex::new(Instant::now()),
-        revoked: AtomicBool::new(false),
-    };
-    upstream(&lease, reqwest::Method::GET, None).await
-}
-
 async fn serve(
     request: Request<Incoming>,
     leases: Arc<Mutex<HashMap<String, Arc<Lease>>>>,
@@ -483,19 +380,6 @@ async fn serve(
     if range.is_some_and(|value| !valid_range(value)) {
         return Ok(reply(400));
     }
-    static PLUGIN_STREAMS: std::sync::OnceLock<Arc<Semaphore>> = std::sync::OnceLock::new();
-    let permit = if lease.plugin.is_some() {
-        match PLUGIN_STREAMS
-            .get_or_init(|| Arc::new(Semaphore::new(4)))
-            .clone()
-            .try_acquire_owned()
-        {
-            Ok(permit) => Some(permit),
-            Err(_) => return Ok(reply(429)),
-        }
-    } else {
-        None
-    };
     let method = request.method().clone();
     let upstream = tokio::select! {
         _ = cancel.changed() => return Ok(reply(410)),
@@ -503,12 +387,7 @@ async fn serve(
     };
     let response = match upstream {
         Ok(response) => response,
-        Err(error) => {
-            if lease.plugin.is_some() && cfg!(debug_assertions) {
-                eprintln!("[lx-media] upstream_failed outcome={error}");
-            }
-            return Ok(reply(502));
-        }
+        Err(_) => return Ok(reply(502)),
     };
     let status = response.status();
     if !matches!(status.as_u16(), 200 | 206 | 416) {
@@ -538,8 +417,8 @@ async fn serve(
         return Ok(builder.body(reply(200).into_body()).unwrap());
     }
     let body = stream::unfold(
-        (response, cancel, permit),
-        |(mut response, mut cancel, permit)| async move {
+        (response, cancel),
+        |(mut response, mut cancel)| async move {
             if cancel.has_changed().unwrap_or(true) {
                 return None;
             }
@@ -550,7 +429,7 @@ async fn serve(
             match chunk {
                 Ok(Ok(Some(bytes))) => Some((
                     Ok::<_, Box<dyn std::error::Error + Send + Sync>>(Frame::data(bytes)),
-                    (response, cancel, permit),
+                    (response, cancel),
                 )),
                 Ok(Ok(None)) => None,
                 _ => Some((
@@ -559,7 +438,7 @@ async fn serve(
                         "media stream interrupted",
                     )
                     .into()),
-                    (response, cancel, permit),
+                    (response, cancel),
                 )),
             }
         },

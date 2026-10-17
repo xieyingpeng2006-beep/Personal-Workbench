@@ -46,7 +46,7 @@ fn storage(_: sqlx::Error) -> String {
     "[storage] 账号数据库读写失败，请稍后重试".into()
 }
 fn platform_valid(platform: &str) -> Result<(), String> {
-    if matches!(platform, "netease" | "kugou" | "qqmusic") {
+    if matches!(platform, "netease") {
         Ok(())
     } else {
         Err("[unsupported] 未知音源".into())
@@ -115,8 +115,6 @@ async fn verify(platform: &str, cookie: &str) -> Result<(), String> {
     let candidate = candidate_cookie(platform, cookie)?;
     match platform {
         "netease" => super::super::netease::validate_account_cookie(&candidate).await,
-        "kugou" => super::super::kugou::validate_account_cookie(&candidate).await,
-        "qqmusic" => super::super::qqmusic::validate_account_cookie(&candidate).await,
         _ => Err("[unsupported] 未知音源".into()),
     }
 }

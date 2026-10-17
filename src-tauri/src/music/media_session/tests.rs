@@ -4,14 +4,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[test]
 #[ignore = "requires local Node/Playwright/Edge; isolated generated WAV, no external music account"]
 fn loopback_real_html_audio_play_pause_seek() {
-    tauri::async_runtime::block_on(real_audio_case(false));
+    tauri::async_runtime::block_on(real_audio_case());
 }
-#[test]
-#[ignore = "requires local Node/Playwright/Edge; generated WAV through plugin Broker"]
-fn lx_real_html_audio_play_pause_seek() {
-    tauri::async_runtime::block_on(real_audio_case(true));
-}
-async fn real_audio_case(plugin: bool) {
+async fn real_audio_case() {
     let size = 8000u32 * 2 * 10;
     let mut wav = b"RIFF".to_vec();
     wav.extend((size + 36).to_le_bytes());
@@ -73,27 +68,10 @@ async fn real_audio_case(plugin: bool) {
     });
     let sessions = MediaSessions::default();
     let id = uuid::Uuid::new_v4().to_string();
-    let url = if plugin {
-        let broker = crate::lx_source::broker::Broker::fixture(
-            crate::lx_source::broker::Policy::new(vec!["example.com".into()]).unwrap(),
-            address,
-        );
-        sessions
-            .create_plugin(
-                "fixture-window",
-                &id,
-                "fixture-source",
-                "https://example.com/audio.wav".into(),
-                broker,
-            )
-            .await
-            .unwrap()
-    } else {
-        sessions
-            .create("fixture-window", &id, "fixture", upstream, None)
-            .await
-            .unwrap()
-    };
+    let url = sessions
+        .create("fixture-window", &id, "fixture", upstream, None)
+        .await
+        .unwrap();
     let output = tokio::task::spawn_blocking(move || {
         std::process::Command::new("node")
             .arg(
@@ -112,10 +90,7 @@ async fn real_audio_case(plugin: bool) {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    println!(
-        "plugin={plugin} {}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    println!("{}", String::from_utf8_lossy(&output.stdout));
 }
 
 async fn fixture() -> (String, tokio::task::JoinHandle<()>, Arc<Mutex<Vec<String>>>) {
@@ -185,207 +160,6 @@ async fn fixture() -> (String, tokio::task::JoinHandle<()>, Arc<Mutex<Vec<String
     (url, task, seen)
 }
 
-#[cfg(windows)]
-#[test]
-fn official_example_worker_and_media_proxy_keep_manual_cookie_off_cdn() {
-    use crate::lx_source::{
-        broker::{Broker, Policy},
-        protocol::Operation,
-        supervisor::Supervisor,
-    };
-    tauri::async_runtime::block_on(async {
-        let (upstream, server, seen) = fixture().await;
-        let address = reqwest::Url::parse(&upstream)
-            .unwrap()
-            .socket_addrs(|| None)
-            .unwrap()[0];
-        let broker = Broker::fixture(
-            Policy::new(vec!["music.163.com".into(), "m1.music.126.net".into()]).unwrap(),
-            address,
-        );
-        let script = include_str!("../../../../examples/lx/netease-official-test.js").replace(
-            "const MUSIC_U = '';",
-            "const MUSIC_U = 'tracking=discard; MUSIC_U=fixture-only; __csrf=discard;';",
-        );
-        let raw = Supervisor::default()
-            .start_fixture(
-                script,
-                Operation::Resolve {
-                    catalog: "wy".into(),
-                    music_info: serde_json::json!({"songmid":"123"}),
-                    quality: "128k".into(),
-                },
-                broker.clone(),
-            )
-            .unwrap()
-            .wait()
-            .await
-            .unwrap();
-        let url: String = serde_json::from_str(&raw).unwrap();
-        assert_eq!(url, "https://m1.music.126.net/song");
-        let sessions = MediaSessions::default();
-        let local = sessions
-            .create_plugin(
-                "main",
-                &uuid::Uuid::new_v4().to_string(),
-                "fixture-official",
-                url,
-                broker,
-            )
-            .await
-            .unwrap();
-        let response = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .unwrap()
-            .get(local)
-            .header("Range", "bytes=3-6")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 206);
-        assert_eq!(response.text().await.unwrap(), "3456");
-        {
-            let records = seen.lock().unwrap();
-            assert_eq!(records.len(), 2);
-            assert!(records[0]
-                .to_ascii_lowercase()
-                .contains("cookie: music_u=fixture-only\r\n"));
-            assert!(!records[0].contains("tracking=") && !records[0].contains("__csrf="));
-            assert!(!records[1].to_ascii_lowercase().contains("cookie:"));
-            assert!(records[1]
-                .to_ascii_lowercase()
-                .contains("referer: https://music.163.com/\r\n"));
-        }
-        server.abort();
-        let _ = server.await;
-    });
-}
-
-#[cfg(windows)]
-#[test]
-fn lx_worker_broker_proxy_range_and_revocation_preserve_official_session() {
-    use crate::lx_source::{
-        broker::{Broker, Policy},
-        protocol::Operation,
-        supervisor::Supervisor,
-    };
-    tauri::async_runtime::block_on(async {
-        let (upstream, server, seen) = fixture().await;
-        let address = reqwest::Url::parse(&upstream)
-            .unwrap()
-            .socket_addrs(|| None)
-            .unwrap()[0];
-        let broker = Broker::fixture(Policy::new(vec!["example.com".into()]).unwrap(), address);
-        let supervisor = Supervisor::default();
-        let script = r#"
-            lx.on('request',()=>new Promise((resolve,reject)=>lx.request('https://example.com/api',
-              {method:'POST',form:{id:'fixture'}},(err,response,body)=>{
-                if(err)return reject(err);
-                if(response.headers['set-cookie'])return reject(Error('leak'));
-                resolve(body.url);
-              })));
-            lx.send('inited',{status:true,sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});
-        "#;
-        let raw = supervisor
-            .start_fixture(
-                script.into(),
-                Operation::Resolve {
-                    catalog: "tx".into(),
-                    music_info: serde_json::json!({"songmid":"fixture"}),
-                    quality: "128k".into(),
-                },
-                broker.clone(),
-            )
-            .unwrap()
-            .wait()
-            .await
-            .unwrap();
-        let resolved: String = serde_json::from_str(&raw).unwrap();
-        assert_eq!(resolved, "https://example.com/song");
-        let sessions = MediaSessions::default();
-        let official = sessions
-            .create(
-                "main",
-                &uuid::Uuid::new_v4().to_string(),
-                "fixture",
-                upstream,
-                None,
-            )
-            .await
-            .unwrap();
-        let source = uuid::Uuid::new_v4().to_string();
-        let url = sessions
-            .create_plugin(
-                "main",
-                &uuid::Uuid::new_v4().to_string(),
-                &source,
-                resolved,
-                broker.clone(),
-            )
-            .await
-            .unwrap();
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        assert_eq!(
-            client.head(&url).send().await.unwrap().headers()["content-length"],
-            "10"
-        );
-        for (range, expected) in [("bytes=3-6", "3456"), ("bytes=7-", "789")] {
-            let response = client
-                .get(&url)
-                .header("Range", range)
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(response.status(), 206);
-            assert!(!response.headers().contains_key("set-cookie"));
-            assert_eq!(response.text().await.unwrap(), expected);
-        }
-        assert_eq!(
-            client
-                .get(&url)
-                .header("Range", "bytes=99-")
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            416
-        );
-        assert!(seen
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|r| !r.to_lowercase().contains("cookie:")
-                && !r.to_lowercase().contains("authorization:")));
-        let bad = sessions
-            .create_plugin(
-                "main",
-                &uuid::Uuid::new_v4().to_string(),
-                &source,
-                "https://example.com/redirect".into(),
-                broker,
-            )
-            .await
-            .unwrap();
-        assert_eq!(client.get(bad).send().await.unwrap().status(), 502);
-        sessions.release_plugin(&source);
-        assert_eq!(client.get(url).send().await.unwrap().status(), 404);
-        assert_eq!(
-            client
-                .get(official)
-                .send()
-                .await
-                .unwrap()
-                .text()
-                .await
-                .unwrap(),
-            "0123456789"
-        );
-        sessions.release_owner("main");
-        server.abort();
-    });
-}
-
 #[test]
 fn loopback_streaming_get_head_range_seek_and_416_preserve_http_semantics() {
     tauri::async_runtime::block_on(async {
@@ -449,7 +223,7 @@ fn loopback_streaming_get_head_range_seek_and_416_preserve_http_semantics() {
         let records = seen.lock().unwrap();
         assert!(records.iter().all(|r| r
             .to_ascii_lowercase()
-            .contains("referer: https://www.kugou.com/")
+            .contains("referer: https://music.163.com/")
             && r.contains("token=test-only")));
         drop(records);
         sessions.release("main", &id).unwrap();
@@ -577,18 +351,18 @@ fn redirects_and_cdn_policy_never_turn_proxy_into_arbitrary_fetch_or_cookie_forw
     for url in [
         "file:///secret",
         "http://127.0.0.1/a",
-        "https://isure.stream.qqmusic.qq.com.evil.test/a",
-        "https://user:password@isure.stream.qqmusic.qq.com/a",
-        "https://isure.stream.qqmusic.qq.com:8443/a",
+        "https://m701.music.126.net.evil.test/a",
+        "https://user:password@m701.music.126.net/a",
+        "https://m701.music.126.net:8443/a",
     ] {
-        assert!(validate_url("qqmusic", &reqwest::Url::parse(url).unwrap()).is_err());
+        assert!(validate_url("netease", &reqwest::Url::parse(url).unwrap()).is_err());
     }
     assert!(validate_url(
-        "qqmusic",
-        &reqwest::Url::parse("https://isure.stream.qqmusic.qq.com/a").unwrap()
+        "netease",
+        &reqwest::Url::parse("https://m701.music.126.net/a").unwrap()
     )
     .is_ok());
-    assert!(!cookie_host("qqmusic", "isure.stream.qqmusic.qq.com"));
+    assert!(!cookie_host("netease", "m701.music.126.net"));
     assert!(!cookie_host("netease", "m701.music.126.net"));
     tauri::async_runtime::block_on(async {
         let (upstream, task, _) = fixture().await;

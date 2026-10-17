@@ -1,4 +1,3 @@
-import { LxSources } from "./music/LxSources";
 import { MusicAccounts } from "./music/MusicAccounts";
 import { useMusicAccounts, type AccountPlatform } from "../hooks/useMusicAccounts";
 import { BackgroundSurface, useBackgrounds } from "./Backgrounds";
@@ -25,8 +24,6 @@ import { AlbumBackdrop } from "./music/CoverImage";
 
 const SOURCES = [
   { key: "netease", label: "网易云" },
-  { key: "kugou", label: "酷狗" },
-  { key: "qqmusic", label: "QQ音乐" },
   { key: "local", label: "本地曲库" },
 ];
 
@@ -41,8 +38,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
   const { choices: backgrounds } = useBackgrounds();
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const [source, setSource] = useState<SourceId>("netease");
-  const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), kugou: emptySearch(), qqmusic: emptySearch(), local: emptySearch(), lx: emptySearch() }));
-  // Fast Refresh may retain a pre-QQ component state during a live upgrade.
+  const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), local: emptySearch() }));
   const { kw, results, searchErr, showResults, resultKeyword } = searchStates[source] ?? emptySearch();
   const updateSearch = (patch: Partial<SearchState>) => setSearchStates(states => ({ ...states, [source]: { ...(states[source] ?? emptySearch()), ...patch } }));
   const setKw = (kw: string) => updateSearch({ kw, searchErr: "", showResults: false });
@@ -60,12 +56,11 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
     setDrawer(previous => previous === kind ? null : kind);
   };
   const [showCookie, setShowCookie] = useState(false);
-  const [showLx,setShowLx]=useState(false);
   const accounts = useMusicAccounts(props.open && showCookie, props.showToast);
   const cookieNetease = accounts.statuses.netease.configured ?? !["unconfigured", "unsupported"].includes(accounts.statuses.netease.status);
 
 
-  const [cookieInputs, setCookieInputs] = useState({ netease: "", kugou: "", qqmusic: "" });
+  const [cookieInputs, setCookieInputs] = useState({ netease: "" });
   const [lyricsMode, setLyricsMode] = useState(false);
   const [pls, setPls] = useState<{ id: string; name: string; trackCount: number; coverImgUrl?: string }[] | null>(null);
   const [plsErr, setPlsErr] = useState("");
@@ -194,17 +189,15 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
           {SOURCES.map((s) => (
             <button key={s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => setSource(sourceId(s.key))}>{s.label}</button>
           ))}
-          <button className={"mp-tab"+(showLx?" cookie-on":"")} aria-expanded={showLx} onClick={()=>{setShowLx(v=>!v);setShowCookie(false);}}>LX 音源</button>
           <button className="mp-tab" onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else { if (cookieNetease) void loadPls(event.currentTarget); else openDrawer("playlists", event.currentTarget); } }}>我的歌单</button>
-          <button className={"mp-tab" + (cookieNetease ? " cookie-on" : "")} title="账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"
+          <button className={"mp-tab" + (cookieNetease ? " cookie-on" : "")} title="网易云账号配置"
             onClick={() => setShowCookie((v) => !v)}>
             账号
           </button>
         </div>
-        {showLx && props.open && !lyricsMode && <LxSources />}
         {showCookie && <MusicAccounts statuses={accounts.statuses} busy={accounts.busy} inputs={cookieInputs}
           onInput={(platform, value) => setCookieInputs(inputs => ({ ...inputs, [platform]: value }))}
-          onSave={(platform, clear) => { void saveCookie(platform, clear); }} onVerify={platform => { void accounts.verify(platform); }} />}        {source === "qqmusic" && <div className="mp-lyric-empty">完整搜索受限时显示官方候选歌曲；候选数量、时长和 VIP 信息可能不完整。</div>}
+          onSave={(platform, clear) => { void saveCookie(platform, clear); }} onVerify={platform => { void accounts.verify(platform); }} />}
         {source !== "local" && <div className="mp-search">
           <input value={kw} placeholder={`搜索${SOURCES.find((s) => s.key === source)?.label ?? ""}歌曲…`}
             onChange={(e) => setKw(e.target.value)}
@@ -247,7 +240,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
 
       {drawer && <MusicDrawer title={showList ? "播放队列" : "我的歌单"} returnFocus={returnFocus.current}
         onClose={() => { playlistRequests.current.cancel(); setDrawer(null); }}>
-      {showPls ? (<MyPlaylists>
+      {showPls ? (<MyPlaylists showToast={props.showToast}>
         <div className="mp-pls-sheet">
           <div className="mp-list-head">网易云歌单<span className="mp-list-tools">{cookieNetease && <button onClick={() => void loadPls()} title="刷新歌单"><Icon name="refresh" size={13} /></button>}</span></div>
           <div className="mp-list-body">

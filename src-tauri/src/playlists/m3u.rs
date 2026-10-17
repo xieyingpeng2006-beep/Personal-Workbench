@@ -1,5 +1,27 @@
 use super::{error, Entry, Song, MAX_TRACKS};
 use std::{collections::HashMap, io::Read, path::Path};
+pub(super) fn import_path(path: &Path) -> Result<std::path::PathBuf, String> {
+    if !path.is_dir() {
+        extension(path)?;
+        return Ok(path.to_path_buf());
+    }
+    let mut found = None;
+    for (count, entry) in std::fs::read_dir(path).map_err(error)?.enumerate() {
+        if count >= 200_000 {
+            return Err("[unsupported] 文件夹条目过多，请直接选择 M3U 文件".into());
+        }
+        let entry = entry.map_err(error)?;
+        if entry.file_type().map_err(error)?.is_file() && extension(&entry.path()).is_ok() {
+            if found.is_some() {
+                return Err(
+                    "[unsupported] 文件夹包含多个 M3U 文件，请使用“导入 M3U”选择一个文件".into(),
+                );
+            }
+            found = Some(entry.path());
+        }
+    }
+    found.ok_or_else(|| "[unavailable] 未找到 .m3u 文件，请检查文件夹".into())
+}
 fn extension(path: &Path) -> Result<String, String> {
     let ext = path
         .extension()
@@ -37,15 +59,6 @@ fn online(line: &str) -> Option<(String, String)> {
         }?;
         if !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()) && id.len() <= 24 {
             return Some(("netease".into(), id));
-        }
-    }
-    if url.host_str() == Some("www.kugou.com")
-        && url.path() == "/song/"
-        && fragment.starts_with("hash=")
-    {
-        let id = fragment.strip_prefix("hash=")?;
-        if id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Some(("kugou".into(), id.into()));
         }
     }
     None
@@ -213,9 +226,8 @@ pub(super) fn render(entries: &[Entry]) -> Result<String, String> {
                 }
             }
             "netease" => format!("https://music.163.com/#/song?id={}", song.id),
-            "kugou" => format!("https://www.kugou.com/song/#hash={}", song.id),
             // QQ M3U links are a later stage; newly persisted QQ rows must not panic.
-            _ => return Err("[unsupported] QQ音乐歌单暂不支持 M3U 导出".into()),
+            _ => return Err("[unsupported] 该音源不支持 M3U 导出".into()),
         };
         if location.contains(['\r', '\n']) {
             return Err("[invalid_response] 歌曲路径包含换行".into());

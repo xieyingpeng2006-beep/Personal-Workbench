@@ -8,12 +8,12 @@ import { readAppIcon, validAppIcon } from "../src/lib/appIconUpload";
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const data = "data:image/png;base64,aGVsbG8=";
 
-it("uses the bundled official QQ Music mark for the existing sidebar application", () => {
-  const qq = DEFAULT_APPS.find(app => app.name === "QQ音乐")!;
-  expect(qq.target).toBe("https://y.qq.com");
-  const view = render(<AppBrandIcon app={qq} />);
-  expect(view.container.querySelector("img")?.getAttribute("src")).toBe("/brands/qqmusic.ico");
-  expect(view.container.querySelector("img")?.getAttribute("data-icon")).toBe("qqmusic");
+it("uses the bundled official NetEase mark for the existing sidebar application", () => {
+  const netease = DEFAULT_APPS.find(app => app.name === "网易云音乐")!;
+  expect(netease.target).toBe("https://music.163.com");
+  const view = render(<AppBrandIcon app={netease} />);
+  expect(view.container.querySelector("img")?.getAttribute("src")).toBe("/brands/neteasecloudmusic.svg");
+  expect(view.container.querySelector("img")?.getAttribute("data-icon")).toBe("netease");
 });
 
 it("prefers uploaded artwork, recovers to the brand after removal, and falls back on decode failure", () => {

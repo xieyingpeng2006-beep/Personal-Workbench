@@ -11,7 +11,7 @@ async fn database() -> SqlitePool {
 fn every_nonempty_input_is_saved_unverified_before_any_verification() {
     tauri::async_runtime::block_on(async {
         let pool = database().await;
-        for platform in ["netease", "kugou", "qqmusic"] {
+        for platform in ["netease"] {
             for cookie in [
                 "tracking=value",
                 "token=one; token=two",
@@ -46,24 +46,24 @@ fn every_nonempty_input_is_saved_unverified_before_any_verification() {
 fn late_validation_cannot_mark_new_cookie_or_cleared_account_verified() {
     tauri::async_runtime::block_on(async {
         let pool = database().await;
-        let old = commit(&pool, "qqmusic", "old").await.unwrap();
-        let new = commit(&pool, "qqmusic", "new").await.unwrap();
-        finish(&pool, "qqmusic", &old, Ok(())).await.unwrap();
+        let old = commit(&pool, "netease", "old").await.unwrap();
+        let new = commit(&pool, "netease", "new").await.unwrap();
+        finish(&pool, "netease", &old, Ok(())).await.unwrap();
         assert_eq!(
-            account(&pool, "qqmusic").await.unwrap().unwrap().status,
+            account(&pool, "netease").await.unwrap().unwrap().status,
             "unverified"
         );
-        finish(&pool, "qqmusic", &new, Ok(())).await.unwrap();
+        finish(&pool, "netease", &new, Ok(())).await.unwrap();
         assert_eq!(
-            account(&pool, "qqmusic").await.unwrap().unwrap().status,
+            account(&pool, "netease").await.unwrap().unwrap().status,
             "verified"
         );
-        commit(&pool, "qqmusic", "").await.unwrap();
-        finish(&pool, "qqmusic", &new, Ok(())).await.unwrap();
-        import_legacy(&pool, "qqmusic", "old-file-cookie")
+        commit(&pool, "netease", "").await.unwrap();
+        finish(&pool, "netease", &new, Ok(())).await.unwrap();
+        import_legacy(&pool, "netease", "old-file-cookie")
             .await
             .unwrap();
-        let row = account(&pool, "qqmusic").await.unwrap().unwrap();
+        let row = account(&pool, "netease").await.unwrap().unwrap();
         assert_eq!(row.cookie, "");
         assert_eq!(row.status, "unverified");
         assert!(row.checked_at.is_none());
@@ -82,7 +82,6 @@ fn legacy_import_is_unverified_idempotent_and_never_overwrites_sqlite() {
         assert_eq!(row.cookie, "legacy");
         assert_eq!(row.status, "unverified");
         assert_eq!(row.revision, revision);
-        commit(&pool, "kugou", "independent").await.unwrap();
         assert_eq!(
             account(&pool, "netease").await.unwrap().unwrap().cookie,
             "legacy"
@@ -127,10 +126,10 @@ fn v14_migration_preserves_existing_tables_and_durable_status_after_reopen() {
         for migration in crate::migrations::migrations() {
             sqlx::raw_sql(migration.sql).execute(&pool).await.unwrap();
         }
-        let revision = commit(&pool, "kugou", "token=old; token=new")
+        let revision = commit(&pool, "netease", "token=old; token=new")
             .await
             .unwrap();
-        finish(&pool, "kugou", &revision, Ok(())).await.unwrap();
+        finish(&pool, "netease", &revision, Ok(())).await.unwrap();
         assert!(sqlx::query("SELECT * FROM playlist_tracks")
             .fetch_all(&pool)
             .await
@@ -141,7 +140,7 @@ fn v14_migration_preserves_existing_tables_and_durable_status_after_reopen() {
             .connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&path))
             .await
             .unwrap();
-        let row = account(&pool, "kugou").await.unwrap().unwrap();
+        let row = account(&pool, "netease").await.unwrap().unwrap();
         assert_eq!(row.cookie, "token=old; token=new");
         assert_eq!(row.status, "verified");
         assert!(row.checked_at.is_some());

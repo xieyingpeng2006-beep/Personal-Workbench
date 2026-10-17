@@ -28,7 +28,7 @@ pub struct Target {
 }
 impl Target {
     fn validate(&self) -> Result<(), String> {
-        if !["local", "netease", "kugou", "qqmusic"].contains(&self.source.as_str())
+        if !["local", "netease"].contains(&self.source.as_str())
             || self.id.trim().is_empty()
             || self.id.len() > 512
         {
@@ -127,7 +127,7 @@ async fn read_state(
         .parse()
         .map_err(storage)?;
     let binding = sqlx::query_as("SELECT kind,lrc,selected_source,selected_id FROM music_lyric_overrides WHERE target_source=? AND target_id=?").bind(&target.source).bind(&target.id).fetch_optional(&mut *tx).await.map_err(storage)?;
-    let cache = sqlx::query_as("SELECT lrc,expires_at FROM music_lyric_cache WHERE cache_key=? AND target_source=? AND target_id=? AND metadata_key=? AND expires_at>?").bind(key).bind(&target.source).bind(&target.id).bind(metadata).bind(now()).fetch_optional(&mut *tx).await.map_err(storage)?;
+    let cache = sqlx::query_as("SELECT lrc,expires_at FROM music_lyric_cache WHERE cache_key=? AND target_source=? AND target_id=? AND metadata_key=? AND expires_at>? AND matched_source IN ('local','netease')").bind(key).bind(&target.source).bind(&target.id).bind(metadata).bind(now()).fetch_optional(&mut *tx).await.map_err(storage)?;
     tx.commit().await.map_err(storage)?;
     Ok(LyricState {
         binding,

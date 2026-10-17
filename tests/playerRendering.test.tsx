@@ -117,7 +117,7 @@ it("account save success invalidates URLs; failed saves retain them", async () =
   const clear = vi.spyOn(player, "invalidateUrls");
   render(<MusicPlayer open onClose={() => {}} />);
   await act(async () => {});
-  fireEvent.click(screen.getByTitle("账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"));
+  fireEvent.click(screen.getByTitle("网易云账号配置"));
   fireEvent.change(screen.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值"), { target: { value: "test-only-cookie" } });
   vi.mocked(invoke).mockRejectedValueOnce(new Error("save failed"));
   await act(async () => { fireEvent.click(screen.getAllByText("保存")[0]); });
@@ -143,30 +143,6 @@ it("empty search displays an empty result while service errors retain their frie
   expect(document.body.textContent).not.toContain("[service]");
 });
 
-it("switching source tabs and reopening preserves each source's keyword and results", async () => {
-  const { MusicPlayer } = await import("../src/components/MusicPlayer");
-  const calls = vi.mocked(invoke).getMockImplementation()!;
-  vi.mocked(invoke).mockImplementation((name, args) => name === "music_search" ? Promise.resolve([{ source: args?.source, id: "result", name: `${args?.source}结果`, artist: "作者" }]) : calls(name, args));
-  const { rerender } = render(<MusicPlayer open onClose={() => {}} />); await act(async () => {});
-  fireEvent.change(screen.getByPlaceholderText("搜索网易云歌曲…"), { target: { value: "网易关键词" } });
-  await act(async () => { fireEvent.click(screen.getByText("搜")); });
-  expect(screen.getByText("netease结果")).toBeTruthy();
-  fireEvent.click(screen.getByText("酷狗"));
-  expect(screen.queryByText("netease结果")).toBeNull();
-  fireEvent.change(screen.getByPlaceholderText("搜索酷狗歌曲…"), { target: { value: "酷狗关键词" } });
-  await act(async () => { fireEvent.click(screen.getByText("搜")); });
-  expect(screen.getByText("kugou结果")).toBeTruthy();
-  fireEvent.click(screen.getByText("本地曲库")); fireEvent.click(screen.getByText("网易云"));
-  expect((screen.getByPlaceholderText("搜索网易云歌曲…") as HTMLInputElement).value).toBe("网易关键词");
-  expect(screen.getByText("netease结果")).toBeTruthy();
-  rerender(<MusicPlayer open={false} onClose={() => {}} />);
-  rerender(<MusicPlayer open onClose={() => {}} />);
-  expect(screen.getByText("netease结果")).toBeTruthy();
-  fireEvent.click(screen.getByText("酷狗"));
-  expect((screen.getByPlaceholderText("搜索酷狗歌曲…") as HTMLInputElement).value).toBe("酷狗关键词");
-  expect(screen.getByText("kugou结果")).toBeTruthy();
-});
-
 it("a rejected main search shows its real error and retains prior results and queues", async () => {
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
   const { player } = await import("../src/lib/player");
@@ -189,7 +165,7 @@ it("failed credential saves retain the form and input for retry", async () => {
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
   render(<MusicPlayer open onClose={() => {}} />);
   await act(async () => {});
-  fireEvent.click(screen.getByTitle("账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"));
+  fireEvent.click(screen.getByTitle("网易云账号配置"));
   const input = screen.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值") as HTMLInputElement;
   fireEvent.change(input, { target: { value: "test-only-cookie" } });
   vi.mocked(invoke).mockRejectedValueOnce("disk full");
@@ -212,7 +188,7 @@ it("account clear discards a late playlist without changing the current queue or
   render(<MusicPlayer open onClose={() => {}} />);
   await act(async () => {});
   fireEvent.click(screen.getByText("我的歌单"));
-  fireEvent.click(screen.getByTitle("账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"));
+  fireEvent.click(screen.getByTitle("网易云账号配置"));
   await act(async () => { fireEvent.click(screen.getByText("清除")); });
   await act(async () => { old.resolve([{ id: 12, name: "旧账号歌单", trackCount: 1 }]); });
   expect(screen.queryByText("旧账号歌单")).toBeNull();
@@ -233,7 +209,7 @@ it("successful credential commit after UI unmount still invalidates without stop
   audio.currentTime = 19;
   const { unmount } = render(<MusicPlayer open onClose={() => {}} />);
   await act(async () => {});
-  fireEvent.click(screen.getByTitle("账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"));
+  fireEvent.click(screen.getByTitle("网易云账号配置"));
   fireEvent.change(screen.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值"), { target: { value: "test-only-cookie" } });
   vi.mocked(invoke).mockReturnValueOnce(commit.promise);
   fireEvent.click(screen.getAllByText("保存")[0]);
@@ -262,20 +238,18 @@ it("discarded old-account lyrics do not show a cancellation failure or stop play
 
 it.each([
   ["netease", "auth_required", "Cookie 无效，请检查账号凭证"],
-  ["kugou", "auth_required", "Cookie 无效，请检查账号凭证"],
   ["netease", "timeout", "账号验证超时，请稍后重试，未保存"],
   ["netease", "auth_required", "账号已过期，请重新配置 cookie"],
   ["netease", "service", "账号验证服务暂不可用"],
-  ["kugou", "unsupported", "暂无法可靠验证酷狗账号，未保存"],
 ])("%s %s validation failure retains the saved input, invalidates old URLs and shows a gentle Toast", async (platform, kind, _message) => {
   const { player } = await import("../src/lib/player");
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
   const clear = vi.spyOn(player,"invalidateUrls"), toast = vi.fn();
   render(<MusicPlayer open onClose={() => {}} showToast={toast} />);
   await act(async () => {});
-  fireEvent.click(screen.getByTitle("账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"));
+  fireEvent.click(screen.getByTitle("网易云账号配置"));
   const index = platform === "netease" ? 0 : 1;
-  const input = screen.getByPlaceholderText(index === 0 ? "网页版 Cookie 里的 MUSIC_U 值" : "酷狗网页版 Cookie（可选，提升直链成功率）") as HTMLInputElement;
+  const input = screen.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值") as HTMLInputElement;
   fireEvent.change(input,{target:{value:"123456"}});
   let saved = false;
   vi.mocked(invoke).mockImplementation(async (command,args) => {
@@ -290,33 +264,31 @@ it.each([
   expect(screen.getByText("已保存/未验证")).toBeTruthy();  expect(document.querySelectorAll(".mp-plat-tag.on").length).toBe(0);
 });
 
-it("durable save waits without clearing either platform input or allowing repeated submits", async () => {
+it("durable save waits without clearing the account input or allowing repeated submits", async () => {
   const commit = deferred<void>();
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
   render(<MusicPlayer open onClose={() => {}} />);
   await act(async () => {});
-  fireEvent.click(screen.getByTitle("账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"));
+  fireEvent.click(screen.getByTitle("网易云账号配置"));
   const netease = screen.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值") as HTMLInputElement;
-  const kugou = screen.getByPlaceholderText("酷狗网页版 Cookie（可选，提升直链成功率）") as HTMLInputElement;
-  fireEvent.change(netease,{target:{value:"test-only-token"}}); fireEvent.change(kugou,{target:{value:"other-input"}});
+  fireEvent.change(netease,{target:{value:"test-only-token"}});
   vi.mocked(invoke).mockReturnValueOnce(commit.promise);
   fireEvent.click(screen.getAllByText("保存")[0]);
-  expect(netease.value).toBe("test-only-token"); expect(kugou.value).toBe("other-input");
-  expect(netease.disabled).toBe(true); expect(kugou.disabled).toBe(true);
+  expect(netease.value).toBe("test-only-token");
+  expect(netease.disabled).toBe(true);
   const buttons = screen.getAllByText("保存中…") as HTMLButtonElement[];
   expect(buttons.every(button=>button.disabled)).toBe(true);
   fireEvent.click(buttons[0]);
   expect(vi.mocked(invoke).mock.calls.filter(call=>call[0]==="set_music_cookie")).toHaveLength(1);
   await act(async () => { commit.resolve(); });
   expect((screen.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值") as HTMLInputElement).value).toBe("test-only-token");
-  expect((screen.getByPlaceholderText("酷狗网页版 Cookie（可选，提升直链成功率）") as HTMLInputElement).value).toBe("other-input");
 });
 
 it("empty save is rejected and never silently clears a configured account", async () => {
   vi.mocked(invoke).mockImplementation((name,args)=>Promise.resolve(name === "music_account_status" ? { status: args?.platform === "netease" ? "unverified" : "unconfigured" } : false));
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
   render(<MusicPlayer open onClose={() => {}} />); await act(async () => {});
-  fireEvent.click(screen.getByTitle("账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"));
+  fireEvent.click(screen.getByTitle("网易云账号配置"));
   await act(async () => { fireEvent.click(screen.getAllByText("保存")[0]); });
   expect(screen.getByRole("alert").textContent).toContain("Cookie 不能为空");
   expect(screen.getByText("清除")).toBeTruthy();

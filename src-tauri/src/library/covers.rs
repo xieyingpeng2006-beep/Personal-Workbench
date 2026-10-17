@@ -29,7 +29,8 @@ pub fn directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 pub fn path(directory: &Path, key: &str) -> Result<PathBuf, String> {
     let id = key
-        .strip_suffix(".png")
+        .strip_suffix(".jpg")
+        .or_else(|| key.strip_suffix(".png"))
         .ok_or("[permission] 非法封面标识")?;
     uuid::Uuid::parse_str(id).map_err(|_| "[permission] 非法封面标识")?;
     if id.len() != 36 {
@@ -65,8 +66,9 @@ pub fn normalize(bytes: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|_| "[invalid_response] 封面图片损坏")?;
     let mut output = Cursor::new(Vec::new());
     image
-        .thumbnail(512, 512)
-        .write_to(&mut output, ImageFormat::Png)
+        .thumbnail(500, 500)
+        .to_rgb8()
+        .write_to(&mut output, ImageFormat::Jpeg)
         .map_err(|_| "[storage] 无法生成封面缩略图")?;
     Ok(output.into_inner())
 }
@@ -88,7 +90,7 @@ pub fn write(directory: &Path, bytes: &[u8]) -> Result<String, String> {
     if is_link(&fs::symlink_metadata(directory).map_err(io_error)?) {
         return Err("[permission] 封面目录不能是链接".into());
     }
-    let key = format!("{}.png", uuid::Uuid::new_v4());
+    let key = format!("{}.jpg", uuid::Uuid::new_v4());
     let target = path(directory, &key)?;
     let temporary = target.with_extension("tmp");
     let result = (|| {
@@ -322,8 +324,8 @@ mod tests {
     #[test]
     fn image_limits_validation_and_thumbnail_dimensions() {
         let bytes = normalize(&png(10, 1200, 600)).unwrap();
-        assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 512);
-        assert_eq!(image::load_from_memory(&bytes).unwrap().height(), 256);
+        assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 500);
+        assert_eq!(image::load_from_memory(&bytes).unwrap().height(), 250);
         assert!(normalize(b"not an image").is_err());
         assert!(normalize(&vec![0; MAX_BYTES + 1])
             .unwrap_err()
@@ -494,7 +496,7 @@ mod tests {
         let (key, batch) = manual(&directory, &selected).unwrap();
         collect(&directory, &HashSet::new()).unwrap();
         let target = readable(&directory, &key).unwrap();
-        assert_eq!(image::image_dimensions(&target).unwrap(), (512, 341));
+        assert_eq!(image::image_dimensions(&target).unwrap(), (500, 333));
         drop(batch);
         assert!(!target.exists());
         assert!(selected.exists());

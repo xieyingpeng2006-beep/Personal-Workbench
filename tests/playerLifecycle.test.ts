@@ -180,7 +180,6 @@ it("HMR preserves each source queue and index while releasing the old Audio and 
   const old = (await import("../src/lib/player")).player;
   await old.setQueue([song("a"), song("b")], 1);
   old.addToQueue({ ...song("local"), source: "local", localUrl: "blob:local" });
-  old.addToQueue({ ...song("kugou"), source: "kugou" });
   old.toggle();
   const audio = old.audio as unknown as AudioStub;
   // Exercise the real dispose-then-import handoff, including late old disposal.
@@ -191,7 +190,6 @@ it("HMR preserves each source queue and index while releasing the old Audio and 
   const fresh = (await import("../src/lib/player")).player;
   expect(fresh.queueFor("netease").map(s => s.id)).toEqual(["a", "b"]);
   expect(fresh.queueFor("local").map(s => s.id)).toEqual(["local"]);
-  expect(fresh.queueFor("kugou").map(s => s.id)).toEqual(["kugou"]);
   expect(fresh.index).toBe(1); expect(fresh.queueSource).toBe("netease");
   expect(fresh.audio.paused).toBe(true); expect(fresh.audio.src).toBe("");
   expect((fresh.audio as unknown as AudioStub).play).not.toHaveBeenCalled();

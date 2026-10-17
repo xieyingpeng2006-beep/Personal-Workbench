@@ -1,12 +1,9 @@
 pub(crate) mod account;
 mod failure;
 mod http;
-mod kugou;
 pub mod media_session;
 mod netease;
-mod qqmusic;
-/* 官方音乐通道：网易云 / 酷狗 / QQ音乐。凭证及媒体真实地址保留在 Rust，
-前端通过可撤销的 loopback 媒体会话播放；本地曲库仍走独立 asset 协议。 */
+/* 网易云官方免费通道；本地曲库通过受控 asset 播放。 */
 
 use serde::Serialize;
 
@@ -19,10 +16,10 @@ pub struct MusicItem {
     pub album: String,
     pub pic: String,
     pub duration_ms: i64,
-    pub fee: i64, // 网易云：1=VIP；酷狗固定 -1
+    pub fee: i64, // 网易云：1=VIP
 }
 
-/* ---- cookie 分平台持久化（music.cookie 为 JSON {netease,kugou,qqmusic}，兼容旧单值） ---- */
+/* ---- 网易云账号本地持久化 ---- */
 
 #[tauri::command]
 pub async fn set_music_cookie(
@@ -45,8 +42,6 @@ async fn music_search_impl(
 ) -> Result<Vec<MusicItem>, String> {
     match source.as_str() {
         "netease" => netease::netease_search(&app, &keyword).await,
-        "kugou" => kugou::kugou_search(&keyword).await,
-        "qqmusic" => qqmusic::search(&app, &keyword).await,
         _ => Err("未知音源".into()),
     }
 }
@@ -69,6 +64,12 @@ pub async fn music_search(
         .await
 }
 
+#[derive(Serialize)]
+pub struct PlaybackReply {
+    pub audio_url_present: bool,
+    pub url: Option<String>,
+}
+
 #[tauri::command]
 pub async fn music_play_url(
     window: tauri::Window,
@@ -77,7 +78,7 @@ pub async fn music_play_url(
     source: String,
     id: String,
     media_session_id: Option<String>,
-) -> Result<String, String> {
+) -> Result<PlaybackReply, String> {
     use tauri::Manager;
     let app = window.app_handle().clone();
     let session_id = media_session_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -90,9 +91,19 @@ pub async fn music_play_url(
             .await
             .map_err(|_| "[NETWORK_TIMEOUT] 官方音频解析超时，请稍后重试".to_string())?
             .map_err(failure::public)?;
-            media_session::open(&app, window.label(), &session_id, &source, url)
+            let Some(url) = url else {
+                return Ok(PlaybackReply {
+                    audio_url_present: false,
+                    url: None,
+                });
+            };
+            let url = media_session::open(&app, window.label(), &session_id, &source, url)
                 .await
-                .map_err(failure::public)
+                .map_err(failure::public)?;
+            Ok(PlaybackReply {
+                audio_url_present: true,
+                url: Some(url),
+            })
         })
         .await
 }
@@ -120,7 +131,6 @@ mod tests {
     use super::*;
     use account::parse_cookie_map;
     use http::mclient;
-    use kugou::{resolve_kugou_with, KUGOU_INTERFACE_TIMEOUT, KUGOU_TOTAL_BUDGET};
     use std::time::Duration;
     #[test]
     fn music_client_and_connections_are_reused() {
@@ -185,58 +195,6 @@ mod tests {
     }
 
     #[test]
-    fn kugou_budget_bounds_all_attempts_and_drops_timed_out_work() {
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering},
-            Arc,
-        };
-        struct Work(Arc<AtomicUsize>);
-        impl Drop for Work {
-            fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
-            }
-        }
-        tauri::async_runtime::block_on(async {
-            let dropped = Arc::new(AtomicUsize::new(0));
-            let started = std::time::Instant::now();
-            let result =
-                resolve_kugou_with(Duration::from_millis(90), Duration::from_millis(60), |_| {
-                    let work = Work(dropped.clone());
-                    async move {
-                        let _work = work;
-                        futures_util::future::pending::<Result<String, String>>().await
-                    }
-                })
-                .await;
-            assert!(result.is_err());
-            // Scheduler delays may consume the remaining budget after attempt 1.
-            // No third attempt may start, and all started work must be dropped.
-            assert!((1..=2).contains(&dropped.load(Ordering::SeqCst)));
-            assert!(started.elapsed() < Duration::from_secs(1));
-        });
-    }
-
-    #[test]
-    fn kugou_falls_through_failure_and_stops_at_first_success() {
-        tauri::async_runtime::block_on(async {
-            let mut attempts = Vec::new();
-            let result = resolve_kugou_with(KUGOU_TOTAL_BUDGET, KUGOU_INTERFACE_TIMEOUT, |index| {
-                attempts.push(index);
-                async move {
-                    if index == 0 {
-                        Err("failed".into())
-                    } else {
-                        Ok("https://audio.test/song".into())
-                    }
-                }
-            })
-            .await
-            .unwrap();
-            assert_eq!(result, "https://audio.test/song");
-            assert_eq!(attempts, vec![0, 1]);
-        });
-    }
-    #[test]
     fn corrupt_cookie_config_is_not_silently_replaced() {
         assert!(parse_cookie_map("{broken").is_err());
         assert!(parse_cookie_map("[]").is_err());
@@ -285,11 +243,9 @@ async fn music_play_url_impl(
     app: tauri::AppHandle,
     source: String,
     id: String,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     match source.as_str() {
         "netease" => netease::netease_play_url(&app, &id).await,
-        "kugou" => kugou::kugou_play_url(&app, &id).await,
-        "qqmusic" => qqmusic::play_url(&app, &id).await,
         _ => Err("未知音源".into()),
     }
 }
@@ -301,8 +257,6 @@ async fn music_lyric_impl(
 ) -> Result<String, String> {
     match source.as_str() {
         "netease" => netease::netease_lyric(&app, &id).await,
-        "qqmusic" => qqmusic::lyric(&app, &id).await,
-        "kugou" => kugou::lyric(&id).await,
         _ => Ok(String::new()),
     }
 }

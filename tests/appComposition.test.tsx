@@ -96,7 +96,7 @@ it.each([false,true])("account errors reach the App Toast above the portalled pl
   const { default: App } = await import("../src/App");
   const { rerender }=render(<App />); await act(async()=>{});
   fireEvent.click(screen.getByText("音乐播放器")); fireEvent.click(screen.getByText("打开播放器"));
-  fireEvent.click(screen.getByTitle("账号登录（网易云解锁 VIP / 酷狗提升直链成功率）"));
+  fireEvent.click(screen.getByTitle("网易云账号配置"));
   const input=screen.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值") as HTMLInputElement;
   fireEvent.change(input,{target:{value:"123456"}});
   vi.mocked(invoke).mockRejectedValueOnce("[auth_required] Cookie 无效，请检查账号凭证");

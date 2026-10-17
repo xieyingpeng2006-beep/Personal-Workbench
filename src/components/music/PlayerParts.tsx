@@ -1,3 +1,4 @@
+import { NETEASE_UNAVAILABLE_MESSAGE } from "../../lib/music/errors";
 import { TrackArtwork } from "./TrackArtwork";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { player, parseLrc, fmtTime } from "../../lib/player";
@@ -157,11 +158,11 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
 
   return (
           <div className={"mp-lyric-panel" + (full ? " mp-lyric-panel-full" : "")}>
-          {song && song.source !== "lx" && !song.localUrl && <div className="mp-lyric-actions"><button disabled={loading} aria-busy={loading}
+          {song && !song.localUrl && <div className="mp-lyric-actions"><button disabled={loading} aria-busy={loading}
             onClick={() => { void player.refreshLyrics(true); }}>{loading ? "匹配歌词中…" : "重新加载歌词"}</button>
             <button disabled={!isDbReady()} onClick={() => setTools(true)}>匹配 / 导入歌词</button></div>}
           {notice && <div className="mp-lyric-hint" role="status">{notice}</div>}
-          {tools && song && song.source !== "lx" && <LyricTools key={identity} song={song} onClose={() => setTools(false)} />}
+          {tools && song && <LyricTools key={identity} song={song} onClose={() => setTools(false)} />}
           {preview !== null && lines[preview] && <div className="mp-lyric-preview-time" role="status" aria-label="拖动歌词时间预览">{fmtTime(lines[preview].time)}</div>}
           <div className={"mp-lyric" + (full ? " mp-lyric-full" : "") + (preview !== null ? " dragging" : "")} ref={lyricBox} onWheel={holdScroll}
             onPointerDown={event => {
@@ -207,7 +208,7 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const playing = usePlayerValue(() => player.playing);
   const p = { playing };
-  const sourceLabel = song?.source === "lx" ? "插件 · LX" : song?.source === "local" ? "本地" : song?.source === "kugou" ? "在线 · 酷狗" : song?.source === "qqmusic" ? "在线 · QQ音乐" : "在线 · 网易云";
+  const sourceLabel = song?.source === "local" ? "本地" : "在线 · 网易云";
   return <>
       {full ? (
         <div className="mp-full">
@@ -239,14 +240,14 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
 export const MusicError = memo(function MusicError() {
   const error = usePlayerValue(() => player.error);
   const coverError = usePlayerValue(() => player.coverError);
-  return <>{error && <div className="mp-error">⚠ {error}</div>}{coverError && <div className="mp-lyric-hint">{coverError}</div>}</>;
+  return <>{error && <div role={error === NETEASE_UNAVAILABLE_MESSAGE ? "status" : "alert"} className={error === NETEASE_UNAVAILABLE_MESSAGE ? "mp-lyric-hint" : "mp-error"}>{error === NETEASE_UNAVAILABLE_MESSAGE ? error : `⚠ ${error}`}</div>}{coverError && <div className="mp-lyric-hint">{coverError}</div>}</>;
 });
 
 export const MusicQueue = memo(function MusicQueue({ open, onClose, source, embedded = false }: { open: boolean; onClose: () => void; source?: SourceId; embedded?: boolean }) {
   const queue = usePlayerValue(() => source ? player.queueFor(source) : player.queue);
   const index = usePlayerValue(() => source ? player.playingIndexFor(source) : player.index);
   const selected = source ?? player.queueSource;
-  const label = selected === "lx" ? "插件 · LX" : selected === "local" ? "本地" : selected === "netease" ? "在线 · 网易云" : selected === "qqmusic" ? "在线 · QQ音乐" : "在线 · 酷狗";
+  const label = selected === "local" ? "本地" : "在线 · 网易云";
   const p = { queue, index };
   return <>
       {open && (

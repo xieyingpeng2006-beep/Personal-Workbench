@@ -8,7 +8,7 @@ class AudioStub extends EventTarget {
   play=vi.fn(async()=>{this.paused=false;}); pause(){this.paused=true;}
   removeAttribute(name:string){if(name==="src")this.src="";} load(){this.currentTime=0;this.ended=false;}
 }
-const song=(id:string,source="qqmusic"):Song=>({id,source,name:id,artist:"test",album:"",pic:"",durationMs:120000});
+const song=(id:string,source="netease"):Song=>({id,source,name:id,artist:"test",album:"",pic:"",durationMs:120000});
 beforeEach(()=>{vi.resetModules();vi.resetAllMocks();vi.stubGlobal("Audio",AudioStub);
   vi.mocked(invoke).mockImplementation((command,args)=>Promise.resolve(command==="music_play_url" ? `http://127.0.0.1:32100/media/${args?.mediaSessionId}` : command==="music_account_status" ? {status:"unconfigured"} : ""));
 });
@@ -38,7 +38,7 @@ it("an online credential commit cannot cancel a local resolve or erase local lyr
   vi.spyOn(adapter,"resolvePlayback").mockImplementation(async track=>{await gate;return {requestedRef:track.ref,resolvedTrack:track,url:"blob:local"};});
   vi.spyOn(adapter,"lyrics").mockResolvedValue({status:"available",lrc:"[00:00]本地歌词"});
   const pending=player.setQueue([song("local","local")],0);
-  await musicService.saveAccount("qqmusic","test-only-cookie"); finish();await pending;
+  await musicService.saveAccount("netease","test-only-cookie"); finish();await pending;
   for(let i=0;i<10;i++)await Promise.resolve();
   expect(player.audio.src).toBe("blob:local");expect(player.error).toBe("");expect(player.lyrics).toContain("本地歌词");
   expect(vi.mocked(invoke).mock.calls.some(([name])=>name==="music_play_url")).toBe(false);
@@ -73,19 +73,8 @@ it("a successful account commit cannot coalesce a new resolve with the old crede
   vi.mocked(invoke).mockImplementation(command=>command==="music_play_url" ? (++calls===1 ? oldUrl : Promise.resolve("https://fixture.invalid/new")) : Promise.resolve());
   const old=musicService.resolvePlayback(track,ctx);
   const rejected=expect(old).rejects.toThrow();
-  await musicService.saveAccount("qqmusic","test-only");
+  await musicService.saveAccount("netease","test-only");
   const fresh=await musicService.resolvePlayback(track,ctx);
   expect(fresh.url).toBe("https://fixture.invalid/new");expect(calls).toBe(2);
   finish("https://fixture.invalid/old");await rejected;
-});
-
-it("QQ account input remains isolated and keeps failed full Cookie for retry",async()=>{
-  const {MusicPlayer}=await import("../src/components/MusicPlayer"); render(<MusicPlayer open onClose={()=>{}}/>);
-  await act(async()=>{});fireEvent.click(screen.getByText("账号"));
-  const input=screen.getByPlaceholderText("QQ音乐完整 Cookie（uin / qqmusic_key）") as HTMLInputElement;
-  expect(input.type).toBe("password");fireEvent.change(input,{target:{value:"uin=123; qqmusic_key=test-only"}});
-  vi.mocked(invoke).mockImplementation(command=>command==="set_music_cookie"?Promise.reject("[NOT_LOGGED_IN] 凭证过期"):Promise.resolve(false));
-  await act(async()=>{fireEvent.click(screen.getAllByText("保存")[2]);});
-  expect(input.value).toBe("uin=123; qqmusic_key=test-only");expect(screen.getByRole("alert").textContent).toContain("凭证过期");
-  expect((screen.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值") as HTMLInputElement).value).toBe("");
 });

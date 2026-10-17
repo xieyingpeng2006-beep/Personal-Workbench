@@ -17,6 +17,8 @@ export interface ImportResult {
   root_id: string; track_count: number; persisted: true;
   added_count: number; updated_count: number; duplicate_count: number;
   cover_warning_count?: number;
+  warnings?: string[];
+  skipped_count?: number;
 }
 
 export const libraryInvoke = <T>(command: string, args: Record<string, unknown> = {}) =>

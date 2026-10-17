@@ -45,6 +45,8 @@ pub struct ImportResult {
     pub updated_count: usize,
     pub duplicate_count: usize,
     pub cover_warning_count: usize,
+    pub warnings: Vec<String>,
+    pub skipped_count: usize,
 }
 
 #[derive(Default)]
@@ -230,6 +232,13 @@ pub async fn import(
                 added_count: counts.added,
                 updated_count: counts.updated,
                 duplicate_count: counts.duplicate,
+                warnings: if preview.progress.encrypted_skipped > 0 {
+                    vec![super::scan::ENCRYPTED_MESSAGE.into()]
+                } else {
+                    vec![]
+                },
+                skipped_count: preview.progress.encrypted_skipped
+                    + preview.progress.unsupported_skipped,
                 cover_warning_count: preview
                     .candidates
                     .iter()
@@ -256,9 +265,13 @@ async fn merge(
 ) -> Result<(String, ImportCounts), String> {
     let mut counts = ImportCounts::default();
     let mut fingerprints = super::dedup::Index::load(transaction, preview).await?;
-    let root_id: (String,) = sqlx::query_as("INSERT INTO music_library_root (id,canonical_path,path_key,recursive,enabled,created_at,last_scan_at) VALUES (?,?,?,?,1,?,?) ON CONFLICT(path_key) DO UPDATE SET canonical_path=excluded.canonical_path,recursive=excluded.recursive,enabled=1,last_scan_at=excluded.last_scan_at RETURNING id")
+    let root_id: (String,) = if preview.path_key.is_empty() {
+        (String::new(),)
+    } else {
+        sqlx::query_as("INSERT INTO music_library_root (id,canonical_path,path_key,recursive,enabled,created_at,last_scan_at) VALUES (?,?,?,?,1,?,?) ON CONFLICT(path_key) DO UPDATE SET canonical_path=excluded.canonical_path,recursive=excluded.recursive,enabled=1,last_scan_at=excluded.last_scan_at RETURNING id")
         .bind(uuid::Uuid::new_v4().to_string()).bind(&preview.canonical_path).bind(&preview.path_key)
-        .bind(preview.recursive).bind(stamp).bind(stamp).fetch_one(&mut **transaction).await.map_err(storage)?;
+        .bind(preview.recursive).bind(stamp).bind(stamp).fetch_one(&mut **transaction).await.map_err(storage)?
+    };
     // Retain missing members so the directory still explains their origin.
     // Existing but no-longer-included files lose membership, not their index.
     let old: Vec<(String, String)> = sqlx::query_as("SELECT t.id,t.canonical_path FROM music_local_track t JOIN music_library_membership m ON m.track_id=t.id WHERE m.root_id=?")
@@ -302,8 +315,10 @@ async fn merge(
         if existing.is_none() {
             fingerprints.insert(candidate);
         }
-        sqlx::query("INSERT INTO music_library_membership (root_id,track_id) VALUES (?,?) ON CONFLICT DO NOTHING")
+        if !root_id.0.is_empty() {
+            sqlx::query("INSERT INTO music_library_membership (root_id,track_id) VALUES (?,?) ON CONFLICT DO NOTHING")
             .bind(&root_id.0).bind(id.0).execute(&mut **transaction).await.map_err(storage)?;
+        }
         after_write(index + 1)?;
     }
     let included: std::collections::HashSet<_> = preview

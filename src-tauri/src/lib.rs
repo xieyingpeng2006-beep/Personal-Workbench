@@ -8,9 +8,6 @@ mod lyrics;
 mod migrations;
 mod motion_photo;
 mod music;
-// Public host API for real-process integration tests; never includes engine.rs.
-#[path = "music/lx_source/mod.rs"]
-pub mod lx_source;
 mod persistence;
 mod playlists;
 mod requests;
@@ -40,22 +37,11 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 use tauri::Manager;
                 window
-                    .state::<lx_source::importer::Imports>()
-                    .release_owner(window.label());
-                window
                     .state::<music::media_session::MediaSessions>()
                     .release_owner(window.label());
-                #[cfg(windows)]
-                window
-                    .state::<lx_source::supervisor::Supervisor>()
-                    .cancel_owner(Some(window.label()));
             }
         })
         .manage(requests::Requests::default())
-        .manage(lx_source::RegistryLock::default())
-        .manage(lx_source::commands::RuntimeState::default())
-        .manage(lx_source::importer::Imports::default())
-        .manage(lx_source::supervisor::Supervisor::default())
         .manage(music::media_session::MediaSessions::default())
         .manage(music::account::AccountTasks::default())
         .manage(library::ScanTasks::default())
@@ -82,14 +68,6 @@ pub fn run() {
             system_integration::system_player_disconnect,
             system_integration::system_media_metadata,
             requests::cancel_request,
-            lx_source::commands::lx_import_source,
-            lx_source::commands::lx_list_sources,
-            lx_source::importer::lx_pick_source_file,
-            lx_source::commands::lx_set_source_status,
-            lx_source::commands::lx_set_source_domains,
-            lx_source::commands::lx_remove_source,
-            lx_source::commands::lx_search,
-            lx_source::commands::lx_get_play_url,
             persistence::execute_transaction,
             playlists::playlist_list,
             playlists::playlist_items,
@@ -111,6 +89,8 @@ pub fn run() {
             library::library_pick_folder,
             library::library_list,
             library::library_import_folder,
+            library::library_import_files,
+            library::library_pick_files,
             library::library_remove_track,
             library::library_reveal_track,
             library::library_update_metadata,
@@ -149,10 +129,6 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                use tauri::Manager;
-                #[cfg(windows)]
-                app.state::<lx_source::supervisor::Supervisor>()
-                    .cancel_owner(None);
                 system_integration::shutdown(app);
             }
         });

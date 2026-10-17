@@ -19,6 +19,7 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<LibraryTrack | null>(null);
   const [duplicates, setDuplicates] = useState(0);
+  const [notice, setNotice] = useState("");
   const mounted = useRef(false), operation = useRef(false), readGeneration = useRef(0);
   const job = useRef<string | null>(null);
   const showError = (message: string) => { if (mounted.current) { setError(message); showToast?.(message); } };
@@ -45,19 +46,22 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
   useEffect(() => { if (!active) { setEditing(null); setDuplicates(0); } }, [active]);
   useEffect(() => { setPage(0); }, [query]);
 
-  const importFolder = async (root?: LibraryRoot) => {
+  const importFolder = async (root?: LibraryRoot, files?: string[]) => {
     if (operation.current) return;
-    operation.current = true; setBusy(true); setError(""); setProgress(null);
+    operation.current = true; setBusy(true); setError(""); setNotice(""); setProgress(null);
     let unlisten: UnlistenFn | undefined;
     try {
-      const path = root?.canonical_path ?? await libraryInvoke<string | null>("library_pick_folder");
-      if (!path || !mounted.current) return;
+      const paths = files ? (files.length ? files : await libraryInvoke<string[] | null>("library_pick_files")) : null;
+      const path = files ? null : root?.canonical_path ?? await libraryInvoke<string | null>("library_pick_folder");
+      if ((!path && !paths?.length) || !mounted.current) return;
       const requestId = crypto.randomUUID(); job.current = requestId;
       unlisten = await listen<ImportProgress>("library_import_progress", event => {
         if (mounted.current && job.current === event.payload.request_id) setProgress(event.payload);
       });
       if (!mounted.current) return;
-      const result = await libraryInvoke<ImportResult>("library_import_folder", { path, recursive: root?.recursive ?? recursive, requestId });
+      const result = paths
+        ? await libraryInvoke<ImportResult>("library_import_files", { paths, requestId })
+        : await libraryInvoke<ImportResult>("library_import_folder", { path, recursive: root?.recursive ?? recursive, requestId });
       if (!result?.persisted) throw new Error("后端未确认导入提交");
       // A successful disk commit must refresh the persistent player's lyrics,
       // even if this panel has since closed. Failure/cancellation never does.
@@ -70,7 +74,9 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
         if (!mounted.current) return;
         const summary = result.added_count === undefined ? `${result.track_count} 首`
           : `新增 ${result.added_count} 首，更新 ${result.updated_count} 首，跳过重复 ${result.duplicate_count} 首`;
-        showToast?.(`导入完成：${summary}${refreshed ? "" : "，列表刷新失败，请重试"}`);
+        const message = `导入完成：${summary}${result.skipped_count ? `，跳过 ${result.skipped_count} 个不支持的文件` : ""}${refreshed ? "" : "，列表刷新失败，请重试"}`;
+        setNotice([message, ...(result.warnings ?? [])].join("\n"));
+        showToast?.(result.warnings?.length ? result.warnings.join("\n") : message);
         if (result.cover_warning_count) setError(`${result.cover_warning_count} 张封面无法使用，已尝试其他封面或使用默认黑胶；音乐导入成功。`);
         if (result.duplicate_count > 0) setDuplicates(result.duplicate_count);
       }
@@ -81,6 +87,20 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
       if (mounted.current) { setBusy(false); setProgress(null); }
     }
   };
+  const importRef = useRef(importFolder); importRef.current = importFolder;
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    let disposed = false, unlisten: UnlistenFn | undefined;
+    void import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
+      const stop = await getCurrentWebview().onDragDropEvent(event => {
+        if (event.payload.type !== "drop" || !mounted.current) return;
+        if (operation.current) { showToast?.("正在导入，请完成后再拖入歌曲"); return; }
+        if (event.payload.paths.length) void importRef.current(undefined, event.payload.paths);
+      });
+      if (disposed) stop(); else unlisten = stop;
+    }).catch(() => { if (!disposed) showToast?.("拖拽导入暂不可用，请点击“导入歌曲”"); });
+    return () => { disposed = true; unlisten?.(); };
+  }, [showToast]);
   const remove = async (kind: "track" | "root", id: string) => {
     if (operation.current) return;
     operation.current = true; setBusy(true); setError("");
@@ -134,6 +154,7 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
   return <section className="mp-library" aria-label="本地曲库管理">
     <div className="mp-library-actions">
       <strong>本地曲库 · {snapshot.tracks.length} 首</strong>
+      <button disabled={busy} onClick={() => void importFolder(undefined, [])}>导入歌曲</button>
       <button disabled={busy} onClick={() => void importFolder()}>导入文件夹</button>
       <label><input type="checkbox" checked={recursive} disabled={busy} onChange={event => setRecursive(event.target.checked)} />包含子目录</label>
       <button disabled={busy || loading} onClick={() => void refresh()}>刷新</button>
@@ -141,13 +162,15 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
       <input aria-label="搜索本地曲库" placeholder="搜索本地曲库" value={query} onChange={event => setQuery(event.target.value)} />
     </div>
     {error && <div className="mp-error" role="alert">{error}</div>}
+    {notice && <p className="mp-lyric-hint" role="status" style={{ whiteSpace: "pre-line" }}>{notice}</p>}
+    <p className="mp-lyric-hint">可多选歌曲，或从资源管理器拖入窗口。MP3 / FLAC / OGG 原文件直接播放。</p>
     {busy && <div role="status">{progress ? `${progress.phase === "scanning" ? "扫描文件" : progress.phase === "metadata" ? "读取标签" : "合并曲库"}：${progress.completed}${progress.total ? ` / ${progress.total}` : ""}` : "准备导入…"}</div>}
     <div className="mp-library-roots">{snapshot.roots.map(root => <div className="mp-library-root" key={root.id}>
       <span title={root.canonical_path}>{root.canonical_path}（{root.track_count} 首）</span>
       <button disabled={busy} onClick={() => void importFolder(root)}>重新扫描</button>
       <button disabled={busy} onClick={() => void remove("root", root.id)}>移除目录</button>
     </div>)}</div>
-    <div className="mp-library-tracks">{tracks.map(track => <div className="mp-library-track" key={track.id} onContextMenu={event=>requestAddToPlaylist(event,toSong(libraryTrack(track)))} onDoubleClick={() => play(track.id)}>
+    <div className="mp-library-tracks">{tracks.map(track => <div className="mp-library-track" key={track.id} onContextMenu={event=>requestAddToPlaylist(event,toSong(libraryTrack(track)), () => { void remove("track", track.id); })} onDoubleClick={() => play(track.id)}>
       <button className="mp-library-title" disabled={track.availability !== "available"} onClick={() => play(track.id)} title={track.canonical_path}><TrackArtwork song={toSong(libraryTrack(track))} revision={track.cover_key ?? ""} /><span>{track.title}</span></button>
       <span>{track.artists.join(" / ") || "未知作者"}</span>
       <span>{track.duration_ms === null ? "—" : fmtTime(track.duration_ms / 1000)}</span>
@@ -158,7 +181,7 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
         <button disabled={busy} onClick={() => void remove("track", track.id)} aria-label={`从曲库移除${track.title}`}>移除曲目</button>
       </div>
     </div>)}</div>
-    {!loading && !snapshot.tracks.length && <div className="mp-lyric-empty">导入音乐文件夹后，重启仍可使用曲库。</div>}
+    {!loading && !snapshot.tracks.length && <div className="mp-lyric-empty">导入歌曲或音乐文件夹后，重启仍可使用曲库。</div>}
     {loading && <div role="status">正在读取曲库…</div>}
     {pages > 1 && <div className="mp-library-actions"><button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pages}</span><button disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>下一页</button></div>}
     {editing && <LibraryMetadataEditor key={editing.id} track={editing} onSave={metadata => saveMetadata(editing.id, metadata)} onClose={() => setEditing(null)} />}

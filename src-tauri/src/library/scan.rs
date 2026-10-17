@@ -31,6 +31,8 @@ pub struct ScanProgress {
     pub files_visited: usize,
     pub audio_candidates: usize,
     pub symlinks_skipped: usize,
+    pub encrypted_skipped: usize,
+    pub unsupported_skipped: usize,
 }
 
 #[derive(Clone, Serialize)]
@@ -102,6 +104,91 @@ pub(super) fn audio_extension(path: &Path) -> bool {
                 .iter()
                 .any(|supported| value.eq_ignore_ascii_case(supported))
         })
+}
+
+pub const ENCRYPTED_MESSAGE: &str =
+    "检测到加密格式文件，请使用第三方工具解密为 MP3/FLAC 后再导入，或前往官方客户端播放。";
+
+fn encrypted_extension(path: &Path) -> bool {
+    path.extension().and_then(|s| s.to_str()).is_some_and(|s| {
+        [
+            "ncm", "mflac", "mflac0", "mgg", "mgg0", "qmc0", "qmc3", "qmcflac", "qmcogg", "kgm",
+            "kgma", "vpr", "kwm",
+        ]
+        .iter()
+        .any(|ext| s.eq_ignore_ascii_case(ext))
+    })
+}
+
+/// Explicit files only: no directory traversal or directory membership changes.
+pub fn scan_files(paths: &[String], cancelled: &AtomicBool) -> Result<ScanPreview, String> {
+    if paths.is_empty() || paths.len() > 5000 {
+        return Err("[unsupported] 每次请选择 1–5000 个音乐文件".into());
+    }
+    let mut preview = ScanPreview {
+        canonical_path: String::new(),
+        path_key: String::new(),
+        recursive: false,
+        candidates: Vec::new(),
+        progress: ScanProgress::default(),
+        persisted: false,
+    };
+    let mut seen = HashSet::new();
+    let mut lyrics = std::collections::HashMap::new();
+    for input in paths {
+        check_cancel(cancelled)?;
+        let path = Path::new(input);
+        // Reject encrypted formats before opening or probing their contents.
+        if encrypted_extension(path) {
+            preview.progress.encrypted_skipped += 1;
+            continue;
+        }
+        if !audio_extension(path) {
+            preview.progress.unsupported_skipped += 1;
+            continue;
+        }
+        if !path.is_absolute() {
+            return Err("[permission] 音频路径必须是绝对路径".into());
+        }
+        let metadata = fs::symlink_metadata(path).map_err(io_error)?;
+        if is_link(&metadata) || !metadata.is_file() {
+            return Err("[permission] 请选择普通音乐文件，不能是目录或链接".into());
+        }
+        let (path, key) = canonical(path)?;
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let parent = path.parent().ok_or("[permission] 音频目录无效")?;
+        if !lyrics.contains_key(parent) {
+            lyrics.insert(
+                parent.to_path_buf(),
+                super::lyrics::SiblingLyrics::read(parent)?,
+            );
+        }
+        let metadata = fs::metadata(&path).map_err(io_error)?;
+        preview.candidates.push(ScanCandidate {
+            canonical_path: path_text(&path)?,
+            path_key: key,
+            title: path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or("[unsupported] 音频文件名无效")?
+                .into(),
+            file_size: i64::try_from(metadata.len()).map_err(|_| "[storage] 音频过大")?,
+            mtime: modification_time(&metadata)?,
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+            lyric_path: lyrics[parent].find(&path)?,
+            cover_key: None,
+            cover_source: "none".into(),
+            cover_warning_count: 0,
+            metadata_pending: true,
+        });
+    }
+    preview.progress.audio_candidates = preview.candidates.len();
+    preview.progress.files_visited = paths.len();
+    Ok(preview)
 }
 
 pub(super) fn modification_time(metadata: &fs::Metadata) -> Result<i64, String> {
@@ -181,6 +268,9 @@ pub fn scan_folder(
                 }
             } else if kind.is_file() {
                 progress.files_visited += 1;
+                if encrypted_extension(&entry.path()) {
+                    progress.encrypted_skipped += 1;
+                }
                 if audio_extension(&entry.path()) {
                     let (path, key) = canonical(&entry.path())?;
                     if !path.starts_with(&root) {

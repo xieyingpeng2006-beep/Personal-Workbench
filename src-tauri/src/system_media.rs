@@ -15,7 +15,7 @@ pub struct Metadata {
 }
 impl Metadata {
     pub fn validate(&self) -> Result<(), String> {
-        if !["local", "netease", "kugou", "qqmusic", "lx"].contains(&self.source.as_str())
+        if !["local", "netease"].contains(&self.source.as_str())
             || self.id.is_empty()
             || self.id.len() > 512
             || [&self.title, &self.artist, &self.album]
@@ -36,10 +36,7 @@ impl Metadata {
 pub fn online_url(value: &str) -> Result<reqwest::Url, String> {
     let mut url = reqwest::Url::parse(value).map_err(|_| "无效的在线封面地址")?;
     let host = url.host_str().ok_or("在线封面缺少域名")?;
-    if !(host.ends_with(".music.126.net")
-        || host == "music.126.net"
-        || host.ends_with(".kugou.com")
-        || host == "y.gtimg.cn")
+    if !(host.ends_with(".music.126.net") || host == "music.126.net")
         || !["http", "https"].contains(&url.scheme())
         || !url.username().is_empty()
         || url.password().is_some()
@@ -304,10 +301,8 @@ mod tests {
             cover_url: None,
         };
         assert!(metadata.validate().is_ok());
-        for source in ["qqmusic", "lx"] {
-            metadata.source = source.into();
-            assert!(metadata.validate().is_ok());
-        }
+        metadata.source = "netease".into();
+        assert!(metadata.validate().is_ok());
         metadata.source = "file".into();
         assert!(metadata.validate().is_err());
         metadata.source = "local".into();

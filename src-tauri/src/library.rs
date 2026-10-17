@@ -4,6 +4,8 @@ pub(crate) mod covers;
 mod dedup;
 #[cfg(test)]
 mod experience_tests;
+#[cfg(test)]
+mod file_import_tests;
 mod lyrics;
 mod metadata;
 mod scan;
@@ -265,6 +267,82 @@ pub async fn library_import_folder(
     recursive: bool,
     request_id: String,
 ) -> Result<store::ImportResult, String> {
+    import_selected(
+        window,
+        databases,
+        tasks,
+        state,
+        ImportSelection::Folder(path, recursive),
+        request_id,
+    )
+    .await
+}
+
+enum ImportSelection {
+    Folder(String, bool),
+    Files(Vec<String>),
+}
+
+#[tauri::command]
+pub async fn library_pick_files(app: tauri::AppHandle) -> Result<Option<Vec<String>>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("导入歌曲（支持多选）")
+            .add_filter(
+                "音频文件",
+                &[
+                    "mp3", "flac", "ogg", "wav", "m4a", "aac", "opus", "ncm", "mflac", "qmcflac",
+                    "kgm",
+                ],
+            )
+            .blocking_pick_files()
+            .map(|files| {
+                files
+                    .into_iter()
+                    .map(|file| {
+                        let path = file.into_path().map_err(|_| "[unsupported] 文件地址无效")?;
+                        path.to_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| "[unsupported] 文件路径无效".to_string())
+                    })
+                    .collect()
+            })
+            .transpose()
+    })
+    .await
+    .map_err(store::storage)?
+}
+
+#[tauri::command]
+pub async fn library_import_files(
+    window: tauri::Window,
+    databases: tauri::State<'_, DbInstances>,
+    tasks: tauri::State<'_, ScanTasks>,
+    state: tauri::State<'_, LibraryState>,
+    paths: Vec<String>,
+    request_id: String,
+) -> Result<store::ImportResult, String> {
+    import_selected(
+        window,
+        databases,
+        tasks,
+        state,
+        ImportSelection::Files(paths),
+        request_id,
+    )
+    .await
+}
+
+async fn import_selected(
+    window: tauri::Window,
+    databases: tauri::State<'_, DbInstances>,
+    tasks: tauri::State<'_, ScanTasks>,
+    state: tauri::State<'_, LibraryState>,
+    selection: ImportSelection,
+    request_id: String,
+) -> Result<store::ImportResult, String> {
     let app = window.app_handle().clone();
     let pool = database_pool(&databases).await?;
     let registration = tasks.begin(window.label(), &request_id)?;
@@ -272,25 +350,30 @@ pub async fn library_import_folder(
     let scan_id = request_id.clone();
     let (registration, preview) = tauri::async_runtime::spawn_blocking(move || {
         let result = (|| {
-            let mut preview = scan::scan_folder(
-                std::path::Path::new(&path),
-                recursive,
-                registration.cancelled(),
-                scan::ScanLimits::default(),
-                |progress| {
-                    scan_window
-                        .emit(
-                            "library_import_progress",
-                            ImportProgress {
-                                request_id: &scan_id,
-                                phase: "scanning",
-                                completed: progress.files_visited,
-                                total: 0,
-                            },
-                        )
-                        .map_err(|_| "[service] 无法发送导入进度".to_string())
-                },
-            )?;
+            let mut preview = match selection {
+                ImportSelection::Files(paths) => {
+                    scan::scan_files(&paths, registration.cancelled())?
+                }
+                ImportSelection::Folder(path, recursive) => scan::scan_folder(
+                    std::path::Path::new(&path),
+                    recursive,
+                    registration.cancelled(),
+                    scan::ScanLimits::default(),
+                    |progress| {
+                        scan_window
+                            .emit(
+                                "library_import_progress",
+                                ImportProgress {
+                                    request_id: &scan_id,
+                                    phase: "scanning",
+                                    completed: progress.files_visited,
+                                    total: 0,
+                                },
+                            )
+                            .map_err(|_| "[service] 无法发送导入进度".to_string())
+                    },
+                )?,
+            };
             let total = preview.candidates.len();
             metadata::enrich(&mut preview, registration.cancelled(), |completed| {
                 scan_window

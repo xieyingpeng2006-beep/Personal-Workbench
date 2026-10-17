@@ -1,5 +1,5 @@
 use super::*;
-use std::path::PathBuf;
+use std::{fs, path::PathBuf};
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
@@ -43,38 +43,73 @@ fn entry(id: &str) -> Entry {
 }
 
 #[test]
-fn qq_snapshot_keeps_identity_cover_and_separate_duplicates_and_export_fails_gracefully() {
+fn v17_upgrade_drops_plugin_registry_and_filters_legacy_rows_without_parsing_their_snapshots() {
     tauri::async_runtime::block_on(async {
-        let pool = pool().await;
-        let mut qq = entry("same");
-        qq.song.source = "qqmusic".into();
-        qq.song.pic = "https://y.gtimg.cn/music/photo_new/cover.jpg".into();
-        let result = commit(
-            &pool,
-            None,
-            Some("四源".into()),
-            vec![entry("same"), qq.clone(), qq.clone()],
-            0,
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        for migration in crate::migrations::migrations()
+            .into_iter()
+            .filter(|m| m.version < 17)
+        {
+            sqlx::raw_sql(migration.sql).execute(&pool).await.unwrap();
+        }
+        sqlx::raw_sql("INSERT INTO lx_sources(id,name) VALUES('old','legacy'); INSERT INTO lx_source_versions(id,source_id,file_hash,byte_length,allowed_domains) VALUES('v','old','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,'[]'); UPDATE lx_sources SET current_version='v',enabled=1;
+            INSERT INTO playlists VALUES('p','旧歌单',1,1);
+            INSERT INTO playlist_tracks(id,playlist_id,source,source_id,snapshot_json,position,added_at) VALUES('old','p','qqmusic','1','invalid retired snapshot',0,1);").execute(&pool).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        let migration = crate::migrations::migrations()
+            .into_iter()
+            .find(|m| m.version == 17)
+            .unwrap();
+        sqlx::raw_sql(migration.sql)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let tables: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('lx_sources','lx_source_versions')",
         )
+        .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!((result.added, result.duplicates), (2, 1));
-        let rows = items(&pool, &result.id).await.unwrap();
-        assert_eq!(rows[0].song.source, "netease");
-        assert_eq!(rows[1].song.source, "qqmusic");
-        assert_eq!(rows[1].song.pic, qq.song.pic);
-        assert!(rows.iter().all(|row| row.valid));
-        assert!(m3u::render(&[qq]).unwrap_err().starts_with("[unsupported]"));
-        for url in [
-            "https://y.gtimg.cn.evil.test/a",
-            "https://evil.gtimg.cn/a",
-            "https://y.gtimg.cn:99/a",
-            "https://user:pass@y.gtimg.cn/a",
-        ] {
-            assert!(artwork_url(url).is_none());
-        }
+        assert_eq!(tables, 0);
+        assert!(items(&pool, "p").await.unwrap().is_empty());
+        let summaries = list(&pool).await.unwrap();
+        assert_eq!(summaries[0].track_count, 0);
+        assert!(summaries[0].artwork.is_none());
+        let legacy: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM playlist_tracks")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(legacy, 1);
+        let added = commit(&pool, Some("p".into()), None, vec![entry("123")], 0)
+            .await
+            .unwrap();
+        assert_eq!(added.added, 1);
+        assert_eq!(items(&pool, "p").await.unwrap().len(), 1);
+        assert!(sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+            .is_empty());
+        pool.close().await;
     });
 }
+
+#[test]
+fn m3u_folder_picker_reports_audio_only_folder_and_accepts_one_playlist() {
+    let folder = Folder::new();
+    fs::write(folder.0.join("song.mp3"), "audio").unwrap();
+    assert_eq!(
+        m3u::import_path(&folder.0).unwrap_err(),
+        "[unavailable] 未找到 .m3u 文件，请检查文件夹"
+    );
+    let playlist = folder.0.join("list.M3U");
+    fs::write(&playlist, "#EXTM3U").unwrap();
+    assert_eq!(m3u::import_path(&folder.0).unwrap(), playlist);
+    fs::write(folder.0.join("other.m3u8"), "#EXTM3U").unwrap();
+    assert!(m3u::import_path(&folder.0).unwrap_err().contains("多个"));
+}
+
 #[test]
 fn public_artwork_survives_playlist_reopen_and_summary_uses_first_track() {
     tauri::async_runtime::block_on(async {
@@ -229,8 +264,8 @@ fn m3u_roundtrip_restores_stable_online_identity_and_order() {
         entry("123"),
         Entry {
             song: Song {
-                source: "kugou".into(),
-                id: "a".repeat(32),
+                source: "netease".into(),
+                id: "456".into(),
                 ..song("0")
             },
             path: None,
@@ -242,7 +277,7 @@ fn m3u_roundtrip_restores_stable_online_identity_and_order() {
     let (parsed, issues) = m3u::parse(&text, std::path::Path::new("."), &HashMap::new()).unwrap();
     assert!(issues.is_empty());
     assert_eq!(parsed[0].song.id, "123");
-    assert_eq!(parsed[1].song.source, "kugou");
+    assert_eq!(parsed[1].song.source, "netease");
     assert_eq!(parsed[0].song.artist, "歌手");
 }
 #[test]

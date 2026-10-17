@@ -1,3 +1,4 @@
+export const NETEASE_UNAVAILABLE_MESSAGE = "该歌曲为 VIP/暂无版权，建议前往官方客户端下载并解密后导入本地曲库。";
 import { RequestCancelled } from "../requests";
 export type MusicErrorKind = "unsupported" | "unavailable" | "timeout" | "auth_required" | "cancelled"
   | "network" | "service" | "invalid_response" | "file_missing" | "permission" | "storage" | "upstream_rejected"

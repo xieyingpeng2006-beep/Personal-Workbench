@@ -2,8 +2,6 @@ import type { AccountPlatform } from "../../hooks/useMusicAccounts";
 import type { AccountStatus } from "../../lib/music/types";
 const platforms = [
   { id: "netease", label: "网易云", placeholder: "网页版 Cookie 里的 MUSIC_U 值" },
-  { id: "kugou", label: "酷狗", placeholder: "酷狗网页版 Cookie（可选，提升直链成功率）" },
-  { id: "qqmusic", label: "QQ音乐", placeholder: "QQ音乐完整 Cookie（uin / qqmusic_key）" },
 ] as const;
 export function MusicAccounts(props: {
   statuses: Record<AccountPlatform, AccountStatus>; busy: AccountPlatform | null;

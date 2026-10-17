@@ -301,6 +301,16 @@ CREATE TABLE lx_source_versions (
 CREATE INDEX lx_versions_source ON lx_source_versions(source_id,created_at);
 "#;
 
+// V16 was never published. Keep all existing migration SQL/checksums intact.
+// Retired playlist/lyric records remain recoverable and are excluded by supported-source reads.
+const MIGRATION_V17: &str = r#"
+UPDATE lx_sources SET enabled=0, current_version=NULL;
+DELETE FROM lx_source_versions;
+DELETE FROM lx_sources;
+DROP TABLE lx_source_versions;
+DROP TABLE lx_sources;
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -393,11 +403,14 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             sql: MIGRATION_V15,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 17,
+            description: "p5_retire_online_plugins",
+            sql: MIGRATION_V17,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ]
 }
-
-#[cfg(test)]
-mod qqmusic_tests;
 
 #[cfg(test)]
 mod tests {

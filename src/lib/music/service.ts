@@ -3,9 +3,6 @@ import { assertCurrent } from "./context";
 import { trackKey } from "./bridge";
 import { MusicError } from "./errors";
 import { netease } from "./adapters/netease";
-import { kugou } from "./adapters/kugou";
-import { qqmusic } from "./adapters/qqmusic";
-import { lx } from "./adapters/lx";
 import { local } from "./adapters/local";
 import { LocalLyricCache } from "./lyricCache";
 import { isDbReady } from "../db";
@@ -13,10 +10,6 @@ import { lyricStore, type StoredLyrics } from "./lyricStore";
 import type { LyricResult, MusicSourceAdapter, PlaybackResource, RequestContext, SourceId, Track } from "./types";
 
 const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, "").trim();
-export function fallbackMatch(wanted: Track, candidate: Track): boolean {
-  return !!normalize(wanted.title) && normalize(wanted.title) === normalize(candidate.title)
-    && wanted.artists.some(a => candidate.artists.some(b => normalize(a) === normalize(b)));
-}
 const lyricArtists = (artists: string[]) => artists.flatMap(artist => artist.split(/[\/、,，;；&]/)).map(normalize).filter(Boolean);
 function lyricIdentity(track: Track) {
   const filename = !track.artists.length && /^(.*?)\s+-\s+(.+)$/.exec(track.title);
@@ -50,7 +43,7 @@ export class MusicService {
   private lyricLookup: RequestContext | null = null;
   private accountListeners = new Set<(source: SourceId) => void>();
   private accountEpochs = new Map<SourceId, number>();
-  constructor(adapters: MusicSourceAdapter[] = [netease, kugou, qqmusic, local, lx]) {
+  constructor(adapters: MusicSourceAdapter[] = [netease, local]) {
     this.sources = new Map(adapters.map(adapter => [adapter.id, adapter]));
   }
   adapter(id: SourceId) {
@@ -58,7 +51,7 @@ export class MusicService {
     if (!adapter) throw new MusicError("unsupported", "未知音源");
     return adapter;
   }
-  private version(source: SourceId) { return `${this.epoch}:${this.accountEpochs.get(source) ?? 0}:${source === "kugou" ? this.accountEpochs.get("netease") ?? 0 : 0}`; }
+  private version(source: SourceId) { return `${this.epoch}:${this.accountEpochs.get(source) ?? 0}`; }
   private async read<T>(ctx: RequestContext, task: () => Promise<T>, source: SourceId = "local"): Promise<T> {
     assertCurrent(ctx);
     const epoch = this.version(source);
@@ -84,7 +77,7 @@ export class MusicService {
     const current = () => { assertCurrent(ctx); if (epoch !== this.version(track.ref.source)) throw new RequestCancelled(); };
     return this.read(ctx, async () => {
       const target = options.target ?? track;
-      const persistent = isDbReady() && !target.sessionUrl && target.ref.source !== "lx";
+      const persistent = isDbReady() && !target.sessionUrl;
       const key = this.lyricCache.key(target);
       const stored: StoredLyrics | null = persistent ? await lyricStore.read(target, key, ctx) : null;
       current();
@@ -221,7 +214,7 @@ export class MusicService {
   invalidateUrls(source?: SourceId) {
     if (!source) { this.epoch++; this.urls.clear(); this.pending.clear(); return; }
     for (const [key, resource] of this.urls) if (resource.requestedRef.source === source || resource.resolvedTrack.ref.source === source) this.urls.delete(key);
-    for (const [key, pending] of this.pending) if (pending.source === source || (source === "netease" && pending.source === "kugou")) this.pending.delete(key);
+    for (const [key, pending] of this.pending) if (pending.source === source) this.pending.delete(key);
   }
   resolvePlayback(track: Track, ctx: RequestContext): Promise<PlaybackResource> {
     assertCurrent(ctx);
@@ -233,7 +226,7 @@ export class MusicService {
     const task = this.resolve(track, ctx, epoch).then(resource => {
       try { assertCurrent(ctx); if (epoch !== this.version(track.ref.source)) throw new RequestCancelled(); }
       catch (error) { resource.release?.(); throw error; }
-      if (track.ref.source !== "local" && track.ref.source !== "lx") {
+      if (track.ref.source !== "local") {
         resource = { ...resource, expiresAt: Date.now() + 60_000 };
         if (this.urls.size >= 64) this.urls.delete(this.urls.keys().next().value!);
         this.urls.set(key, resource);
@@ -254,12 +247,7 @@ export class MusicService {
     catch (error) {
       assertCurrent(ctx);
       if (epoch !== this.version(track.ref.source)) throw new RequestCancelled();
-      if (track.ref.source !== "kugou" || error instanceof RequestCancelled) throw error;
-      const candidates = await this.search("netease", `${track.title} ${track.artists.join(" ")}`.trim(), ctx);
-      const hit = candidates.items.find(candidate => fallbackMatch(track, candidate));
-      if (!hit) throw error;
-      const result = await this.adapter("netease").resolvePlayback(hit, ctx);
-      return { ...result, requestedRef: track.ref, notice: "酷狗直链不可用，已自动切换网易云播放" };
+      throw error;
     }
   }
 }

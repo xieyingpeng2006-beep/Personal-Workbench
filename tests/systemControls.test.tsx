@@ -236,16 +236,3 @@ it("SMTC play and pause commands do not toggle an already matching playback stat
   send(bridge, "pause", 4); expect(player.toggle).toHaveBeenCalledTimes(2);
   send(bridge, "pause", 4); expect(player.toggle).toHaveBeenCalledTimes(2);
 });
-
-it('clears empty metadata and keeps native metadata failures out of UI without retry flooding',async()=>{
- const {player,onError}=await connect();
- vi.mocked(invoke).mockImplementation(async name=>{if(name==='system_media_metadata')throw Error('native unavailable');return '';});
- player.song={...player.song,source:'lx',id:'plugin',name:'test',pic:'https://untrusted.example/cover'};
- player.emit();await flush();
- expect(calls('system_media_metadata').at(-1)?.[1]).toMatchObject({metadata:{source:'lx',coverUrl:null}});
- const count=calls('system_media_metadata').length;
- player.emit();await flush();expect(calls('system_media_metadata')).toHaveLength(count);
- expect(onError).not.toHaveBeenCalled();
- player.song={...player.song,id:'',name:''};player.emit();await flush();
- expect(calls('system_media_metadata').at(-1)?.[1]).toMatchObject({metadata:null});
-});

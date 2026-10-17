@@ -59,45 +59,25 @@ fn manual() -> Binding {
         selected_id: None,
     }
 }
-async fn state(pool: &SqlitePool, id: &str) -> LyricState {
-    read_state(pool, &target(id), id, "metadata").await.unwrap()
-}
 
 #[test]
-fn qq_targets_cache_and_bind_independently_from_same_id_on_other_sources() {
+fn retired_matched_lyrics_are_ignored_for_a_supported_track() {
     tauri::async_runtime::block_on(async {
         let pool = open(None).await;
         schema(&pool).await;
-        let qq = Target {
-            source: "qqmusic".into(),
-            id: "same".into(),
-        };
-        let mut cached = row("qq-cache");
-        cached.target = qq.clone();
-        cached.matched = qq.clone();
-        assert!(write_cache(&pool, cached).await.unwrap());
-        assert!(read_state(&pool, &qq, "qq-cache", "metadata")
+        assert!(write_cache(&pool, row("supported")).await.unwrap());
+        sqlx::query("UPDATE music_lyric_cache SET matched_source='kugou'")
+            .execute(&pool)
             .await
-            .unwrap()
-            .cache
-            .is_some());
-        assert!(read_state(&pool, &target("same"), "qq-cache", "metadata")
-            .await
-            .unwrap()
-            .cache
-            .is_none());
-        bind(&pool, &qq, Some(manual())).await.unwrap();
-        assert!(read_state(&pool, &qq, "qq-cache", "metadata")
-            .await
-            .unwrap()
-            .binding
-            .is_some());
-        assert!(read_state(&pool, &target("same"), "qq-cache", "metadata")
-            .await
-            .unwrap()
-            .binding
-            .is_none());
+            .unwrap();
+        assert!(state(&pool, "supported").await.cache.is_none());
+        assert!(write_cache(&pool, row("supported")).await.unwrap());
+        assert!(state(&pool, "supported").await.cache.is_some());
+        pool.close().await;
     });
+}
+async fn state(pool: &SqlitePool, id: &str) -> LyricState {
+    read_state(pool, &target(id), id, "metadata").await.unwrap()
 }
 
 #[test]

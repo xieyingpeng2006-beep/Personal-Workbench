@@ -3,12 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { RequestCancelled, RequestScope } from "../src/lib/requests";
 import { fromSong, toSong } from "../src/lib/music/bridge";
 import { musicContext } from "../src/lib/music/context";
-import { fallbackMatch, MusicService } from "../src/lib/music/service";
+import { MusicService } from "../src/lib/music/service";
 import { musicError } from "../src/lib/music/errors";
 import type { Track } from "../src/lib/music/types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-const track = (source: "netease" | "kugou" = "netease", id = "1"): Track => ({
+const track = (source: "netease" = "netease", id = "1"): Track => ({
   ref: { source, sourceTrackId: id }, title: "歌曲", artists: ["作者"], durationMs: null, access: "unknown",
 });
 const context = () => { const scope = new RequestScope(); return musicContext(scope, scope.start()); };
@@ -39,19 +39,6 @@ it("retains IPC names and independent child request IDs for URL and lyrics", asy
   expect(calls[0][1]).not.toHaveProperty("signal");
 });
 
-it("declares Kugou lyric support and skips unsupported playlist and local account operations", async () => {
-  const service = new MusicService();
-  expect(service.adapter("kugou").capabilities).toMatchObject({ playback: "best_effort", lyrics: "supported", playlists: "unsupported" });
-  vi.mocked(invoke).mockResolvedValueOnce("");
-  expect(await service.lyrics(track("kugou"), context())).toEqual({ status: "none", lrc: "" });
-  expect(invoke).toHaveBeenCalledWith("music_lyric", expect.objectContaining({ source: "kugou" }));
-  vi.mocked(invoke).mockClear();
-  await expect(service.playlists("kugou", context())).rejects.toMatchObject({ kind: "unsupported" });
-  expect(await service.accountStatus("local")).toEqual({ status: "unsupported" });
-  await expect(service.clearAccount("local")).rejects.toMatchObject({ kind: "unsupported" });
-  expect(invoke).not.toHaveBeenCalled();
-});
-
 it("merges same operation loads and honors cache TTL", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(1000), result = deferred<string>();
   vi.mocked(invoke).mockReturnValue(result.promise);
@@ -68,40 +55,12 @@ it("merges same operation loads and honors cache TTL", async () => {
 
 it("cancels old work without caching late results or starting fallback", async () => {
   const result = deferred<string>(); vi.mocked(invoke).mockReturnValue(result.promise);
-  const service = new MusicService(), ctx = context(), wanted = track("kugou");
+  const service = new MusicService(), ctx = context(), wanted = track();
   const task = service.resolvePlayback(wanted, ctx);
   ctx.scope.cancel(); result.resolve("late");
   await expect(task).rejects.toBeInstanceOf(RequestCancelled);
   expect(service.cached(wanted)).toBeUndefined();
   expect(vi.mocked(invoke).mock.calls.map(call => call[0])).toEqual(["music_play_url", "music_release_session", "cancel_request"]);
-});
-
-it("never falls back to an unrelated song or a different version", async () => {
-  const wanted = track("kugou");
-  expect(fallbackMatch(wanted, { ...track(), title: "歌曲（Live）" })).toBe(false);
-  expect(fallbackMatch(wanted, { ...track(), artists: ["另一位"] })).toBe(false);
-  vi.mocked(invoke).mockImplementation(name => name === "music_play_url"
-    ? Promise.reject(new Error("酷狗直链解析失败或超时，建议换网易云源"))
-    : Promise.resolve([{ source: "netease", id: "2", name: "另一首", artist: "作者", durationMs: 0 }]));
-  await expect(new MusicService().resolvePlayback(wanted, context())).rejects.toMatchObject({ kind: "timeout" });
-  expect(vi.mocked(invoke).mock.calls.filter(call => call[0] === "music_play_url")).toHaveLength(1);
-});
-
-it("keeps actual fallback identity and lyrics source in the cached resource", async () => {
-  vi.mocked(invoke).mockImplementation((name, args) => {
-    if (name === "music_play_url") return args?.source === "kugou" ? Promise.reject(new Error("unavailable")) : Promise.resolve("netease-url");
-    if (name === "music_search") return Promise.resolve([{ source: "netease", id: "2", name: "歌曲", artist: "作者", durationMs: 10 }]);
-    return Promise.resolve("网易云歌词");
-  });
-  const service = new MusicService(), ctx = context();
-  const resource = await service.resolvePlayback(track("kugou"), ctx);
-  expect(resource.requestedRef.source).toBe("kugou");
-  expect(resource.resolvedTrack.ref).toEqual({ source: "netease", sourceTrackId: "2" });
-  expect(resource.notice).toContain("自动切换");
-  await service.lyrics(resource.resolvedTrack, ctx);
-  expect(invoke).toHaveBeenLastCalledWith("music_lyric", expect.objectContaining({ source: "netease", id: "2" }));
-  await service.resolvePlayback(track("kugou"), context());
-  expect(vi.mocked(invoke).mock.calls.filter(call => call[0] === "music_search")).toHaveLength(1);
 });
 
 it("invalidates after successful account writes only and uses empty cookie to clear", async () => {
@@ -174,11 +133,11 @@ it("filters stale account reads per platform after successful commits", async ()
   const old = deferred<{ status: "unverified" }>(), other = deferred<{ status: "unverified" }>(), service = new MusicService();
   vi.mocked(invoke).mockImplementation((name, args) => name === "music_account_status"
     ? args?.platform === "netease" ? old.promise : other.promise : Promise.resolve());
-  const first = service.accountStatus("netease"), second = service.accountStatus("kugou");
+  const first = service.accountStatus("netease"), second = service.accountStatus("local");
   await service.clearAccount("netease");
   old.resolve({ status: "unverified" }); other.resolve({ status: "unverified" });
   await expect(first).rejects.toBeInstanceOf(RequestCancelled);
-  expect(await second).toEqual({ status: "unverified" });
+  expect(await second).toEqual({ status: "unsupported" });
 });
 
 it("does not invalidate account reads when credential commit fails", async () => {
@@ -203,10 +162,10 @@ it("suppresses old URL rejection without starting a fallback under new credentia
   let reject!: (error: unknown) => void;
   const old = new Promise<string>((_, no) => { reject = no; }), service = new MusicService();
   vi.mocked(invoke).mockImplementation(name => name === "music_play_url" ? old : Promise.resolve());
-  const task = service.resolvePlayback(track("kugou"), context());
+  const task = service.resolvePlayback(track(), context());
   await service.clearAccount("netease"); reject("old network failure");
   await expect(task).rejects.toBeInstanceOf(RequestCancelled);
-  expect(vi.mocked(invoke).mock.calls.map(call => call[0])).toEqual(["music_play_url", "set_music_cookie"]);
+  expect(vi.mocked(invoke).mock.calls.map(call => call[0])).toEqual(["music_play_url", "set_music_cookie", "music_release_session"]);
 });
 
 it("uses explicit adapter clear and trims account writes", async () => {

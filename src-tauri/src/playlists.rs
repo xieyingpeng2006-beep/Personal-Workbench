@@ -44,7 +44,7 @@ pub struct Song {
 }
 impl Song {
     fn validate(&mut self) -> Result<(), String> {
-        if !["local", "netease", "kugou", "qqmusic"].contains(&self.source.as_str())
+        if !["local", "netease"].contains(&self.source.as_str())
             || self.id.trim().is_empty()
             || self.id.len() > 512
             || self.id.chars().any(char::is_control)
@@ -113,7 +113,7 @@ pub struct Preview {
 }
 
 async fn list(pool: &SqlitePool) -> Result<Vec<Playlist>, String> {
-    let rows=sqlx::query("SELECT p.id,p.name,COUNT(t.id) AS track_count,(SELECT snapshot_json FROM playlist_tracks a WHERE a.playlist_id=p.id ORDER BY a.position,a.id LIMIT 1) AS artwork FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)?;
+    let rows=sqlx::query("SELECT p.id,p.name,COUNT(t.id) AS track_count,(SELECT snapshot_json FROM playlist_tracks a WHERE a.playlist_id=p.id AND a.source IN ('local','netease') ORDER BY a.position,a.id LIMIT 1) AS artwork FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id AND t.source IN ('local','netease') GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)?;
     rows.into_iter()
         .map(|row| {
             let snapshot: Option<String> = row.try_get("artwork").map_err(error)?;
@@ -170,7 +170,7 @@ async fn local(pool: &SqlitePool, id: &str) -> Result<Option<Entry>, String> {
     }))
 }
 async fn items(pool: &SqlitePool, id: &str) -> Result<Vec<Item>, String> {
-    let rows=sqlx::query("SELECT id,source,source_id,local_track_id,snapshot_json FROM playlist_tracks WHERE playlist_id=? ORDER BY position,id").bind(id).fetch_all(pool).await.map_err(error)?;
+    let rows=sqlx::query("SELECT id,source,source_id,local_track_id,snapshot_json FROM playlist_tracks WHERE playlist_id=? AND source IN ('local','netease') ORDER BY position,id").bind(id).fetch_all(pool).await.map_err(error)?;
     let mut out = Vec::new();
     for row in rows {
         let mut song: Song =
@@ -420,6 +420,7 @@ pub async fn playlist_add(
 
 #[tauri::command]
 pub async fn playlist_pick_import(
+    folder: Option<bool>,
     window: tauri::Window,
     app: tauri::AppHandle,
     databases: tauri::State<'_, DbInstances>,
@@ -427,6 +428,13 @@ pub async fn playlist_pick_import(
 ) -> Result<Option<Preview>, String> {
     use tauri_plugin_dialog::DialogExt;
     let path = tauri::async_runtime::spawn_blocking(move || {
+        if folder.unwrap_or(false) {
+            return app
+                .dialog()
+                .file()
+                .set_title("选择包含 M3U 的文件夹")
+                .blocking_pick_folder();
+        }
         app.dialog()
             .file()
             .set_title("导入 M3U 歌单")
@@ -451,10 +459,12 @@ pub async fn playlist_pick_import(
             ))
         })
         .collect::<Result<_, String>>()?;
-    let (title, entries, issues) =
-        tauri::async_runtime::spawn_blocking(move || m3u::read(&path, &known))
-            .await
-            .map_err(error)??;
+    let (title, entries, issues) = tauri::async_runtime::spawn_blocking(move || {
+        let path = m3u::import_path(&path)?;
+        m3u::read(&path, &known)
+    })
+    .await
+    .map_err(error)??;
     let token = uuid::Uuid::new_v4().to_string();
     let invalid_count = issues.len();
     let valid_count = entries.len();

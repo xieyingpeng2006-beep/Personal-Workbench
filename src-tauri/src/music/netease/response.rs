@@ -182,7 +182,7 @@ pub(super) fn playback(data: &Value) -> Result<Option<String>, String> {
             Some(Value::Null) | Some(Value::String(_)) => Ok(None),
             _ => Err(error("invalid_response", "播放响应缺少有效地址字段")),
         },
-        404 => Ok(None), // Explicitly unavailable account resource: try public outer URL.
+        404 => Ok(None), // Official no-resource response.
         301 | 302 | 401 => Err(error(
             "auth_required",
             "账号未登录或已过期，请重新配置 cookie",
@@ -197,41 +197,6 @@ pub(super) fn playback(data: &Value) -> Result<Option<String>, String> {
             &format!("歌曲服务返回错误（code {code}）"),
         )),
     }
-}
-
-// Called only after playback() has validated the response and returned None.
-pub(super) fn playback_missing(data: &Value) -> String {
-    let code = data["data"][0]["code"].as_i64().unwrap_or_default();
-    error(
-        "unavailable",
-        &if code == 404 {
-            "服务端未提供该版本音频（歌曲 code 404，url=null）".to_string()
-        } else {
-            format!("服务返回空音频地址（歌曲 code {code}）")
-        },
-    )
-}
-
-pub(super) fn outer_url(
-    status_code: reqwest::StatusCode,
-    url: &str,
-    content_type: Option<&str>,
-) -> Result<String, String> {
-    status(status_code)?;
-    let parsed =
-        reqwest::Url::parse(url).map_err(|_| error("invalid_response", "播放地址格式异常"))?;
-    let content_type = content_type.unwrap_or("").to_ascii_lowercase();
-    if content_type.contains("text/html")
-        || content_type.contains("application/json")
-        || (parsed.host_str() == Some("music.163.com")
-            && (parsed.path().contains("404") || parsed.path().contains("/song/media/outer/url")))
-    {
-        return Err(error(
-            "unavailable",
-            "未返回可播放的音频，该歌曲可能受版权或账号权限限制",
-        ));
-    }
-    https_url(url)
 }
 
 #[cfg(test)]
@@ -267,9 +232,6 @@ mod tests {
         let absent = json!({"code":200,"data":[{"code":404,"url":null}]});
         assert_eq!(playback(&empty).unwrap(), None);
         assert_eq!(playback(&absent).unwrap(), None);
-        assert!(playback_missing(&empty).contains("空音频地址"));
-        assert!(playback_missing(&absent).contains("歌曲 code 404"));
-        assert_ne!(playback_missing(&empty), playback_missing(&absent));
         assert_eq!(
             playback(&json!({"code":200,"data":[{"code":200,"url":"   "}]})).unwrap(),
             None
@@ -429,38 +391,6 @@ mod tests {
             playback(&json!({"code":301,"data":[{"code":200,"url":"https://cdn.test/a"}]}))
                 .unwrap_err()
                 .starts_with("[auth_required]")
-        );
-    }
-
-    #[test]
-    fn outer_resources_reject_error_pages_without_guessing_vip_entitlement() {
-        use reqwest::StatusCode;
-        assert_eq!(
-            outer_url(StatusCode::OK, "http://cdn.test/a.mp3", Some("audio/mpeg")).unwrap(),
-            "https://cdn.test/a.mp3"
-        );
-        for (status, url, mime) in [
-            (StatusCode::NOT_FOUND, "https://cdn.test/a", None),
-            (StatusCode::OK, "https://music.163.com/404", None),
-            (
-                StatusCode::OK,
-                "https://cdn.test/a",
-                Some("text/html; charset=utf-8"),
-            ),
-            (
-                StatusCode::OK,
-                "https://music.163.com/song/media/outer/url?id=1",
-                None,
-            ),
-        ] {
-            assert!(outer_url(status, url, mime)
-                .unwrap_err()
-                .starts_with("[unavailable]"));
-        }
-        assert!(
-            outer_url(StatusCode::SERVICE_UNAVAILABLE, "https://cdn.test/a", None)
-                .unwrap_err()
-                .starts_with("[service]")
         );
     }
 
