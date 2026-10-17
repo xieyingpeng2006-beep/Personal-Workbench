@@ -173,8 +173,8 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
               previewLine();
             }}
             onKeyDown={event => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) holdScroll(); }}>
-            {lines.length === 0 ? (
-              <div className="mp-lyric-empty">{local && loading ? "♪ 正在匹配歌词" : "♪ 暂无歌词"}{local && <div className="mp-lyric-hint">{loading ? "正在查找在线歌词…" : "暂无匹配歌词，可点击重新加载重试"}</div>}</div>
+            {lines.length === 0 && lyrics.trim() ? <div className="mp-untimed-lyrics">{lyrics}</div> : lines.length === 0 ? (
+              <div className="mp-lyric-empty">{local && loading ? "♪ 正在匹配歌词" : "♪ 暂无歌词"}{local && <div className="mp-lyric-hint">{loading ? "正在读取本地歌词并查找匹配…" : "暂无匹配歌词，可点击重新加载重试"}</div>}</div>
             ) : lines.map((l, i) => (
               <div key={i} data-line={i} onClick={event => { if (event.detail > 0 && suppressClick.current) { suppressClick.current = false; return; } seekToLine(l.time); }}
                 className={"mp-line" + (full ? " mp-line-big" : "") + (i === activeLine ? " on" : Math.abs(i - activeLine) <= 2 ? " near" : " distant")}>{l.text}</div>

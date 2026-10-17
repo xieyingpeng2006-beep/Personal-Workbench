@@ -24,6 +24,14 @@ beforeEach(()=>{
 });
 afterEach(async()=>{cleanup();(await import("../src/lib/player")).player.dispose();vi.useRealTimers();vi.unstubAllGlobals();});
 async function setup(){const {player}=await import("../src/lib/player");await player.setQueue([song],0);await vi.waitFor(()=>expect(player.lyrics).toContain("原歌词"));const {MusicLyrics}=await import("../src/components/music/PlayerParts");render(<MusicLyrics full/>);return player;}
+it("shows untimed embedded lyrics and keeps reload available without inventing seek timestamps",async()=>{
+  const player=await setup();
+  await act(async()=>{ player.lyrics="内嵌第一行\n内嵌第二行"; player.emit(); });
+  expect(screen.getByText(/内嵌第一行/).className).toBe("mp-untimed-lyrics");
+  expect(screen.queryByText("♪ 暂无歌词")).toBeNull();
+  expect(screen.getByRole("button",{name:"重新加载歌词"})).toBeTruthy();
+  expect(document.querySelectorAll('[data-line]').length).toBe(0);
+});
 it("drags lyrics with a timestamp, holds follow across timeupdate, and resumes on release without seeking",async()=>{
   class Pointer extends MouseEvent {pointerId:number;constructor(type:string,init:PointerEventInit){super(type,init);this.pointerId=init.pointerId??1;}}
   vi.stubGlobal("PointerEvent",Pointer);vi.stubGlobal("matchMedia",()=>({matches:true}));

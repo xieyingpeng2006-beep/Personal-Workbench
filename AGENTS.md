@@ -1,5 +1,7 @@
 # AGENTS.md
 
+> **本地歌词/封面修复（2026-10-17）：播放及重载实时读取同级LRC，支持清理标点、歌手标题互换、重复标题和UTF-8/GBK；无外挂时读FLAC/Ogg歌词及MP3 USLT。缺失封面播放时补提取为500px JPEG，唱片放大25%。315前端/163 Rust、构建与严格Clippy通过，真实新目录三首歌歌词/封面读取通过。最新第六十一节及PROJECT_SUMMARY.md 7.52；旧目录条目仍保留，人工验收使用新目录曲目。**
+
 > **P5.0（2026-10-17）：用户已授权完成全部四项任务；当前仅本地曲库与网易云官方通道。酷狗/QQ音乐/LX解析及JS引擎依赖已删除，V17删除插件注册表并过滤旧来源；多文件/原生拖拽导入、500px JPEG封面、歌单批量添加和无直链温和提示已实现。最终验证及限制见第六十节、docs/P5_LOCAL.md；本条覆盖历史音源能力及阶段等待描述。**
 
 
@@ -721,3 +723,12 @@ npm run tauri dev已启动；scripts/lx-remove-native-smoke.mjs通过真实IPC�
 - npm run tauri dev已启动，最终主窗口PID3676、Responding=True。真实用户库V17 success=1，两张LX表不存在，integrity_check=ok、foreign_key_check=0；启动前已本机备份。scripts/p5-native-smoke.mjs通过真实IPC导入3个合成文件并跳过1个加密扩展名，批量歌单3项；三格式均真实WebView播放、asset Range206、暂停/seek/恢复且同一Audio，最后删除测试自身记录/临时歌单，原音频保留。
 - 原生界面自动检查因用户已打开播放器/弹窗而停止，未强制点击、关闭或重置用户界面；无新界面人工验收结论。资源管理器实际拖拽、亮暗主题外观及真实账号歌曲体验待用户验收；拖拽监听和UI流程有DOM回归。dev日志曾出现ResizeObserver loop提示，未在用户操作中继续自动干预，不能宣称日志完全无错误。只读确认当前运行UI仅有网易云/本地曲库/我的歌单/账号四个标签。
 - 证据：frontend-tests-final.log、frontend-build-final.log、rust-tests-final.log、clippy-final.log、rust-build-final.log、media-browser-final.log、native-smoke.log、migration-check.json及tauri-dev日志，均位于本轮检查点。没有提交或打包；父目录和仓库AGENTS.md/PROJECT_SUMMARY.md同步。本机用户源脚本原文件保留，插件系统不再加载它们。
+
+## 六十一、本地歌词实时读取与缺失封面恢复（2026-10-17）
+
+- 用户明确授权修复本地歌词/封面并启动dev；修改前HEAD为3ea5cdde50f3fcb059785d44d1c63c175fa5caa2，检查点`.codex-checkpoints/local-lyrics-cover-20261017`保存before.bundle。私人数据库备份仅在该目录private中，不提交或分享。
+- Rust每次library_lyric重新扫描音频同级LRC，旧lyric_path不阻止新文件发现；前端MusicService先读本地，再考虑手动绑定/在线缓存。精确/去标点/歌手标题互换/元数据标题/重复标题匹配保留版本文本和歧义拒绝，同歌手不同歌曲不得互配。UTF-8/GBK及UTF-16 BOM支持保留，无外挂/空外挂再读Lofty Lyrics和UnsyncLyrics（MP3 USLT）。无时间戳歌词显示原文，重新加载按钮保留。
+- library_resolve_cover新增可选refreshMissing，播放器传true，缺失索引/缓存时补读内嵌图片并存最大500px JPEG；手动封面及普通列表读保持原契约。封面持久化在mutation锁下提交，失败清理自身暂存；单例Audio/取消/迟到过滤/暂停保持。普通/全屏/窄屏唱片尺寸约增加25%。
+- 前端315项、Rust163项通过，4项既有opt-in忽略；npm run build、cargo fmt --check、严格Clippy及cargo build全部通过，既有MSVC链接器提示保留。新增MP3/FLAC/OGG真实标签夹具验证USLT/Vorbis、GBK外挂动态修改/移除、旧提示失效、封面补提取/缓存重建/500px限制以及原音频字节不变。独立Edge组件布局在两种主题、普通/全屏、1280x840及960x640共8组检查无越界或歌词重叠；不是原生完整界面人工验收。
+- 用户确认实际文件已移到D:\BaiduNetdiskDownload\音乐。正常多文件导入确认三首已存在（duplicate=3），未新增/删除用户记录；《我爱你》沿用新目录已有的“我爱你 - 曾沛慈_kgg-dec.flac”，同曲重复文件跳过。真实IPC读取两版《想见你》和《我爱你》的歌词均available（3205/1335/1994字符），封面均500x500，读取前后原音频SHA-256不变，原Audio/src/暂停保持。八三夭音频与LRC的歌手/标题顺序相反已实际匹配。旧目录失效记录仍保留，不自动重写歌单引用。
+- 真实IPC合成夹具验证重复标题+GBK、磁盘改成UTF-8后不重导入即返回新内容；测试自身索引已清理。native-samples.json、native-live.log、visual.log、完整测试/构建日志保存在本轮检查点；不保存用户歌词正文到日志。npm run tauri dev已重启并保持运行，供用户验收；未提交、未打包，父目录交接同步。

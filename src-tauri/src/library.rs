@@ -8,6 +8,8 @@ mod experience_tests;
 mod file_import_tests;
 mod lyrics;
 mod metadata;
+#[cfg(test)]
+mod recovery_tests;
 mod scan;
 mod store;
 mod tasks;
@@ -182,25 +184,26 @@ pub async fn library_discard_cover(
 #[tauri::command]
 pub async fn library_resolve_cover(
     window: tauri::WebviewWindow,
-    app: tauri::AppHandle,
     databases: tauri::State<'_, DbInstances>,
     state: tauri::State<'_, LibraryState>,
     requests: tauri::State<'_, crate::requests::Requests>,
     track_id: String,
     request_id: String,
+    refresh_missing: Option<bool>,
 ) -> Result<Option<String>, String> {
+    let app = window.app_handle().clone();
     requests
         .run(window.label(), Some(request_id), async {
             let _guard = state.mutation.lock().await;
-            let track = store::find(&database_pool(&databases).await?, &track_id).await?;
-            let Some(key) = track.cover_key else {
+            let pool = database_pool(&databases).await?;
+            let track = store::find(&pool, &track_id).await?;
+            let directory = covers::directory(&app)?;
+            let Some(path) =
+                resolve_cover_path(&pool, &track, directory, refresh_missing.unwrap_or(false))
+                    .await?
+            else {
                 return Ok(None);
             };
-            let directory = covers::directory(&app)?;
-            let path =
-                tauri::async_runtime::spawn_blocking(move || covers::readable(&directory, &key))
-                    .await
-                    .map_err(store::storage)??;
             window
                 .asset_protocol_scope()
                 .allow_file(&path)
@@ -212,6 +215,52 @@ pub async fn library_resolve_cover(
             Ok(Some(url))
         })
         .await
+}
+
+async fn resolve_cover_path(
+    pool: &sqlx::SqlitePool,
+    track: &store::LibraryTrack,
+    directory: std::path::PathBuf,
+    refresh: bool,
+) -> Result<Option<std::path::PathBuf>, String> {
+    if let Some(key) = &track.cover_key {
+        let dir = directory.clone();
+        let key = key.clone();
+        match tauri::async_runtime::spawn_blocking(move || covers::readable(&dir, &key))
+            .await
+            .map_err(store::storage)?
+        {
+            Ok(path) => return Ok(Some(path)),
+            Err(error) if refresh && !track.cover_edited && error.starts_with("[file_missing]") => {
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if !refresh || track.cover_edited {
+        return Ok(None);
+    }
+    let audio = track.canonical_path.clone();
+    let dir = directory.clone();
+    let recovered = tauri::async_runtime::spawn_blocking(move || covers::recover(&audio, dir))
+        .await
+        .map_err(store::storage)??;
+    let Some((key, source, mut staged)) = recovered else {
+        return Ok(None);
+    };
+    let changed = sqlx::query(
+        "UPDATE music_local_track SET cover_key=?,cover_source=? WHERE id=? AND cover_edited=0",
+    )
+    .bind(&key)
+    .bind(source)
+    .bind(&track.id)
+    .execute(pool)
+    .await
+    .map_err(store::storage)?;
+    if changed.rows_affected() == 0 {
+        return Ok(None);
+    }
+    staged.commit();
+    covers::readable(&directory, &key).map(Some)
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -604,33 +653,34 @@ fn read_lyric(track: &store::LibraryTrack) -> Result<LocalLyric, String> {
     if !audio.is_absolute() {
         return Err("[permission] 音频路径必须是已登记的绝对路径".into());
     }
-    if let Some(path) = track
-        .lyric_path
-        .as_ref()
-        .filter(|path| !path.trim().is_empty())
-    {
-        lyrics::validate_hint(audio, std::path::Path::new(path))?;
-    }
     let directory = audio.parent().ok_or("[permission] 音频目录无效")?;
     let resolved = (|| {
         // Fresh bounded lookup discovers sidecars created after import and
         // renamed/stale paths. It does not write the database during playback.
         let index = lyrics::SiblingLyrics::read(directory)?;
         index
-            .find(audio)?
+            .find_with_title(audio, Some(&track.title))?
             .map(|path| asset::readable(&path))
             .transpose()
     })();
+    let fallback = || {
+        lyrics::embedded(audio).map(|lrc| {
+            lrc.map_or_else(none, |lrc| LocalLyric {
+                status: "available",
+                lrc,
+            })
+        })
+    };
     let resolved = match resolved {
         Ok(Some(path)) => path,
-        Ok(None) => return Ok(none()),
-        Err(error) if error.starts_with("[file_missing]") => return Ok(none()),
+        Ok(None) => return fallback(),
+        Err(error) if error.starts_with("[file_missing]") => return fallback(),
         Err(error) => return Err(error),
     };
     let mut bytes = Vec::new();
     let file = match std::fs::File::open(resolved) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(none()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return fallback(),
         Err(error) => return Err(scan::io_error(error)),
     };
     file.take(1024 * 1024 + 1)
@@ -641,7 +691,7 @@ fn read_lyric(track: &store::LibraryTrack) -> Result<LocalLyric, String> {
     }
     let lrc = decode_lyric(&bytes)?;
     if lrc.trim().is_empty() {
-        Ok(none())
+        fallback()
     } else {
         Ok(LocalLyric {
             status: "available",
@@ -772,6 +822,7 @@ mod tests {
         track.canonical_path = scan::canonical(&folder.0.join("中文 Track 01.wav"))
             .unwrap()
             .1;
+        track.title = "中文 Track 01".into();
         track.lyric_path = None;
         assert_eq!(read_lyric(&track).unwrap().status, "none");
         std::fs::write(folder.0.join("中文 tRACK 01.LrC"), "[00:00]后加歌词").unwrap();
@@ -821,10 +872,7 @@ mod tests {
         let mut track = lyric_track(&folder);
         std::fs::write(folder.0.join("other.lrc"), "secret").unwrap();
         track.lyric_path = Some(scan::canonical(&folder.0.join("other.lrc")).unwrap().1);
-        assert!(read_lyric(&track)
-            .err()
-            .unwrap()
-            .starts_with("[permission]"));
+        assert!(read_lyric(&track).unwrap().lrc.contains("第一行"));
         track.lyric_path = Some(scan::canonical(&folder.0.join("中文.lrc")).unwrap().1);
         std::fs::write(
             track.lyric_path.as_ref().unwrap(),

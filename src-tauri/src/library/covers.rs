@@ -270,6 +270,27 @@ pub fn readable(directory: &Path, key: &str) -> Result<PathBuf, String> {
     }
     Ok(resolved)
 }
+
+/// Recover an omitted cover lazily when the track is played. Staging keeps a
+/// failed database write from leaving an unreferenced thumbnail behind.
+pub fn recover(
+    audio: &str,
+    directory: PathBuf,
+) -> Result<Option<(String, &'static str, Staged)>, String> {
+    let audio = super::asset::readable(audio)?;
+    let index = sidecars(audio.parent().ok_or("[permission] 音频目录无效")?)?;
+    let (cover, _) = extract(&audio, &index);
+    let Some((bytes, source)) = cover else {
+        return Ok(None);
+    };
+    let mut staged = Staged {
+        directory,
+        keys: Vec::new(),
+        committed: false,
+    };
+    let key = staged.add(&bytes)?;
+    Ok(Some((key, source, staged)))
+}
 pub fn collect(directory: &Path, referenced: &HashSet<String>) -> Result<(), String> {
     let active = active_stages().lock().map_err(super::store::storage)?;
     if let Ok(metadata) = fs::symlink_metadata(directory) {

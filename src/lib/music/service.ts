@@ -79,6 +79,10 @@ export class MusicService {
       const target = options.target ?? track;
       const persistent = isDbReady() && !target.sessionUrl;
       const key = this.lyricCache.key(target);
+      // Local disk always precedes bindings and caches, including explicit reloads.
+      const local = track.ref.source === "local" ? await this.read(ctx, () => this.adapter("local").lyrics(track.ref, ctx), "local") : null;
+      current();
+      if (local && local.status !== "none") return local;
       const stored: StoredLyrics | null = persistent ? await lyricStore.read(target, key, ctx) : null;
       current();
       if (stored?.binding) return { status: "available" as const, lrc: stored.binding.lrc,
@@ -97,7 +101,7 @@ export class MusicService {
       };
       // Probe the filesystem first on every request: newly added LRC always
       // takes precedence over a cached remote lyric, including after rescan.
-      const result = await this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx), track.ref.source);
+      const result = local ?? await this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx), track.ref.source);
       current();
       if (track.sessionUrl || result.status !== "none" || !["local", "netease"].includes(track.ref.source)
         || (track.ref.source !== "local" && !persistent)) return result;

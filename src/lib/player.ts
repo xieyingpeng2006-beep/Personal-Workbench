@@ -297,7 +297,7 @@ export class PlayerEngine {
     this.coverError = "";
     if (!song || song.source !== "local" || song.localUrl) { this.coverUrl = song?.pic ?? ""; this.emit(); return; }
     try {
-      const url = await musicInvoke<string | null>(musicContext(this.coverRequests, requestId), "library_resolve_cover", { trackId: song.id });
+      const url = await musicInvoke<string | null>(musicContext(this.coverRequests, requestId), "library_resolve_cover", { trackId: song.id, refreshMissing: true });
       if (current()) {
         this.coverUrl = url ?? "";
         this.queues.local = this.queues.local.map(item => item.id === song.id ? { ...item, pic: this.coverUrl } : item);

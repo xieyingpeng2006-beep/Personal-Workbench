@@ -29,17 +29,28 @@ it("filters empty interlude markers while preserving real ellipses, repeated tim
   expect(parseLrc("[00:00]开始\n[00:04]...\n[00:08] … … \n[00:10]\n[00:15][00:20.25]等你…\n[00:99]非法时间"))
     .toEqual([{time:0,text:"开始"},{time:15,text:"等你…"},{time:20.25,text:"等你…"}]);
 });
-it("manual binding takes priority without probing local or online sources", async () => {
+it("manual binding is used after a fresh local lookup finds no lyrics", async () => {
   const {service,local,netease}=adapters();
   vi.mocked(invoke).mockResolvedValue({binding:{kind:"imported_lrc",lrc},cache:null,generation:0});
   expect((await service.lyrics(wanted,ctx())).lrc).toBe(lrc);
-  expect(local.lyrics).not.toHaveBeenCalled(); expect(netease.search).not.toHaveBeenCalled();
+  expect(local.lyrics).toHaveBeenCalledOnce(); expect(netease.search).not.toHaveBeenCalled();
+});
+it("fresh local lyrics bypass stale manual bindings and database cache on every reload", async () => {
+  const {service,local,netease}=adapters();
+  vi.mocked(invoke).mockRejectedValue(Error("cache unavailable"));
+  vi.mocked(local.lyrics).mockResolvedValueOnce({status:"available",lrc:"[00:00]新外挂"}).mockResolvedValueOnce({status:"available",lrc:"[00:00]修改后"});
+  expect((await service.lyrics(wanted,ctx())).lrc).toContain("新外挂");
+  expect((await service.lyrics(wanted,ctx(),{force:true})).lrc).toContain("修改后");
+  expect(local.lyrics).toHaveBeenCalledTimes(2); expect(invoke).not.toHaveBeenCalled(); expect(netease.search).not.toHaveBeenCalled();
 });
 it("same-name local LRC wins over SQLite automatic cache and metadata changes are sent to storage", async () => {
   const {service,local,netease}=adapters();
   vi.mocked(local.lyrics).mockResolvedValue({status:"available",lrc:"[00:00]本地"});
   vi.mocked(invoke).mockResolvedValue({binding:null,cache:{lrc,expires_at:Date.now()+1000},generation:0});
   expect((await service.lyrics(wanted,ctx())).lrc).toContain("本地"); expect(netease.search).not.toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalled();
+  vi.mocked(local.lyrics).mockResolvedValue(none);
+  await service.lyrics(wanted,ctx());
   expect(invoke).toHaveBeenCalledWith("lyric_state",expect.objectContaining({metadataKey:JSON.stringify([wanted.title,wanted.artists,wanted.durationMs])}));
 });
 it("SQLite cache is reused after a genuine missing original lyric without a search", async () => {
