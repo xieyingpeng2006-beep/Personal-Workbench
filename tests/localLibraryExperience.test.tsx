@@ -47,6 +47,27 @@ async function library(strict = false) {
   await screen.findByRole("button", { name: "原标题" });
   return { view, toast };
 }
+
+it("folds multiple directories without changing playback and keeps directory actions available on expansion", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((name, args) => name === "library_list" ? Promise.resolve({
+    tracks: [track], roots: [{ id: "root-a", canonical_path: "C:\\音乐 A", track_count: 1, recursive: true }, { id: "root-b", canonical_path: "C:\\音乐 B", track_count: 0, recursive: false }],
+  }) : base(name, args));
+  const { player } = await import("../src/lib/player");
+  const play = vi.spyOn(player, "setQueue");
+  await library();
+  const toggle = screen.getByRole("button", { name: "已导入 2 个文件夹" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryAllByRole("button", { name: "重新扫描" })).toHaveLength(0);
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getAllByRole("button", { name: "重新扫描" })).toHaveLength(2);
+  await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "重新扫描" })[1]); });
+  expect(invoke).toHaveBeenCalledWith("library_import_folder", expect.objectContaining({ path: "C:\\音乐 B", recursive: false }));
+  fireEvent.click(toggle);
+  expect(screen.getByRole("button", { name: "原标题" })).toBeTruthy();
+  expect(play).not.toHaveBeenCalled();
+});
 function edit() {
   fireEvent.click(screen.getByRole("button", { name: "编辑歌曲信息原标题" }));
   fireEvent.change(screen.getByLabelText("标题（Title）"), { target: { value: "  新标题  " } });

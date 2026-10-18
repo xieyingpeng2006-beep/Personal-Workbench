@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { glassScales, lensVector } from "../src/lib/liquidGlass";
+import { createLensMap, glassScales, lensVector } from "../src/lib/liquidGlass";
 import { LiquidGlass } from "../src/components/ui/LiquidGlass";
 
 it("leaves the flat centre untouched and bends opposite edges symmetrically", () => {
@@ -81,4 +81,22 @@ it("reports unavailable canvas and preserves content with a blur fallback", () =
   expect(screen.getByRole("button", { name: "下一首" }).disabled).toBe(false);
   view.unmount();
   expect(Observer.all.every(observer => observer.disconnect.mock.calls.length === 1)).toBe(true);
+});
+
+it("produces the original lens pixels at rounded edges and flat centres for fractional DPR", () => {
+  let actual = new Uint8ClampedArray();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
+    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData: (image: ImageData) => { actual = image.data; },
+  }) as unknown as CanvasRenderingContext2D);
+  for (const [w, h, radius, dpr] of [[80, 160, 24, 1], [200, 120, 24, 1.25], [150, 60, 999, 2], [30, 20, 0, 1.5], [5, 7, 3, 1]]) {
+    createLensMap(w, h, radius, dpr);
+    const width = Math.ceil(w * dpr), height = Math.ceil(h * dpr);
+    const expected = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const value = lensVector((x + .5) / dpr, (y + .5) / dpr, w, h, radius);
+      expected.set([Math.round((.5 + value.x * .5) * 255), Math.round((.5 + value.y * .5) * 255), Math.round(value.rim * 255), 255], (y * width + x) * 4);
+    }
+    expect(actual).toEqual(expected);
+  }
 });

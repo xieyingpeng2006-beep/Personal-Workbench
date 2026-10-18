@@ -7,6 +7,7 @@ import { toSong } from "../../lib/music/bridge";
 import { libraryInvoke, libraryTrack, listLibrary, type ImportProgress, type ImportResult, type LibraryRoot, type LibrarySnapshot, type LibraryTrack } from "../../lib/music/library";
 import { LibraryDialog, LibraryMetadataEditor, type LibraryMetadata } from "./LibraryDialog";
 import { requestAddToPlaylist } from "../../lib/music/playlists";
+import { usePlayerValue } from "../../hooks/usePlayerValue";
 
 export function LocalLibrary({ active, showToast }: { active: boolean; showToast?: (message: string) => void }) {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot>({ roots: [], tracks: [] });
@@ -17,6 +18,9 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
   const [recursive, setRecursive] = useState(true);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
+  const [rootsOpen, setRootsOpen] = useState(false);
+  const trackList = useRef<HTMLDivElement | null>(null);
+  const currentId = usePlayerValue(() => player.song?.source === "local" ? player.song.id : null);
   const [editing, setEditing] = useState<LibraryTrack | null>(null);
   const [duplicates, setDuplicates] = useState(0);
   const [notice, setNotice] = useState("");
@@ -144,6 +148,7 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
   const filtered = useMemo(() => snapshot.tracks.filter(track => `${track.title} ${track.artists.join(" ")} ${track.album ?? ""}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())), [snapshot.tracks, query]);
   const pages = Math.max(1, Math.ceil(filtered.length / 100));
   const currentPage = Math.min(page, pages - 1);
+  useEffect(() => { if (trackList.current) trackList.current.scrollTop = 0; }, [currentPage, query]);
   const tracks = filtered.slice(currentPage * 100, (currentPage + 1) * 100);
   const play = (id: string) => {
     const songs = filtered.filter(track => track.availability === "available").map(track => toSong(libraryTrack(track)));
@@ -163,27 +168,34 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
     </div>
     {error && <div className="mp-error" role="alert">{error}</div>}
     {notice && <p className="mp-lyric-hint" role="status" style={{ whiteSpace: "pre-line" }}>{notice}</p>}
-    <p className="mp-lyric-hint">可多选歌曲，或从资源管理器拖入窗口。MP3 / FLAC / OGG 原文件直接播放。</p>
     {busy && <div role="status">{progress ? `${progress.phase === "scanning" ? "扫描文件" : progress.phase === "metadata" ? "读取标签" : "合并曲库"}：${progress.completed}${progress.total ? ` / ${progress.total}` : ""}` : "准备导入…"}</div>}
-    <div className="mp-library-roots">{snapshot.roots.map(root => <div className="mp-library-root" key={root.id}>
+    <div className="mp-library-foldbar">
+      <button className="mp-library-fold" aria-expanded={rootsOpen} aria-controls="music-library-folders" onClick={() => setRootsOpen(open => !open)}>
+        <span>已导入 {snapshot.roots.length} 个文件夹</span><span aria-hidden="true">{rootsOpen ? "▴" : "▾"}</span>
+      </button>
+      <span className="mp-library-import-hint">支持多选或拖入 MP3 / FLAC / OGG</span>
+    </div>
+    <div id="music-library-folders" className="mp-library-roots" hidden={!rootsOpen}>{snapshot.roots.map(root => <div className="mp-library-root" key={root.id}>
       <span title={root.canonical_path}>{root.canonical_path}（{root.track_count} 首）</span>
       <button disabled={busy} onClick={() => void importFolder(root)}>重新扫描</button>
       <button disabled={busy} onClick={() => void remove("root", root.id)}>移除目录</button>
     </div>)}</div>
-    <div className="mp-library-tracks">{tracks.map(track => <div className="mp-library-track" key={track.id} onContextMenu={event=>requestAddToPlaylist(event,toSong(libraryTrack(track)), () => { void remove("track", track.id); })} onDoubleClick={() => play(track.id)}>
+    <div className="mp-library-columns" aria-hidden="true"><span>歌曲</span><span>歌手</span><span>时长</span><span>状态</span><span>操作</span></div>
+    <div ref={trackList} className="mp-library-tracks" role="region" aria-label="曲库歌曲列表" tabIndex={0}>{tracks.map(track => <div className={"mp-library-track" + (currentId === track.id ? " is-current" : "")} aria-current={currentId === track.id ? "true" : undefined} key={track.id} onContextMenu={event=>requestAddToPlaylist(event,toSong(libraryTrack(track)), () => { void remove("track", track.id); })} onDoubleClick={() => play(track.id)}>
       <button className="mp-library-title" disabled={track.availability !== "available"} onClick={() => play(track.id)} title={track.canonical_path}><TrackArtwork song={toSong(libraryTrack(track))} revision={track.cover_key ?? ""} /><span>{track.title}</span></button>
-      <span>{track.artists.join(" / ") || "未知作者"}</span>
+      <span className="mp-library-artist" title={track.artists.join(" / ")}>{track.artists.join(" / ") || "未知作者"}</span>
       <span>{track.duration_ms === null ? "—" : fmtTime(track.duration_ms / 1000)}</span>
       <span>{track.availability === "missing" ? "文件缺失" : track.availability === "unreadable" ? "无法读取" : track.lyric_path ? "LRC" : "本地"}</span>
       <div className="mp-library-track-actions" onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
-        <button disabled={busy} onClick={() => void reveal(track.id)} aria-label={`在文件夹中打开${track.title}`}>在文件夹中打开</button>
+        <button disabled={busy} onClick={() => void reveal(track.id)} title="在文件夹中打开" aria-label={`在文件夹中打开${track.title}`}>定位</button>
         <button disabled={busy} onClick={() => setEditing(track)} aria-label={`编辑歌曲信息${track.title}`}>详情/编辑</button>
-        <button disabled={busy} onClick={() => void remove("track", track.id)} aria-label={`从曲库移除${track.title}`}>移除曲目</button>
+        <button disabled={busy} onClick={() => void remove("track", track.id)} title="从曲库移除，保留原文件" aria-label={`从曲库移除${track.title}`}>移除</button>
       </div>
     </div>)}</div>
     {!loading && !snapshot.tracks.length && <div className="mp-lyric-empty">导入歌曲或音乐文件夹后，重启仍可使用曲库。</div>}
+    {!loading && snapshot.tracks.length > 0 && !filtered.length && <div className="mp-lyric-empty">没有匹配的歌曲，试试其他歌名或歌手。</div>}
     {loading && <div role="status">正在读取曲库…</div>}
-    {pages > 1 && <div className="mp-library-actions"><button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pages}</span><button disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>下一页</button></div>}
+    <div className="mp-library-pagination"><span>{query ? `找到 ${filtered.length} 首` : `共 ${snapshot.tracks.length} 首`}</span>{pages > 1 && <><button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pages}</span><button disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>下一页</button></>}</div>
     {editing && <LibraryMetadataEditor key={editing.id} track={editing} onSave={metadata => saveMetadata(editing.id, metadata)} onClose={() => setEditing(null)} />}
     {duplicates > 0 && <LibraryDialog title="导入完成" onClose={() => setDuplicates(0)}>
       <p>检测到 {duplicates} 首重复歌曲，已自动跳过</p>

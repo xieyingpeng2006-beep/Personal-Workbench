@@ -51,6 +51,32 @@ it("shares a full-DPR lens across equal surfaces and releases unmounted or offsc
   expect(second.hasAttribute("data-liquid-glass")).toBe(false);
 });
 
+it("reuses a reopened surface without retaining its inactive SVG filter", async () => {
+  const el = surface(); const io = install();
+  io.show(el); await settle();
+  io.show(el, false); await settle();
+  expect(published).toHaveLength(0);
+  io.show(el); await settle();
+  expect(published).toHaveLength(1);
+  expect(material.createLensMap).toHaveBeenCalledTimes(1);
+  // A new DPR still needs its own map.
+  vi.stubGlobal("devicePixelRatio", 2); window.dispatchEvent(new Event("resize")); await settle();
+  expect(material.createLensMap).toHaveBeenCalledTimes(2);
+});
+
+it("evicts old lens maps after the bounded cache fills", async () => {
+  const el = surface(); const io = install();
+  io.show(el); await settle();
+  for (let w = 81; w <= 93; w++) {
+    Object.defineProperty(el, "offsetWidth", { value: w });
+    window.dispatchEvent(new Event("resize")); await settle();
+  }
+  expect(material.createLensMap).toHaveBeenCalledTimes(14);
+  Object.defineProperty(el, "offsetWidth", { value: 80 });
+  window.dispatchEvent(new Event("resize")); await settle();
+  expect(material.createLensMap).toHaveBeenCalledTimes(15);
+});
+
 it("discovers dynamic body portals and island/capsule surfaces while honoring explicitly opted-out surfaces", async () => {
   const io = install();
   const portal = document.createElement("section"); portal.className = "player-dock"; document.body.append(portal);

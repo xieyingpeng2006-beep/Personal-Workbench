@@ -30,6 +30,7 @@ import { player } from "./lib/player";
 import "./App.css";
 import "./styles/ui.css";
 import "./styles/personalization.css";
+import "./styles/alignment.css";
 
 export default function App() {
   const {
@@ -47,6 +48,8 @@ export default function App() {
   const dialogs = useAppDialogs(state, setView);
   const { openModal } = dialogs;
   const [musicPlayerOpen, setMusicPlayerOpen] = useState(false);
+  const openMusicPlayer = useCallback(() => setMusicPlayerOpen(true), []);
+  const closeMusicPlayer = useCallback(() => setMusicPlayerOpen(false), []);
   const hasDock = usePlayerValue(() => !!player.song) && !musicPlayerOpen;
   useReminders(state);
   const [locked, setLocked] = useState<boolean>(() => {
@@ -168,7 +171,7 @@ export default function App() {
         </aside>
       )}
 
-      <MusicPlayer open={musicPlayerOpen} onClose={() => setMusicPlayerOpen(false)} onOpen={() => setMusicPlayerOpen(true)} showToast={showToast} />
+      <MusicPlayer open={musicPlayerOpen} onClose={closeMusicPlayer} onOpen={openMusicPlayer} showToast={showToast} />
 
       <AppDialogs dialogs={dialogs} applications={applications} state={state} showToast={showToast}
         onSave={async (type, id, obj) => { await (id ? updateRecord(type, id, obj) : createRecord(type, obj)); }} />

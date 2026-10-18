@@ -203,7 +203,7 @@ function VinylRecord({full,playing,url,identity}:{full:boolean;playing:boolean;u
   </div>;
 }
 
-export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
+export const MusicSong = memo(function MusicSong({ full, localLayout = false }: { full: boolean; localLayout?: boolean }) {
   const song = usePlayerValue(() => player.displaySong);
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const playing = usePlayerValue(() => player.playing);
@@ -220,6 +220,17 @@ export const MusicSong = memo(function MusicSong({ full }: { full: boolean }) {
             <div className="mp-song-artist">{song ? `${song.artist}${song.album ? " · " + song.album : ""}` : ""}</div>
             {song && <span className="mp-source-label" aria-label="当前播放音源">{sourceLabel}</span>}
             <MusicLyrics full />
+          </div>
+        </div>
+      ) : localLayout ? (
+        <div className="mp-main mp-local-stage">
+          <div className="mp-left">
+            <VinylRecord full={false} playing={p.playing} url={coverUrl} identity={`${song?.source}:${song?.id}`}/>
+          </div>
+          <div className="mp-local-copy">
+            <div className="mp-song-name" title={song?.name}>{song ? song.name : "还没有播放歌曲"}</div>
+            <div className="mp-song-artist" title={song ? `${song.artist}${song.album ? " · " + song.album : ""}` : undefined}>{song ? `${song.artist}${song.album ? " · " + song.album : ""}` : "从下方曲库选择歌曲播放"}</div>
+            <MusicLyrics />
           </div>
         </div>
       ) : (

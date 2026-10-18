@@ -33,8 +33,20 @@ export function createLensMap(width: number, height: number, radius: number, dpr
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法生成玻璃折射位移图");
   const image = ctx.createImageData(canvas.width, canvas.height);
+  // Most of a capsule is the flat, neutral field. Fill that once and calculate
+  // only its rim, at the original DPR. Packing is endian-independent.
+  const neutral = new Uint32Array(new Uint8Array([128, 128, 0, 255]).buffer)[0];
+  new Uint32Array(image.data.buffer, image.data.byteOffset, image.data.byteLength / 4).fill(neutral);
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  const band = Math.max(1, Math.min(24, Math.min(width, height) * .145));
   for (let y = 0; y < canvas.height; y++) {
+    const cy = (y + .5) / ratio;
+    const inset = cy < band || cy > height - band ? width / 2
+      : cy >= r && cy <= height - r ? band : r + band;
+    const left = Math.min(canvas.width, Math.ceil(inset * ratio));
+    const right = Math.max(left, Math.floor((width - inset) * ratio));
     for (let x = 0; x < canvas.width; x++) {
+      if (x === left && right > left) { x = right - 1; continue; }
       const v = lensVector((x + .5) / ratio, (y + .5) / ratio, width, height, radius);
       const i = (y * canvas.width + x) * 4;
       image.data[i] = Math.round((.5 + v.x * .5) * 255);

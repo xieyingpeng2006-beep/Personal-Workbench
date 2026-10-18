@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { Sidebar } from "../src/components/navigation/Sidebar";
@@ -195,7 +195,7 @@ it("measures wrapped control heights and disconnects the observer on unmount", a
   const { MusicPlayer } = await import("../src/components/MusicPlayer"); const { unmount } = render(<MusicPlayer open onClose={vi.fn()} />);
   expect((document.querySelector(".mp-mask") as HTMLElement).style.getPropertyValue("--music-bar-height")).toBe("124px");
   act(() => { height = 176; changes.forEach(changed => changed()); });
-  expect((document.querySelector(".mp-mask") as HTMLElement).style.getPropertyValue("--music-bar-height")).toBe("176px");
+  await waitFor(() => expect((document.querySelector(".mp-mask") as HTMLElement).style.getPropertyValue("--music-bar-height")).toBe("176px"));
   unmount(); expect(disconnect).toHaveBeenCalled(); measure.mockRestore();
 });
 

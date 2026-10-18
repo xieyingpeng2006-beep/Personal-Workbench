@@ -2,7 +2,7 @@ import { MusicAccounts } from "./music/MusicAccounts";
 import { useMusicAccounts, type AccountPlatform } from "../hooks/useMusicAccounts";
 import { BackgroundSurface, useBackgrounds } from "./Backgrounds";
 import { TrackArtwork } from "./music/TrackArtwork";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { player, Song } from "../lib/player";
 import { RequestCancelled, RequestScope } from "../lib/requests";
@@ -30,7 +30,7 @@ const SOURCES = [
 interface SearchState { kw: string; results: Song[]; searchErr: string; showResults: boolean; resultKeyword: string }
 const emptySearch = (): SearchState => ({ kw: "", results: [], searchErr: "", showResults: false, resultKeyword: "" });
 
-export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?: () => void; showToast?: (message: string) => void }) {
+export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?: () => void; showToast?: (message: string) => void }) {
   const root = useRef<HTMLDivElement | null>(null);
   const bar = useRef<HTMLDivElement | null>(null), dock = useRef<HTMLDivElement | null>(null);
   usePlayerKeyboard(props.open, root);
@@ -178,7 +178,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
       <div className="player-dock-progress"><MusicProgress /></div>
       <MusicControls onToggleList={trigger => { props.onOpen?.(); openDrawer("queue", trigger); }} />
     </div>}
-    <div ref={root} className={"mp-mask" + (lyricsMode ? " mp-pure" : "") + (drawer ? " mp-with-drawer" : "") + (props.open ? "" : " hidden")}
+    <div ref={root} className={"mp-mask" + (lyricsMode ? " mp-pure" : source === "local" ? " mp-local" : "") + (drawer ? " mp-with-drawer" : "") + (props.open ? "" : " hidden")}
       style={{ "--music-bar-height": `${barHeight}px` } as CSSProperties}>
       <BackgroundSurface target="player" active={props.open} pure={lyricsMode} />
       {lyricsMode && !backgrounds.player?.url && <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
@@ -229,7 +229,7 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
         </div>
       )}
 
-      <div className="music-stage"><MusicSong full={lyricsMode} /></div>
+      <div className="music-stage"><MusicSong full={lyricsMode} localLayout={source === "local"} /></div>
       <LocalLibrary active={props.open && source === "local" && !lyricsMode} showToast={props.showToast} />
       <MusicError />
       <div ref={bar} className="mp-bar island-surface">
@@ -261,4 +261,4 @@ export function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?
     </div><PlaylistContextMenu /></>,
     document.body,
   );
-}
+});

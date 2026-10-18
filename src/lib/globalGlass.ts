@@ -13,6 +13,17 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
   const targets = new Map<HTMLElement, Target>();
   const pending = new Set<HTMLElement>();
   const pool = new Map<string, GlassGeometry>();
+  // Reopening an island may reuse its PNG, while inactive SVG filters are still
+  // released immediately. Bound both entry count and retained data-URL bytes.
+  const maps = new Map<string, string>();
+  const retainMap = (key: string, map: string) => {
+    maps.delete(key); maps.set(key, map);
+    let bytes = [...maps.values()].reduce((total, value) => total + value.length * 2, 0);
+    while (maps.size > 12 || bytes > 4 * 1024 * 1024) {
+      const first = maps.keys().next().value!;
+      bytes -= maps.get(first)!.length * 2; maps.delete(first);
+    }
+  };
   let frame = 0, disposed = false, serial = 0, dirty = false, warned = false;
   const clear = (el: HTMLElement) => {
     el.removeAttribute("data-liquid-glass");
@@ -65,8 +76,11 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
       if (!pool.has(key)) {
         if (created >= 3) continue;
         try {
-          pool.set(key, { id: `${prefix}-${++serial}`, width, height, map: createLensMap(width, height, r, dpr) });
-          created++; dirty = true;
+          let map = maps.get(key);
+          if (!map) { map = createLensMap(width, height, r, dpr); created++; }
+          retainMap(key, map);
+          pool.set(key, { id: `${prefix}-${++serial}`, width, height, map });
+          dirty = true;
         } catch (error) {
           target.key = null; el.dataset.liquidGlass = "fallback"; pending.delete(el);
           if (!warned) { console.warn("液态玻璃位移图不可用，保留背景模糊与可读性", error); warned = true; }
@@ -102,6 +116,7 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
   window.addEventListener("resize", refresh);
   return () => {
     disposed = true; cancelAnimationFrame(frame); mutations.disconnect(); resize.disconnect(); intersection.disconnect();
-    targets.forEach((_target, el) => clear(el)); targets.clear(); pending.clear(); pool.clear();
+    window.removeEventListener("resize", refresh);
+    targets.forEach((_target, el) => clear(el)); targets.clear(); pending.clear(); pool.clear(); maps.clear();
   };
 }
