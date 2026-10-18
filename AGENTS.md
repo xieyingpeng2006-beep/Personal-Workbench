@@ -1,5 +1,7 @@
 # AGENTS.md
 
+> **网易云官方网页登录（2026-10-19）：节点式双栏毛玻璃账号面板、亮暗主题、可关闭连线、扫码等待/绿色保存状态及手动Cookie兜底已实现。独立800×600隐私WebView，工作线程读取HttpOnly MUSIC_U，SQLite成功后自动关闭并通知主窗口，保留独立验证与单例Audio。324前端/167 Rust、严格Clippy和构建通过；隔离原生窗口/合成Cookie保存关闭测试通过，开发版已启动，真实扫码待用户验收。最新第六十三节、PROJECT_SUMMARY.md7.54、docs/NETEASE_LOGIN.md。**
+
 > **本地曲库布局/全局视觉对齐（2026-10-18）：本地歌名/歌手移到右侧歌词上方，唱片按实际舞台高度避让；目录默认折叠为数量，歌曲区占剩余空间并独立滚动。全局文字位置/字号/颜色/对比度、卡片间距及玻璃重复计算优化已实施。319前端/163 Rust、严格Clippy及构建通过；原生布局/Audio状态保持验证通过，开发版供人工验收。最新第六十二节、PROJECT_SUMMARY.md 7.53、docs/VISUAL_ALIGNMENT.md。**
 
 > **本地歌词/封面修复（2026-10-17）：播放及重载实时读取同级LRC，支持清理标点、歌手标题互换、重复标题和UTF-8/GBK；无外挂时读FLAC/Ogg歌词及MP3 USLT。缺失封面播放时补提取为500px JPEG，唱片放大25%。315前端/163 Rust、构建与严格Clippy通过，真实新目录三首歌歌词/封面读取通过。最新第六十一节及PROJECT_SUMMARY.md 7.52；旧目录条目仍保留，人工验收使用新目录曲目。**
@@ -743,3 +745,14 @@ npm run tauri dev已启动；scripts/lx-remove-native-smoke.mjs通过真实IPC�
 - 全局补齐今日卡片间距，统一页头/卡片/正文/说明文字的位置、字号和行高；检查亮暗颜色、日历文字与按钮对比度，自定义背景下本地歌曲信息加字边。保留玻璃透明度、减少透明偏好及财务配色。
 - 前端33文件319项通过，后续换页滚动调整43项相关回归再通过；前端构建通过。Rust163项通过、4项既有opt-in忽略，严格offline/locked Clippy与构建通过，保留MSVC链接提示。隔离Edge验证340首/8目录、四种窗口尺寸、双主题、默认/合成背景、折叠/搜索/分页/文字对比度及网易云位置隔离；主页面八个入口均有双主题截图。
 - 原生实际背景/曲库下，唱片完整位于舞台，歌曲区约272px；目录折叠前后Audio/src/队列/索引/暂停/位置保持，无捕获的pageerror。该次启动未播放歌曲，不作为真实连续出声验收。npm run tauri dev供用户确认实际鼠标手感和外观；未提交、未打包，未改用户文件/账号/曲库数据。父目录与仓库交接同步。
+
+## 六十三、网易云账号面板与官方 WebView 登录（2026-10-19）
+
+- 用户明确批准组件拆分及实施顺序：检查点→前端→后端→保存成功自动关闭和绿色联动。检查点 `.codex-checkpoints/netease-login-20261018` 的 before.bundle 验证通过，起点 e021214b295a31bd0ca68c8ea41f5e84e012be44。
+- MusicAccounts 拆分平台节点、可隐藏 SVG 连线、官方登录操作和手动 Cookie 表单。独立 Portal 面板、焦点循环、Escape/关闭、亮暗/窄屏及减少动态/透明适配；占位平台点击只提示暂不支持，不恢复任何已删除音源。
+- 新增 open_netease_login_webview、netease_login_status、cancel_netease_login，仅 main 可调用。800×600 WebviewWindowBuilder 加载指定官方登录地址，隐私会话隔离，官方 HTTPS 顶层导航限制，额外弹窗拒绝。远程网页不获主窗口数据库/文件权限。
+- spawn_blocking 中调用 cookies_for_url，读取 HttpOnly/Secure 的 MUSIC_U；仅保存必要字段，不将 Cookie 放进事件/日志。读取10秒、总等待5分钟，支持聚焦、关闭、取消、超时、保存失败。会话锁串行化手动提交和扫码提交，旧会话失效；SQLite成功才关闭并通知 saved，在线验证沿用AccountTasks/revision/CAS。
+- 前端按sequence去重/隔离迟到事件，成功走统一缓存失效与账号刷新，取消旧搜索/歌单请求。播放器单例/src/队列/播放意图不改动。捕获保存与在线验证状态分别显示，不凭 Cookie 推断VIP。
+- 324项前端全量、167项Rust通过（4项既有opt-in忽略），最后账号9项复测通过，两端构建及严格Clippy通过。既有图标测试补等待异步busy=false，原断言/场景保留。详细证据见 docs/NETEASE_LOGIN.md。
+- 新增 native smoke example 使用生产login.rs和内存SQLite存储替身，验证实际窗口尺寸/HttpOnly读取/自动关闭/重复聚焦/隐私会话/失败与取消/主窗口边界；不接触用户数据库。独立example补Common Controls v6 manifest修复TaskDialogIndirect入口点问题；测试保留无图标资源和WebView退出注销提示，生产构建保留既有MSVC提示。
+- 开发版已启动，检测到用户已打开账号面板后未继续自动操作。真实扫码与在线账号验收留给用户；未提交、未打包。父目录文档同步。

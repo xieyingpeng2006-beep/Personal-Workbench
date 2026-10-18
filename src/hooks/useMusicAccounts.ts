@@ -36,7 +36,11 @@ export function useMusicAccounts(open: boolean, toast?: (message: string) => voi
   useEffect(() => {
     mounted.current = true;
     platforms.forEach(platform => { void refresh(platform); });
-    return () => { mounted.current = false; };
+    const unsubscribe = musicService.onAccountChanged(platform => {
+      if (platform !== "netease") return;
+      epochs.current[platform]++; void refresh(platform);
+    });
+    return () => { mounted.current = false; unsubscribe(); };
   }, []);
   useEffect(() => {
     if (!open) return;

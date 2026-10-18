@@ -54,7 +54,7 @@ pub(super) async fn set_music_cookie_impl(
     platform: String,
     cookie: String,
 ) -> Result<(), String> {
-    store::save(&app, &platform, &cookie).await
+    super::login::save_manual(&app, &platform, &cookie).await
 }
 
 fn invalid_cookie() -> String {

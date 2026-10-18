@@ -1,4 +1,5 @@
 import { MusicAccounts } from "./music/MusicAccounts";
+import { useNeteaseLogin } from "../hooks/useNeteaseLogin";
 import { useMusicAccounts, type AccountPlatform } from "../hooks/useMusicAccounts";
 import { BackgroundSurface, useBackgrounds } from "./Backgrounds";
 import { TrackArtwork } from "./music/TrackArtwork";
@@ -56,6 +57,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
     setDrawer(previous => previous === kind ? null : kind);
   };
   const [showCookie, setShowCookie] = useState(false);
+  const login = useNeteaseLogin();
   const accounts = useMusicAccounts(props.open && showCookie, props.showToast);
   const cookieNetease = accounts.statuses.netease.configured ?? !["unconfigured", "unsupported"].includes(accounts.statuses.netease.status);
 
@@ -76,6 +78,12 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
   const searchRequests = useRef(new RequestScope());
   const playlistRequests = useRef(new RequestScope());
   const mounted = useRef(false);
+  useEffect(() => musicService.onAccountChanged(platform => {
+    if (platform !== "netease") return;
+    searchRequests.current.cancel(); playlistRequests.current.cancel();
+    setSearching(false); setPls(null); setShowPls(false); setPlsErr("");
+    setSearchStates(states => ({ ...states, netease: emptySearch() }));
+  }), []);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; searchRequests.current.cancel(); playlistRequests.current.cancel(); };
@@ -183,7 +191,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
       <BackgroundSurface target="player" active={props.open} pure={lyricsMode} />
       {lyricsMode && !backgrounds.player?.url && <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
       <div className="mp-top">
-        {accounts.error && <div role="alert" style={{ color: "var(--text-1)" }}>{accounts.error}</div>}
+        {accounts.error && !showCookie && <div role="alert" style={{ color: "var(--text-1)" }}>{accounts.error}</div>}
         <div className="mp-brand"><Icon name="star" size={18} />音乐</div>
         <div className="mp-tabs">
           {SOURCES.map((s) => (
@@ -195,7 +203,8 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
             账号
           </button>
         </div>
-        {showCookie && <MusicAccounts statuses={accounts.statuses} busy={accounts.busy} inputs={cookieInputs}
+        {props.open && showCookie && <MusicAccounts statuses={accounts.statuses} busy={accounts.busy} inputs={cookieInputs}
+          accountError={accounts.error} login={login.state} onOpenLogin={() => { void login.open(); }} onCancelLogin={() => { void login.cancel(); }} onClose={() => setShowCookie(false)}
           onInput={(platform, value) => setCookieInputs(inputs => ({ ...inputs, [platform]: value }))}
           onSave={(platform, clear) => { void saveCookie(platform, clear); }} onVerify={platform => { void accounts.verify(platform); }} />}
         {source !== "local" && <div className="mp-search">

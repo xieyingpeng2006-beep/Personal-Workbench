@@ -183,7 +183,7 @@ export class MusicService {
     await this.adapter(id).saveAccount(cookie.trim());
     this.accountCommitted(id);
   }
-  private accountCommitted(id: SourceId) {
+  accountCommitted(id: SourceId) {
     this.accountEpochs.set(id, (this.accountEpochs.get(id) ?? 0) + 1);
     this.invalidateUrls(id);
     if (id === "netease") {

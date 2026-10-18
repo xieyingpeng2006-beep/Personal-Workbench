@@ -131,7 +131,7 @@ fn launch(
         }
     })
 }
-pub(super) async fn save(
+pub(crate) async fn save(
     app: &tauri::AppHandle,
     platform: &str,
     cookie: &str,

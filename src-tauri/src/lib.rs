@@ -44,6 +44,7 @@ pub fn run() {
         .manage(requests::Requests::default())
         .manage(music::media_session::MediaSessions::default())
         .manage(music::account::AccountTasks::default())
+        .manage(music::login::LoginManager::default())
         .manage(library::ScanTasks::default())
         .manage(library::LibraryState::default())
         .manage(backgrounds::BackgroundState::default())
@@ -119,6 +120,9 @@ pub fn run() {
             music::media_session::music_suspend_session,
             music::music_lyric,
             music::set_music_cookie,
+            music::login::open_netease_login_webview,
+            music::login::netease_login_status,
+            music::login::cancel_netease_login,
             music::has_music_cookie,
             music::account::store::music_account_status,
             music::account::store::music_verify_account,

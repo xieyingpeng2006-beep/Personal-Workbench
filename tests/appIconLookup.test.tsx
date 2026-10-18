@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AppIconPicker } from "../src/components/AppIconPicker";
@@ -29,7 +29,7 @@ it("keeps uploads and valid cached icons offline, and falls back without blockin
   expect(invoke).not.toHaveBeenCalled();
   vi.mocked(invoke).mockRejectedValue(Error("offline"));view.rerender(<AppIconPicker {...props} app={app}/>);
   await screen.findByText(/暂时无法获取图标/);expect(props.onAutoChange).not.toHaveBeenCalled();
-  expect(props.onBusy).toHaveBeenLastCalledWith(false);
+  await waitFor(() => expect(props.onBusy).toHaveBeenLastCalledWith(false));
 });
 it("normalizes quoted executable paths and retries a failed lookup without editing the target",async()=>{
   vi.useFakeTimers();
