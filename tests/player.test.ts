@@ -4,7 +4,7 @@ import type { Song } from "../src/lib/player";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 class AudioStub extends EventTarget {
-  src = ""; volume = 1; currentTime = 0; duration = 0; paused = true; ended = false; error: { code: number } | null = null;
+  src = ""; volume = 1; currentTime = 0; duration = 0; readyState = 1; paused = true; ended = false; error: { code: number } | null = null;
   removeAttribute(name: string) { if (name === "src") this.src = ""; }
   load() { this.currentTime = 0; this.ended = false; this.error = null; }
   play = vi.fn(async () => { this.paused = false; });

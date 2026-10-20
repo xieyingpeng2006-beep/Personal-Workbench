@@ -1,7 +1,7 @@
 pub(crate) mod account;
-pub(crate) mod login;
 mod failure;
 mod http;
+pub(crate) mod login;
 pub mod media_session;
 mod netease;
 /* 网易云官方免费通道；本地曲库通过受控 asset 播放。 */
@@ -69,6 +69,57 @@ pub async fn music_search(
 pub struct PlaybackReply {
     pub audio_url_present: bool,
     pub url: Option<String>,
+}
+
+#[tauri::command]
+pub async fn netease_search_artists(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    keyword: String,
+) -> Result<Vec<netease::artist::Artist>, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            netease::artist::search(window.app_handle(), &keyword)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn netease_get_artist_detail(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    artist_id: String,
+) -> Result<netease::artist::Artist, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            netease::artist::detail(window.app_handle(), &artist_id)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn netease_get_artist_songs(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    artist_id: String,
+) -> Result<Vec<MusicItem>, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            netease::artist::songs(window.app_handle(), &artist_id)
+                .await
+                .map_err(failure::public)
+        })
+        .await
 }
 
 #[tauri::command]

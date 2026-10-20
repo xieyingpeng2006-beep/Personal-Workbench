@@ -21,6 +21,9 @@ export interface PlaybackResource {
   suspend?: () => Promise<void>;
 }
 export interface SearchPage { items: Track[]; nextCursor?: string }
+export interface NeteaseArtist {
+  id: string; name: string; avatar: string; brief: string; fans: number | null; songCount: number | null;
+}
 export type LyricResult = ({ status: "available"; lrc: string } | { status: "none" | "unsupported"; lrc: "" })
   & { notice?: string; retryAt?: number };
 export interface AccountStatus {

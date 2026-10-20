@@ -41,12 +41,24 @@ fn summary(body: Option<&[u8]>) -> serde_json::Value {
         Ok(data) => serde_json::json!({
             "code": data["code"].as_i64(),
             "song_code": data["data"][0]["code"].as_i64(),
+            "song_id": data["data"][0]["id"].as_u64(),
+            "fee": data["data"][0]["fee"].as_i64(),
+            "payed": data["data"][0]["payed"].as_i64(),
+            "flag": data["data"][0]["flag"].as_i64(),
+            "expi": data["data"][0]["expi"].as_i64(),
+            "bitrate": data["data"][0]["br"].as_i64(),
+            "trial": data["data"][0]["freeTrialInfo"].is_object(),
             "audio_url_present": data["data"][0]["url"].as_str().is_some_and(|url| !url.trim().is_empty()),
             "search_items": data["result"]["songs"].as_array().map(Vec::len),
             "lyric_characters": data["lrc"]["lyric"].as_str().map(|lyric| lyric.chars().count()),
         }),
         Err(_) => serde_json::json!({"invalid_json": true, "bytes": body.len()}),
     }
+}
+
+pub(super) fn playback_id(id: &str) {
+    // input_id has already accepted a numeric identifier. Never log a signed URL.
+    println!("[netease.playback] requested_song_id={id}");
 }
 
 pub(super) fn response(
@@ -89,6 +101,17 @@ mod tests {
             .to_string()
             .contains("private"));
         assert_eq!(summary(None)["body"], "omitted");
+    }
+
+    #[test]
+    fn playback_summary_keeps_pricing_and_trial_evidence_but_no_signed_url() {
+        let body = br#"{"code":200,"data":[{"id":123,"code":200,"url":"https://cdn.invalid/private-signature","fee":1,"payed":0,"flag":8,"expi":1200,"br":128000,"freeTrialInfo":{"start":0,"end":30}}]}"#;
+        let safe = summary(Some(body));
+        assert_eq!(safe["song_id"], 123);
+        assert_eq!(safe["fee"], 1);
+        assert_eq!(safe["trial"], true);
+        assert_eq!(safe["audio_url_present"], true);
+        assert!(!safe.to_string().contains("private-signature"));
     }
 
     #[test]

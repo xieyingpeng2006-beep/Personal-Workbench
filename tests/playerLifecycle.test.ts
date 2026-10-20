@@ -55,7 +55,7 @@ it("stops/releases the old source and removes handlers before waiting for the ne
   expect(audio.listenerCount).toBe(0);
   url.resolve("https://audio/b"); await task;
   expect(player.audio).toBe(audio); expect(AudioStub.instances).toHaveLength(1);
-  expect(audio.src).toBe("https://audio/b"); expect(audio.listenerCount).toBe(6);
+  expect(audio.src).toBe("https://audio/b"); expect(audio.listenerCount).toBe(8);
   audio.ended = true;
   oldHandlers.forEach(handler => handler.call(audio, new Event("ended"))); await flush();
   expect(player.index).toBe(1); expect(audio.src).toBe("https://audio/b");
@@ -129,7 +129,7 @@ it("repeated switching has only one listener per event and one active Audio", as
   await player.setQueue([song("a"), song("b")], 0);
   for (let i = 0; i < 8; i++) await player.playAt(i % 2, true);
   expect(AudioStub.instances).toHaveLength(1);
-  expect(audio.listenerCount).toBe(6);
+  expect(audio.listenerCount).toBe(8);
   for (const listeners of audio.listeners.values()) expect(listeners.size).toBe(1);
 });
 

@@ -1,5 +1,11 @@
 # AGENTS.md
 
+> **网易云搜索与歌手主页（2026-10-20）：完整在线歌曲列表、同名歌手卡片/热门曲预取、独立歌手主页及返回已实现；复用现有Cookie/取消/单Audio。真实IPC“曾沛慈”10763返回50首。337前端/173 Rust、严格Clippy及构建通过，亮暗双尺寸页面验证；详见第六十六节、PROJECT_SUMMARY.md7.57与docs/NETEASE_ARTISTS.md。**
+
+> **网易云CDN 403客户端标识修复（2026-10-19）：对照本机Mineradio及同账号原歌曲ID实测，官方播放请求补`os=pc`可将第1/5首新地址403转为206；只规范化请求，不改SQLite账号、不换歌曲/音源。333前端/171 Rust、严格Clippy及构建通过；最终原生联调见第六十五节和docs/NETEASE_CDN_CLIENT_CONTEXT.md。**
+
+> **网易云断流恢复（2026-10-19）：error/stalled/waiting限次重取官方地址、metadata后保留seek/暂停、代理显式UA/Referer及安全原因诊断已实现。333前端/170 Rust、严格Clippy与构建通过；真实Edge合成HTTP断流/停滞续播通过。最新第六十四节、PROJECT_SUMMARY.md7.55、docs/NETEASE_PLAYBACK_RECOVERY.md。**
+
 > **网易云官方网页登录（2026-10-19）：节点式双栏毛玻璃账号面板、亮暗主题、可关闭连线、扫码等待/绿色保存状态及手动Cookie兜底已实现。独立800×600隐私WebView，工作线程读取HttpOnly MUSIC_U，SQLite成功后自动关闭并通知主窗口，保留独立验证与单例Audio。324前端/167 Rust、严格Clippy和构建通过；隔离原生窗口/合成Cookie保存关闭测试通过，开发版已启动，真实扫码待用户验收。最新第六十三节、PROJECT_SUMMARY.md7.54、docs/NETEASE_LOGIN.md。**
 
 > **本地曲库布局/全局视觉对齐（2026-10-18）：本地歌名/歌手移到右侧歌词上方，唱片按实际舞台高度避让；目录默认折叠为数量，歌曲区占剩余空间并独立滚动。全局文字位置/字号/颜色/对比度、卡片间距及玻璃重复计算优化已实施。319前端/163 Rust、严格Clippy及构建通过；原生布局/Audio状态保持验证通过，开发版供人工验收。最新第六十二节、PROJECT_SUMMARY.md 7.53、docs/VISUAL_ALIGNMENT.md。**
@@ -756,3 +762,27 @@ npm run tauri dev已启动；scripts/lx-remove-native-smoke.mjs通过真实IPC�
 - 324项前端全量、167项Rust通过（4项既有opt-in忽略），最后账号9项复测通过，两端构建及严格Clippy通过。既有图标测试补等待异步busy=false，原断言/场景保留。详细证据见 docs/NETEASE_LOGIN.md。
 - 新增 native smoke example 使用生产login.rs和内存SQLite存储替身，验证实际窗口尺寸/HttpOnly读取/自动关闭/重复聚焦/隐私会话/失败与取消/主窗口边界；不接触用户数据库。独立example补Common Controls v6 manifest修复TaskDialogIndirect入口点问题；测试保留无图标资源和WebView退出注销提示，生产构建保留既有MSVC提示。
 - 开发版已启动，检测到用户已打开账号面板后未继续自动操作。真实扫码与在线账号验收留给用户；未提交、未打包。父目录文档同步。
+## 六十四、网易云断流恢复与播放诊断（2026-10-19）
+
+- 用户已确认第六十三节真实网页登录正常；本次授权修复断流/seek失败、代理请求头、VIP/版权提示。修改前保存并验证 `.codex-checkpoints/netease-recovery-20261019/before.bundle`，HEAD为7c03dd7cad541568aebb256f89fe36c4410ae516。
+- 单例Audio新增error/stalled/waiting恢复，8秒无进度才处理停滞，每次播放最多2次重取；强制清本曲URL缓存、撤销旧媒体会话，metadata后按原/最新seek恢复，并保留暂停意图、歌词、封面与队列。切歌/销毁/取消隔离迟到结果，metadata/play有界等待。
+- Rust每跳显式Windows Chrome UA与网易云Referer，保持Range和Cookie/CDN边界。新增安全CDN状态/断流分类及歌曲ID/code/fee/试听标记诊断；空URL不再猜测VIP/版权，明确版权消息才显示暂无版权。
+- 前端333/Rust170通过（Rust4项既有忽略）、严格Clippy及两端构建通过。真实隔离Edge在截断HTTP流、持续不供数两种合成音频场景恢复到约69秒，Audio不变；生产dev已启动。最终真实只读探测确认：第1/5首1403215687/2015070228官方API200、有URL、fee=1/payed=1，但新地址CDN403；电视原声带1443886268为206。不能归因API404/无URL、不能凭403判无版权或过期。真实长时间续播仍待人工复测。详见docs/NETEASE_PLAYBACK_RECOVERY.md。
+- 最终dev使用检查点内临时配置运行在1422（1420属于另一个项目，不停止其进程），原tauri.conf.json不改；最新日志dev-1422.out.log/dev-1422.err.log。
+- 2026-10-19续接复核：当前播放器专项41项及隔离Edge截断流/持续停滞两场景再通过，均同一Audio、一次重取、约69秒续播。1422服务和原生窗口仍正常响应；未新增业务代码、未重跑全量构建、未操作真实播放状态。真实歌曲完整播放/听感仍待人工验收，详见上述诊断文档续接复核节。
+
+## 六十五、网易云CDN 403桌面客户端上下文（2026-10-19）
+
+- 用户要求继续修复，并提供D:\Mineradio作为参考。先保存并校验`.codex-checkpoints/netease-cdn-403-20261019/before.bundle`，另保存之前的未提交补丁及未跟踪文件；上一轮恢复改动保留。
+- 对照Mineradio本地源码及同账号实测：原官方API有URL但CDN403；HTTP/HTTPS、Referer/Range、码率、禁缓存、仅改接口域名未解决。原请求仅补`os=pc`即206；两首原ID1403215687/2015070228均可取得MP3，不替换为其它录音。不能由此断言网易云内部签名规则，旧“新地址仍403”结论现有修复覆盖。
+- playback_request仅在有账号时覆盖请求中的旧/重复os为唯一os=pc，保留其它Cookie字段，不写回账号、不改变登录与验证、不发送Cookie给CDN。匿名不造凭证；保留原API/域名/128k及单Audio、限次续播；不引入EAPI、第三方源或同曲替换。
+- 333前端/171 Rust通过（4项既有忽略），fmt、严格offline/locked Clippy及两端构建通过，保留MSVC链接提示。最终真实IPC代理/播放验证及开发版状态见docs/NETEASE_CDN_CLIENT_CONTEXT.md。本轮未提交、未打包，父目录交接同步。
+- 最终真实IPC/Rust代理完整读取两首原ID分别3,837,825/3,863,085字节，中段Range206；隔离Edge暂停seek后66秒续播跨过72秒、末尾5秒正常ended，无Audio错误。主窗口Audio/src/暂停/索引保持，测试会话释放；dev1422保留。初次隔离页来源限制已在测试夹具修复并保留失败日志。
+
+## 六十六、网易云完整搜索与歌手主页（2026-10-20）
+
+- 用户明确授权三项搜索/歌手重构。检查点netease-artist-20261019保存并验证bundle及原未提交成果；先前CDN403修复保留。
+- 单曲搜索改用官方cloudsearch/pc取得完整封面/时长；新增歌手搜索、netease_get_artist_detail和netease_get_artist_songs。共用SQLite Cookie、HTTP Client、Requests与前端账号代际；只匹配同名歌手，热门歌曲不受普通搜索30首限制。
+- 搜索和主页共享OnlineSongList，展示500px官方封面、歌名、歌手、专辑、时长、VIP与播放/添加队列；空白/Escape收起、搜索框/Enter重开。歌手卡预取热门曲，主页圆形头像/渐变/简介/粉丝数/播放全部/返回搜索，保持单例Audio。
+- 前端337项、Rust173项通过（4项既有忽略），严格Clippy和两端构建通过。真实IPC曾沛慈10763返回50首、粉丝数；普通搜索30首中两首上游无专辑名显示未知专辑。隔离Edge双尺寸双主题、实际图片加载及控制栏避让通过；人工原生交互/听感待用户确认。
+- 头像原图约18.8MB，使用官方500px图片参数后约298KB；未改本地文件。开发版使用临时1422配置，生产配置未改。细节/证据/限制见docs/NETEASE_ARTISTS.md，未提交或打包；父目录与仓库文档同步。

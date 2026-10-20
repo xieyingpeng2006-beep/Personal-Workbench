@@ -1,13 +1,13 @@
 import { RequestCancelled } from "../requests";
-import { assertCurrent } from "./context";
-import { trackKey } from "./bridge";
+import { assertCurrent, musicInvoke } from "./context";
+import { trackKey, fromSong, toSong } from "./bridge";
 import { MusicError } from "./errors";
 import { netease } from "./adapters/netease";
 import { local } from "./adapters/local";
 import { LocalLyricCache } from "./lyricCache";
 import { isDbReady } from "../db";
 import { lyricStore, type StoredLyrics } from "./lyricStore";
-import type { LyricResult, MusicSourceAdapter, PlaybackResource, RequestContext, SourceId, Track } from "./types";
+import type { LyricResult, MusicSourceAdapter, PlaybackResource, RequestContext, SourceId, Track, NeteaseArtist, Song } from "./types";
 
 const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, "").trim();
 const lyricArtists = (artists: string[]) => artists.flatMap(artist => artist.split(/[\/、,，;；&]/)).map(normalize).filter(Boolean);
@@ -68,6 +68,16 @@ export class MusicService {
   }
   search(id: SourceId, query: string, ctx: RequestContext) {
     return this.read(ctx, () => this.adapter(id).search(query, ctx), id);
+  }
+  searchArtists(keyword: string, ctx: RequestContext) {
+    return this.read(ctx, () => musicInvoke<NeteaseArtist[]>(ctx, "netease_search_artists", { keyword }), "netease");
+  }
+  artistDetail(artistId: string, ctx: RequestContext) {
+    return this.read(ctx, () => musicInvoke<NeteaseArtist>(ctx, "netease_get_artist_detail", { artistId }), "netease");
+  }
+  artistSongs(artistId: string, ctx: RequestContext) {
+    return this.read(ctx, async () => (await musicInvoke<Song[]>(ctx, "netease_get_artist_songs", { artistId }))
+      .map(song => toSong(fromSong(song))), "netease");
   }
   previewLyrics(track: Track, ctx: RequestContext) {
     return this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx), track.ref.source);
@@ -215,6 +225,11 @@ export class MusicService {
     return undefined;
   }
   invalidate(track: Track) { this.urls.delete(trackKey(track)); }
+  refreshPlayback(track: Track, ctx: RequestContext) {
+    this.invalidate(track);
+    this.pending.delete(trackKey(track));
+    return this.resolvePlayback(track, ctx);
+  }
   invalidateUrls(source?: SourceId) {
     if (!source) { this.epoch++; this.urls.clear(); this.pending.clear(); return; }
     for (const [key, resource] of this.urls) if (resource.requestedRef.source === source || resource.resolvedTrack.ref.source === source) this.urls.delete(key);

@@ -1,5 +1,8 @@
 //! Loopback-only leases. Upstream URLs and credentials never cross the IPC boundary.
-use super::{account::read_cookie, http::mclient};
+use super::{
+    account::read_cookie,
+    http::{mclient, USER_AGENT},
+};
 use futures_util::stream;
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, StreamBody};
 use hyper::{
@@ -313,6 +316,7 @@ async fn upstream(
         let mut request = mclient()?
             .request(method.clone(), url.clone())
             .timeout(Duration::from_secs(86400))
+            .header("User-Agent", USER_AGENT)
             .header("Referer", referer(&lease.source))
             .header("Accept-Encoding", "identity");
         if cookie_host(&lease.source, url.host_str().unwrap_or_default()) {
@@ -327,6 +331,14 @@ async fn upstream(
             .await
             .map_err(|_| "[timeout] 音频连接超时")?
             .map_err(|_| "[network] 音频连接失败")?;
+        #[cfg(debug_assertions)]
+        println!(
+            "[media.upstream] source={} HTTP={} range={} redirect={}",
+            lease.source,
+            response.status().as_u16(),
+            range.is_some(),
+            response.status().is_redirection()
+        );
         if !response.status().is_redirection() {
             return Ok(response);
         }
@@ -387,7 +399,12 @@ async fn serve(
     };
     let response = match upstream {
         Ok(response) => response,
-        Err(_) => return Ok(reply(502)),
+        Err(error) => {
+            #[cfg(debug_assertions)]
+            println!("[media.upstream] connection_failed={error}");
+            let _ = error;
+            return Ok(reply(502));
+        }
     };
     let status = response.status();
     if !matches!(status.as_u16(), 200 | 206 | 416) {
@@ -432,14 +449,26 @@ async fn serve(
                     (response, cancel),
                 )),
                 Ok(Ok(None)) => None,
-                _ => Some((
-                    Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "media stream interrupted",
-                    )
-                    .into()),
-                    (response, cancel),
-                )),
+                failure => {
+                    #[cfg(debug_assertions)]
+                    println!(
+                        "[media.stream] interrupted reason={}",
+                        if failure.is_err() {
+                            "idle_timeout"
+                        } else {
+                            "body_read_error"
+                        }
+                    );
+                    let _ = failure;
+                    Some((
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "media stream interrupted",
+                        )
+                        .into()),
+                        (response, cancel),
+                    ))
+                }
             }
         },
     );

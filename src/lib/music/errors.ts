@@ -1,4 +1,4 @@
-export const NETEASE_UNAVAILABLE_MESSAGE = "该歌曲为 VIP/暂无版权，建议前往官方客户端下载并解密后导入本地曲库。";
+export const NETEASE_UNAVAILABLE_MESSAGE = "获取播放地址失败，网易云未提供可用音频。";
 import { RequestCancelled } from "../requests";
 export type MusicErrorKind = "unsupported" | "unavailable" | "timeout" | "auth_required" | "cancelled"
   | "network" | "service" | "invalid_response" | "file_missing" | "permission" | "storage" | "upstream_rejected"
@@ -11,6 +11,15 @@ export class MusicError extends Error {
   constructor(public readonly kind: MusicErrorKind, message: string) { super(message); this.name = "MusicError"; }
   get code() { return Object.entries(publicCodes).find(([, kind]) => kind === this.kind)?.[0] ?? this.kind.toUpperCase(); }
   override toString() { return this.message; }
+}
+export function playbackErrorMessage(error: unknown): string {
+  if (error instanceof MusicError) {
+    if (error.kind === "copyright_restricted") return "暂无版权";
+    if (error.kind === "vip_required") return "该歌曲需要相应的会员或购买权限";
+    if (["unavailable", "invalid_response"].includes(error.kind)) return NETEASE_UNAVAILABLE_MESSAGE;
+    if (["auth_required", "permission"].includes(error.kind)) return error.message;
+  }
+  return "获取播放地址失败：" + String(error);
 }
 export function musicError(error: unknown, fallback: MusicErrorKind = "network"): Error {
   if (error instanceof RequestCancelled || error instanceof MusicError) return error;

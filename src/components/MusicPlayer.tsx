@@ -20,16 +20,18 @@ import { MusicDrawer } from "./music/MusicDrawer";
 import { useMeasuredHeight } from "../hooks/useMeasuredHeight";
 import { MyPlaylists } from "./music/LocalPlaylists";
 import { PlaylistContextMenu } from "./music/PlaylistContextMenu";
-import { requestAddToPlaylist } from "../lib/music/playlists";
 import { AlbumBackdrop } from "./music/CoverImage";
+import { OnlineSongList } from "./music/OnlineSongList";
+import { ArtistPage, ArtistAvatar, type ArtistPreview } from "./music/ArtistPage";
+import "../styles/onlineMusic.css";
 
 const SOURCES = [
   { key: "netease", label: "网易云" },
   { key: "local", label: "本地曲库" },
 ];
 
-interface SearchState { kw: string; results: Song[]; searchErr: string; showResults: boolean; resultKeyword: string }
-const emptySearch = (): SearchState => ({ kw: "", results: [], searchErr: "", showResults: false, resultKeyword: "" });
+interface SearchState { kw: string; results: Song[]; searchErr: string; showResults: boolean; resultKeyword: string; artists: ArtistPreview[]; artistNotice: string }
+const emptySearch = (): SearchState => ({ kw: "", results: [], searchErr: "", showResults: false, resultKeyword: "", artists: [], artistNotice: "" });
 
 export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?: () => void; showToast?: (message: string) => void }) {
   const root = useRef<HTMLDivElement | null>(null);
@@ -40,7 +42,9 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const [source, setSource] = useState<SourceId>("netease");
   const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), local: emptySearch() }));
-  const { kw, results, searchErr, showResults, resultKeyword } = searchStates[source] ?? emptySearch();
+  const { kw, results, searchErr, showResults, resultKeyword, artists, artistNotice } = searchStates[source] ?? emptySearch();
+  const searchBox = useRef<HTMLDivElement>(null), searchPanel = useRef<HTMLDivElement>(null);
+  const [selectedArtist, setSelectedArtist] = useState<ArtistPreview | null>(null);
   const updateSearch = (patch: Partial<SearchState>) => setSearchStates(states => ({ ...states, [source]: { ...(states[source] ?? emptySearch()), ...patch } }));
   const setKw = (kw: string) => updateSearch({ kw, searchErr: "", showResults: false });
   const setResults = (results: Song[]) => updateSearch({ results });
@@ -83,6 +87,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
     searchRequests.current.cancel(); playlistRequests.current.cancel();
     setSearching(false); setPls(null); setShowPls(false); setPlsErr("");
     setSearchStates(states => ({ ...states, netease: emptySearch() }));
+    setSelectedArtist(null);
   }), []);
   useEffect(() => {
     mounted.current = true;
@@ -108,10 +113,22 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
     if (!kw.trim()) setShowResults(false);
   }, [kw]);
 
-  const doSearch = async () => {
+  useEffect(() => {
+    if (!showResults || !props.open) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !searchPanel.current?.contains(event.target) && !searchBox.current?.contains(event.target)) setShowResults(false);
+    };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setShowResults(false); event.preventDefault(); } };
+    document.addEventListener("pointerdown", outside); document.addEventListener("keydown", escape, true);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape, true); };
+  }, [showResults, props.open, source]);
+
+  const doSearch = async (force = false) => {
     if (!kw.trim()) return;
+    if (!force && resultKeyword === kw.trim() && !searchErr) { setShowResults(true); return; }
     const requestId = searchRequests.current.start();
     setSearching(true); setSearchErr("");
+    updateSearch({ artists: [], artistNotice: "" });
     try {
       const page = await musicService.search(sourceId(source), kw.trim(), musicContext(searchRequests.current, requestId));
       const r = page.items.map(toSong);
@@ -120,6 +137,24 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
       setResults(r); setShowResults(true); setShowPls(false); setShowList(false);
       updateSearch({ resultKeyword: kw.trim() });
       if (!r.length) setSearchErr("没有搜到结果");
+      // Artist enrichment is optional and never discards a successful song search.
+      if (source === "netease") void (async () => {
+        const ctx = musicContext(searchRequests.current, requestId);
+        try {
+          const matches = await musicService.searchArtists(kw.trim(), ctx);
+          if (!searchRequests.current.isCurrent(requestId)) return;
+          if (!Array.isArray(matches)) throw new Error("歌手搜索暂不可用");
+          updateSearch({ artists: matches.map(artist => ({ artist })) });
+          if (matches.length && !r.length) setSearchErr("");
+          const previews = await Promise.all(matches.map(async artist => {
+            try { return { artist, songs: await musicService.artistSongs(artist.id, ctx) }; }
+            catch (error) { if (error instanceof RequestCancelled) throw error; return { artist, error: "热门歌曲暂未加载，可进入主页重试" }; }
+          }));
+          if (searchRequests.current.isCurrent(requestId)) updateSearch({ artists: previews });
+        } catch (error) {
+          if (searchRequests.current.isCurrent(requestId) && !(error instanceof RequestCancelled)) updateSearch({ artistNotice: "歌手搜索暂不可用，单曲结果仍可使用" });
+        }
+      })();
     } catch (e) {
       if (searchRequests.current.isCurrent(requestId) && !(e instanceof RequestCancelled)) { setSearchErr(String(e)); setShowResults(true); }
     } finally {
@@ -207,11 +242,12 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
           accountError={accounts.error} login={login.state} onOpenLogin={() => { void login.open(); }} onCancelLogin={() => { void login.cancel(); }} onClose={() => setShowCookie(false)}
           onInput={(platform, value) => setCookieInputs(inputs => ({ ...inputs, [platform]: value }))}
           onSave={(platform, clear) => { void saveCookie(platform, clear); }} onVerify={platform => { void accounts.verify(platform); }} />}
-        {source !== "local" && <div className="mp-search">
+        {source !== "local" && <div className="mp-search" ref={searchBox}>
           <input value={kw} placeholder={`搜索${SOURCES.find((s) => s.key === source)?.label ?? ""}歌曲…`}
             onChange={(e) => setKw(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") doSearch(); }} />
-          <button className="mp-go" onClick={doSearch} disabled={searching}>{searching ? "…" : "搜"}</button>
+            onClick={() => { if (resultKeyword || searchErr) setShowResults(true); }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void doSearch(); }} />
+          <button className="mp-go" onClick={() => void doSearch(true)} disabled={searching}>{searching ? "…" : "搜"}</button>
         </div>}
         <button className={"mp-tab mp-full-toggle" + (lyricsMode ? " cookie-on" : "")} title="软件全屏（点歌词行可跳进度，Esc 退出）"
           onClick={toggleFull}>{lyricsMode ? "退出全屏" : "全屏"}</button>
@@ -219,26 +255,26 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
       </div>
 
       {showResults && !lyricsMode && (
-        <div className="mp-results">
+        <div ref={searchPanel} className="mp-results online-search-results" role="region" aria-label="在线搜索结果">
           <div className="mp-results-head">
             <span>搜索结果{results.length ? `（${results.length}）` : ""}</span>
             <button onClick={() => setShowResults(false)} title="收起"><Icon name="close" size={14} /></button>
           </div>
           {searchErr && <div className="mp-lyric-empty">{searchErr}</div>}
           {searchErr && results.length > 0 && <div className="mp-lyric-hint">保留上次成功搜索：{resultKeyword}</div>}
-          {results.map((s, i) => (
-            <div className="mp-result" key={s.source + s.id + i} onContextMenu={event=>requestAddToPlaylist(event,s)} onDoubleClick={() => playResults(i)}>
-              <TrackArtwork song={s} />
-              <span className="mp-result-name" onClick={() => playResults(i)}>{s.name}{s.fee === 1 && <i className="mp-fee">VIP</i>}</span>
-              <span className="mp-result-artist">{s.artist}</span>
-              <span className="mp-result-album">{s.album}</span>
-              <button onClick={() => { player.setQueue(results, i); }}><Icon name="play" size={13} /></button>
-            </div>
-          ))}
+          {artistNotice && <p className="artist-notice">{artistNotice}</p>}
+          {artists.map(preview => <div className="artist-search-card" key={preview.artist.id}>
+            <ArtistAvatar artist={preview.artist} /><div><span className="artist-eyebrow">歌手</span><strong>{preview.artist.name}</strong>
+              <p>{preview.error || (preview.songs ? `热门歌曲 ${preview.songs.length} 首 · ${preview.songs.slice(0, 2).map(song => song.name).join(" / ")}` : "正在加载热门歌曲…")}</p></div>
+            <button onClick={() => { setSelectedArtist(preview); setShowResults(false); setDrawer(null); }}>进入歌手主页</button>
+          </div>)}
+          <OnlineSongList songs={results} label="在线搜索歌曲列表" onPlay={playResults} showToast={props.showToast} />
         </div>
       )}
 
-      <div className="music-stage"><MusicSong full={lyricsMode} localLayout={source === "local"} /></div>
+      {selectedArtist && source === "netease" && <ArtistPage key={selectedArtist.artist.id} preview={selectedArtist} active={props.open && !lyricsMode}
+        onBack={() => { setSelectedArtist(null); setShowResults(true); searchBox.current?.querySelector("input")?.focus(); }} showToast={props.showToast} />}
+      <div className="music-stage" hidden={!!selectedArtist && source === "netease" && !lyricsMode}><MusicSong full={lyricsMode} localLayout={source === "local"} /></div>
       <LocalLibrary active={props.open && source === "local" && !lyricsMode} showToast={props.showToast} />
       <MusicError />
       <div ref={bar} className="mp-bar island-surface">

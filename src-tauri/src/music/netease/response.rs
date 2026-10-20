@@ -56,7 +56,7 @@ pub(super) fn input_id(value: &str) -> Result<String, String> {
     id(&Value::String(value.to_string())).map_err(|_| error("unavailable", "歌曲或歌单 ID 无效"))
 }
 
-fn track(song: &Value) -> Result<MusicItem, String> {
+pub(super) fn track(song: &Value) -> Result<MusicItem, String> {
     let name = song["name"]
         .as_str()
         .filter(|name| !name.trim().is_empty())
@@ -176,6 +176,28 @@ pub(super) fn playback(data: &Value) -> Result<Option<String>, String> {
     let code = item["code"]
         .as_i64()
         .ok_or_else(|| error("invalid_response", "播放响应缺少歌曲状态码"))?;
+    // fee is a pricing marker, not evidence of a copyright denial. Only an
+    // explicit upstream rights message can produce the rights-specific UI.
+    if !item["url"]
+        .as_str()
+        .is_some_and(|url| !url.trim().is_empty())
+        && [
+            item.get("msg"),
+            item.get("message"),
+            data.get("msg"),
+            data.get("message"),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|message| {
+            ["暂无版权", "无版权", "版权限制"]
+                .iter()
+                .any(|term| message.contains(term))
+        })
+    {
+        return Err(error("copyright_restricted", "暂无版权"));
+    }
     match code {
         200 => match item.get("url") {
             Some(Value::String(url)) if !url.trim().is_empty() => https_url(url).map(Some),
@@ -203,6 +225,22 @@ pub(super) fn playback(data: &Value) -> Result<Option<String>, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_explicit_copyright_denial_is_classified_as_copyright() {
+        for code in [200, 404] {
+            let priced = json!({"code":200,"data":[{"code":code,"url":null,"fee":1}]});
+            assert_eq!(playback(&priced).unwrap(), None);
+            let denied =
+                json!({"code":200,"data":[{"code":code,"url":null,"fee":1,"message":"暂无版权"}]});
+            assert_eq!(
+                playback(&denied).unwrap_err(),
+                "[copyright_restricted] 网易云暂无版权"
+            );
+        }
+        let playable = json!({"code":200,"data":[{"code":200,"url":"https://m1.music.126.net/music","fee":1}]});
+        assert!(playback(&playable).unwrap().is_some());
+    }
 
     #[test]
     fn service_rejection_is_distinct_from_account_expiry_and_does_not_succeed() {

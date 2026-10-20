@@ -225,9 +225,51 @@ fn loopback_streaming_get_head_range_seek_and_416_preserve_http_semantics() {
             .to_ascii_lowercase()
             .contains("referer: https://music.163.com/")
             && r.contains("token=test-only")));
+        assert!(records.iter().all(|r| r
+            .to_ascii_lowercase()
+            .contains(&format!("user-agent: {USER_AGENT}").to_ascii_lowercase())));
         drop(records);
         sessions.release("main", &id).unwrap();
         task.abort();
+    });
+}
+
+#[test]
+fn expired_cdn_status_is_preserved_for_get_and_seek() {
+    tauri::async_runtime::block_on(async {
+        for status in [403, 404] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let upstream = format!("http://{}/expired", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                for _ in 0..2 {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut bytes = [0; 4096];
+                    let size = socket.read(&mut bytes).await.unwrap();
+                    let request = String::from_utf8_lossy(&bytes[..size]).to_ascii_lowercase();
+                    assert!(request.contains("referer: https://music.163.com/"));
+                    assert!(request.contains("user-agent: mozilla/5.0 (windows"));
+                    socket.write_all(format!("HTTP/1.1 {status} Expired\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+                }
+            });
+            let sessions = MediaSessions::default();
+            let id = uuid::Uuid::new_v4().to_string();
+            let url = sessions
+                .create("main", &id, "fixture", upstream, None)
+                .await
+                .unwrap();
+            for range in ["bytes=0-", "bytes=1000-"] {
+                let response = mclient()
+                    .unwrap()
+                    .get(&url)
+                    .header("Range", range)
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(response.status().as_u16(), status);
+            }
+            server.await.unwrap();
+            sessions.release("main", &id).unwrap();
+        }
     });
 }
 

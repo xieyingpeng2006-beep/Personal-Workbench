@@ -1,4 +1,5 @@
-import { NETEASE_UNAVAILABLE_MESSAGE } from "./music/errors";
+import { NETEASE_UNAVAILABLE_MESSAGE, playbackErrorMessage } from "./music/errors";
+import { mediaDeadline, mediaMetadata } from "./music/mediaRecovery";
 /* 音乐播放引擎（Word APP5 需求3）：全局单例，切页/关闭面板不断播 */
 import { RequestScope, RequestCancelled } from "./requests";
 import { fromSong, toSong, trackKey } from "./music/bridge";
@@ -65,6 +66,9 @@ export class PlayerEngine {
   private mediaGeneration = 0;
   private playIntent = false;
   private canAdvance = false;
+  private recovery: { position: number; task?: Promise<void> } | null = null;
+  private recoveryAttempts = 0;
+  private stallTimer: ReturnType<typeof setTimeout> | undefined;
   private unbindMedia: (() => void) | null = null;
   private checkNaturalEnd: (() => void) | null = null;
   private unsubscribeAccount: () => void;
@@ -117,7 +121,7 @@ export class PlayerEngine {
         if (this.mode === "one") void this.playAt(this.index, true);
         else this.next();
       },
-      timeupdate: () => { if (current()) { this.cur = audio.currentTime; this.syncPlaying(); this.emit(); } },
+      timeupdate: () => { if (current() && !this.recovery) { this.cur = audio.currentTime; this.syncPlaying(); this.emit(); } },
       durationchange: () => { if (current()) { this.dur = Number.isFinite(audio.duration) ? audio.duration : 0; this.audioDiagnostic('durationchange');this.emit(); } },
       play: () => {
         if (!current()) return;
@@ -128,12 +132,16 @@ export class PlayerEngine {
       pause: () => {
         if (!current() || !audio.paused) return;
         // Browsers may dispatch pause before a natural ended event.
-        if (!audio.ended) { this.playIntent = false; this.canAdvance = false; }
+        if (!audio.ended && !audio.error && !this.recovery) { this.clearStall(); this.playIntent = false; this.canAdvance = false; }
         this.syncPlaying(); this.emit();
       },
       error: () => {
         if (!current() || !audio.error) return;
         this.audioDiagnostic('error');
+        if (this.recovery) return;
+        if (this.activeSong?.source === "netease" && [2, 4].includes(audio.error.code)) {
+          void this.recoverMedia(); return;
+        }
         if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));
         this.stopMedia();
         this.requests.cancel();
@@ -141,13 +149,100 @@ export class PlayerEngine {
         this.error = "歌曲无法播放（链接失效或格式不支持）";
         this.emit();
       },
+      stalled: () => { if (current()) this.watchStall(); },
+      waiting: () => { if (current()) this.watchStall(); },
     };
     this.checkNaturalEnd = () => handlers.ended(new Event("ended"));
     Object.entries(handlers).forEach(([event, handler]) => audio.addEventListener(event, handler));
     this.unbindMedia = () => Object.entries(handlers).forEach(([event, handler]) => audio.removeEventListener(event, handler));
   }
 
+  private clearStall() { clearTimeout(this.stallTimer); this.stallTimer = undefined; }
+
+  private watchStall() {
+    if (this.stallTimer || this.recovery || !this.playIntent || this.activeSong?.source !== "netease") return;
+    const generation = this.mediaGeneration, position = this.audio.currentTime;
+    this.stallTimer = setTimeout(() => {
+      this.stallTimer = undefined;
+      if (this.disposed || generation !== this.mediaGeneration || !this.playIntent || this.audio.ended || this.audio.paused) return;
+      // stalled also fires when a healthy player already has enough buffered data.
+      if (Math.abs(this.audio.currentTime - position) > .1) return;
+      this.audioDiagnostic("stalled_timeout");
+      void this.recoverMedia();
+    }, 8_000);
+  }
+
+  private recoverMedia(): Promise<void> {
+    if (this.recovery) return this.recovery.task ?? Promise.resolve();
+    if (this.disposed || this.activeSong?.source !== "netease" || !this.loadedKey) return Promise.resolve();
+    const state = { position: Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : this.cur, task: undefined as Promise<void> | undefined };
+    this.recovery = state;
+    state.task = this.restoreMedia(state);
+    return state.task;
+  }
+
+  private async restoreMedia(state: { position: number }) {
+    const song = this.activeSong!, key = this.loadedKey!, track = fromSong(song);
+    this.clearStall();
+    const generation = ++this.mediaGeneration;
+    this.playbackAttempt++;
+    const requestId = this.requests.start(), ctx = musicContext(this.requests, requestId);
+    const current = () => !this.disposed && generation === this.mediaGeneration && this.requests.isCurrent(requestId);
+    // Keep artwork, lyrics, queue and the same Audio. Only replace the failed media lease.
+    this.lyricRequests.cancel(); this.lyricsLoading = false;
+    this.loading = true; this.canAdvance = false; this.cur = state.position;
+    this.error = ""; this.emit();
+    let failure: unknown = new Error("音频连接多次中断，请稍后重试");
+    try {
+      while (current() && this.recoveryAttempts < 2) {
+        this.recoveryAttempts++;
+        this.unbindMedia?.(); this.unbindMedia = null;
+        this.audio.pause(); this.audio.removeAttribute("src"); this.audio.load();
+        this.releaseMedia?.(); this.releaseMedia = undefined; this.suspendMedia = undefined;
+        this.syncPlaying();
+        try {
+          const resource = await musicService.refreshPlayback(track, ctx);
+          if (!current()) { resource.release?.(); return; }
+          this.releaseMedia = resource.release; this.suspendMedia = resource.suspend;
+          this.audio.src = resource.url; this.bindMedia(key);
+          this.audio.load();
+          await mediaMetadata(this.audio, ctx.signal);
+          if (!current()) return;
+          // A preview shorter than the resume point cannot silently restart at zero.
+          if (Number.isFinite(this.audio.duration) && state.position >= this.audio.duration && state.position > 0) {
+            throw new Error("当前音频短于续播位置，请前往官方客户端确认完整播放权限");
+          }
+          this.audio.currentTime = state.position;
+          if (this.playIntent) await mediaDeadline(this.audio.play(), ctx.signal);
+          if (this.disposed) { this.audio.pause(); return; }
+          if (!current()) return;
+          if (!this.playIntent) this.audio.pause();
+          this.syncPlaying(); this.canAdvance = this.playIntent && this.playing;
+          this.audioDiagnostic("recovered");
+          return;
+        } catch (error) {
+          if (!current() || error instanceof RequestCancelled) return;
+          if (error instanceof DOMException && error.name === "NotAllowedError") {
+            this.playIntent = false; this.error = "请点击播放继续收听"; return;
+          }
+          failure = error;
+          // Authorization/rights failures are not expired CDN links.
+          if (!(error instanceof Error) || ("kind" in error && !["network", "timeout"].includes(String(error.kind)))) break;
+        }
+      }
+      if (current()) {
+        musicService.invalidate(track);
+        this.playIntent = false; this.canAdvance = false;
+        this.audio.pause(); this.syncPlaying();
+        this.error = playbackErrorMessage(failure); this.emit();
+      }
+    } finally {
+      if (current()) { this.recovery = null; this.loading = false; this.syncPlaying(); this.emit(); }
+    }
+  }
+
   private stopMedia() {
+    this.clearStall(); this.recovery = null; this.recoveryAttempts = 0;
     this.coverRequests.cancel(); this.coverUrl = ""; this.coverError = "";
     this.lyricRequests.cancel();
     this.lyricsLoading = false;
@@ -217,6 +312,7 @@ export class PlayerEngine {
     if (this.disposed) return Promise.resolve();
     this.restoredQueue = false;
     const key = songKey(s);
+    if (!restart && this.recovery && this.loadedKey === key) return this.recovery.task ?? Promise.resolve();
     if (this.loading && this.pending?.key === key) return this.pending.task;
     if (!restart && this.loadedKey === key && !this.audio.error && (s.source === "local" || musicService.cached(fromSong(s)))) {
       return this.audio.paused ? this.resume() : Promise.resolve();
@@ -347,12 +443,15 @@ export class PlayerEngine {
     } catch (error) {
       if (current() && !(error instanceof RequestCancelled)) {
         if (String(error) !== NETEASE_UNAVAILABLE_MESSAGE) this.audioDiagnostic('resolve_or_play_rejected');
+        if (s.source === "netease" && this.loadedKey && this.audio.error && [2, 4].includes(this.audio.error.code)) {
+          await this.recoverMedia(); return;
+        }
         musicService.invalidate(fromSong(s));
         // Autoplay rejection does not invalidate the media already assigned.
         // A subsequent user gesture can resume it without another URL lookup.
         if (this.audio.error) this.loadedKey = null;
         this.playIntent = false; this.canAdvance = false; this.syncPlaying();
-        this.error = String(error) === NETEASE_UNAVAILABLE_MESSAGE ? NETEASE_UNAVAILABLE_MESSAGE : "播放失败：" + String(error); this.emit();
+        this.error = playbackErrorMessage(error); this.emit();
       }
     } finally {
       if (current()) {
@@ -428,12 +527,15 @@ export class PlayerEngine {
       }
       if (current()) {
         this.syncPlaying(); this.canAdvance = this.playIntent && this.playing;
-        if (this.error.startsWith("播放失败")) this.error = "";
+        if (this.error.startsWith("播放失败") || this.error.startsWith("获取播放地址失败") || this.error === "请点击播放继续收听") this.error = "";
         this.emit();
       }
     }
     catch (error) {
       if (current()) {
+        if (this.activeSong?.source === "netease" && this.loadedKey && this.audio.error && [2, 4].includes(this.audio.error.code)) {
+          await this.recoverMedia(); return;
+        }
         if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));
         if (this.audio.error) this.loadedKey = null;
         this.playIntent = false; this.canAdvance = false; this.syncPlaying();
@@ -443,19 +545,31 @@ export class PlayerEngine {
   }
   toggle() {
     if (this.disposed) return;
+    if (this.recovery) {
+      this.playIntent = !this.playIntent; this.canAdvance = false;
+      if (!this.playIntent) this.audio.pause();
+      this.syncPlaying(); this.emit(); return;
+    }
     if (this.loading) { this.cancelPending(); return; }
     if (!this.audio.src || !this.loadedKey) {
       if (this.restoredQueue && this.song) { this.restoredQueue = false; void this.playAt(this.index); }
       return;
     }
     if (!this.audio.paused) {
+      this.clearStall();
       this.playbackAttempt++; this.playIntent = false; this.canAdvance = false;
       this.audio.pause(); this.syncPlaying(); this.emit(); return;
     }
     // Resume the existing media buffer, even if the URL cache has expired.
     void this.resume();
   }
-  seek(t: number) { if (this.disposed) return; this.audio.currentTime = t; this.cur = t; this.emit(); }
+  seek(t: number) {
+    if (this.disposed || !Number.isFinite(t)) return;
+    t = Math.max(0, t);
+    if (this.recovery) this.recovery.position = t;
+    if (!this.recovery || this.audio.readyState >= 1) this.audio.currentTime = t;
+    this.cur = t; this.emit();
+  }
   setVolume(v: number) { if (this.disposed) return; this.volume = v; this.audio.volume = v; this.emit(); }
   toggleMode() { if (this.disposed) return; this.mode = this.mode === "all" ? "one" : "all"; this.emit(); }
 }

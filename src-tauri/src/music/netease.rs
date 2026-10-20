@@ -1,3 +1,4 @@
+pub(crate) mod artist;
 #[cfg(debug_assertions)]
 mod diagnostics;
 mod response;
@@ -99,7 +100,7 @@ pub(super) async fn netease_search(
     kw: &str,
 ) -> Result<Vec<MusicItem>, String> {
     let mut req = mclient()?
-        .post("https://music.163.com/api/search/get")
+        .post("https://music.163.com/api/cloudsearch/pc")
         .header("Referer", "https://music.163.com")
         .form(&[
             ("s", kw.to_string()),
@@ -124,7 +125,22 @@ fn playback_request(id: &str, cookie: &str) -> Result<reqwest::RequestBuilder, S
     Ok(if cookie.is_empty() {
         request
     } else {
-        request.header("Cookie", cookie)
+        // The official API uses client context when selecting signed CDN URLs.
+        // MUSIC_U-only web sessions can receive unusable URLs (200 API, 403 CDN).
+        // Supply the desktop hint for this request, without mutating saved credentials
+        // or sending account cookies to the CDN. Override stale/duplicate os fields.
+        let mut fields: Vec<_> = cookie
+            .split(';')
+            .map(str::trim)
+            .filter(|field| !field.is_empty())
+            .filter(|field| {
+                !field
+                    .split_once('=')
+                    .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("os"))
+            })
+            .collect();
+        fields.push("os=pc");
+        request.header("Cookie", fields.join("; "))
     })
 }
 
@@ -137,6 +153,8 @@ pub(super) async fn netease_play_url(
         .await
         .map_err(|message| response::error("storage", &message))?;
     // Free tracks use the same official API without requiring a configured account.
+    #[cfg(debug_assertions)]
+    diagnostics::playback_id(&id);
     let data = json_with_trace(
         playback_request(&id, cookie.as_deref().unwrap_or(""))?,
         Some("playback"),
@@ -231,13 +249,26 @@ mod tests {
         );
         assert_eq!(
             request.headers()["cookie"],
-            "MUSIC_U=test-only; __csrf=test-only"
+            "MUSIC_U=test-only; __csrf=test-only; os=pc"
         );
         assert_eq!(request.headers()["referer"], "https://music.163.com");
         let body = std::str::from_utf8(request.body().unwrap().as_bytes().unwrap()).unwrap();
         assert!(body.contains("ids=%5B3398250080%5D"));
         assert!(body.contains("br=128000"));
         assert!(!body.contains("320000"));
+    }
+
+    #[test]
+    fn playback_desktop_context_replaces_only_os_without_mutating_saved_cookie() {
+        let saved = "MUSIC_U=test-only; os=web; __csrf=csrf-test; os=android; appver=existing";
+        let request = playback_request("123", saved).unwrap().build().unwrap();
+        assert_eq!(
+            request.headers()["cookie"],
+            "MUSIC_U=test-only; __csrf=csrf-test; appver=existing; os=pc"
+        );
+        assert!(saved.contains("os=web;"));
+        assert!(saved.contains("os=android;"));
+        assert_eq!(request.url().host_str(), Some("music.163.com"));
     }
 
     #[test]
