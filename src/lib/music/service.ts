@@ -2,12 +2,13 @@ import { RequestCancelled } from "../requests";
 import { assertCurrent, musicInvoke } from "./context";
 import { trackKey, fromSong, toSong } from "./bridge";
 import { MusicError } from "./errors";
+import { onlineAdapter } from "./adapters/online";
 import { netease } from "./adapters/netease";
 import { local } from "./adapters/local";
 import { LocalLyricCache } from "./lyricCache";
 import { isDbReady } from "../db";
 import { lyricStore, type StoredLyrics } from "./lyricStore";
-import type { LyricResult, MusicSourceAdapter, PlaybackResource, RequestContext, SourceId, Track, NeteaseArtist, Song } from "./types";
+import type { LyricResult, MusicSourceAdapter, PlaybackResource, RequestContext, SourceId, Track, NeteaseArtist, NeteasePlaylistDetail, Song } from "./types";
 
 const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, "").trim();
 const lyricArtists = (artists: string[]) => artists.flatMap(artist => artist.split(/[\/、,，;；&]/)).map(normalize).filter(Boolean);
@@ -43,7 +44,7 @@ export class MusicService {
   private lyricLookup: RequestContext | null = null;
   private accountListeners = new Set<(source: SourceId) => void>();
   private accountEpochs = new Map<SourceId, number>();
-  constructor(adapters: MusicSourceAdapter[] = [netease, local]) {
+  constructor(adapters: MusicSourceAdapter[] = [netease, onlineAdapter("kugou"), local]) {
     this.sources = new Map(adapters.map(adapter => [adapter.id, adapter]));
   }
   adapter(id: SourceId) {
@@ -69,15 +70,15 @@ export class MusicService {
   search(id: SourceId, query: string, ctx: RequestContext) {
     return this.read(ctx, () => this.adapter(id).search(query, ctx), id);
   }
-  searchArtists(keyword: string, ctx: RequestContext) {
-    return this.read(ctx, () => musicInvoke<NeteaseArtist[]>(ctx, "netease_search_artists", { keyword }), "netease");
+  searchArtists(keyword: string, ctx: RequestContext, source: SourceId = "netease") {
+    return this.read(ctx, () => musicInvoke<NeteaseArtist[]>(ctx, `${source}_search_artists`, { keyword }), source);
   }
-  artistDetail(artistId: string, ctx: RequestContext) {
-    return this.read(ctx, () => musicInvoke<NeteaseArtist>(ctx, "netease_get_artist_detail", { artistId }), "netease");
+  artistDetail(artistId: string, ctx: RequestContext, source: SourceId = "netease", name = "") {
+    return this.read(ctx, () => musicInvoke<NeteaseArtist>(ctx, `${source}_get_artist_detail`, { artistId, ...(source === "kugou" ? { name } : {}) }), source);
   }
-  artistSongs(artistId: string, ctx: RequestContext) {
-    return this.read(ctx, async () => (await musicInvoke<Song[]>(ctx, "netease_get_artist_songs", { artistId }))
-      .map(song => toSong(fromSong(song))), "netease");
+  artistSongs(artistId: string, ctx: RequestContext, source: SourceId = "netease", name = "") {
+    return this.read(ctx, async () => (await musicInvoke<Song[]>(ctx, `${source}_get_artist_songs`, { artistId, ...(source === "kugou" ? { name } : {}) }))
+      .map(song => toSong(fromSong(song))), source);
   }
   previewLyrics(track: Track, ctx: RequestContext) {
     return this.read(ctx, () => this.adapter(track.ref.source).lyrics(track.ref, ctx), track.ref.source);
@@ -87,7 +88,7 @@ export class MusicService {
     const current = () => { assertCurrent(ctx); if (epoch !== this.version(track.ref.source)) throw new RequestCancelled(); };
     return this.read(ctx, async () => {
       const target = options.target ?? track;
-      const persistent = isDbReady() && !target.sessionUrl;
+      const persistent = isDbReady() && !target.sessionUrl && target.ref.source !== "kugou";
       const key = this.lyricCache.key(target);
       // Local disk always precedes bindings and caches, including explicit reloads.
       const local = track.ref.source === "local" ? await this.read(ctx, () => this.adapter("local").lyrics(track.ref, ctx), "local") : null;
@@ -217,6 +218,16 @@ export class MusicService {
     const api = this.adapter(id).playlists;
     if (!api) return Promise.reject(new MusicError("unsupported", "该音源暂不支持歌单"));
     return this.read(ctx, () => api.tracks(pid, ctx), id);
+  }
+  playlistDetail(pid: string, ctx: RequestContext, source: SourceId = "netease", total = 0) {
+    return this.read(ctx, async () => {
+      const detail = await musicInvoke<NeteasePlaylistDetail>(ctx, `${source}_get_playlist_detail`, { pid, ...(source === "kugou" ? { total } : {}) });
+      if (String(detail.id) !== pid || (detail.complete !== false && detail.songs.length !== detail.trackCount)) throw new MusicError("invalid_response", "歌单歌曲清单不完整");
+      return { ...detail, songs: detail.songs.map(song => toSong(fromSong(song))) };
+    }, source);
+  }
+  searchPlaylists(keyword: string, ctx: RequestContext) {
+    return this.read(ctx, () => musicInvoke<import("./types").Playlist[]>(ctx, "kugou_search_playlists", { keyword }), "kugou");
   }
   cached(track: Track) {
     const key = trackKey(track), value = this.urls.get(key);

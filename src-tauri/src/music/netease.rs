@@ -1,6 +1,7 @@
 pub(crate) mod artist;
 #[cfg(debug_assertions)]
 mod diagnostics;
+pub(crate) mod playlist;
 mod response;
 
 use super::{account::read_cookie, http::mclient, MusicItem};
@@ -208,21 +209,7 @@ pub(super) async fn music_playlist_songs_impl(
     app: tauri::AppHandle,
     pid: String,
 ) -> Result<Vec<MusicItem>, String> {
-    let pid = response::input_id(&pid)?;
-    let ck = read_cookie(&app, "netease")
-        .await
-        .map_err(|message| response::error("storage", &message))?
-        .ok_or_else(|| response::error("auth_required", "请先在「账号」里配置 cookie"))?;
-    let data = json(
-        mclient()?
-            .get(format!(
-                "https://music.163.com/api/playlist/detail?id={pid}"
-            ))
-            .header("Referer", "https://music.163.com")
-            .header("Cookie", ck),
-    )
-    .await?;
-    response::playlist_tracks(&data)
+    Ok(playlist::detail(&app, &pid).await?.songs)
 }
 
 #[cfg(test)]

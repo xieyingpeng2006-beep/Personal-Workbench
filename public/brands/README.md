@@ -24,3 +24,9 @@ SVG sources:
 
 Kimi's white mark uses a dark local tile; OpenAI's monochrome mark uses a white tile.
 Sizes remain 18/19px in the sidebar, with no theme filter applied to brand colours.
+
+Music UI assets added/checked 2026-10-21:
+
+- netease.ico — https://music.163.com/favicon.ico (official 32px mark).
+- kugou-logo.png — https://www.kugou.com/common/images/icon_logo_v20.png (unmodified official header asset). MusicPlatformIcon uses CSS object-fit/object-position to display its square mark at the left, avoiding enlargement of the older 16px favicon.
+- Music account cards and search headings share MusicPlatformIcon; QQ Music reuses the official qqmusic.ico above. All assets are bundled locally.

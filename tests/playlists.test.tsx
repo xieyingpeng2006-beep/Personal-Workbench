@@ -41,7 +41,7 @@ it("deletion needs an explicit selection and failure keeps the old playlist",asy
 });
 it("plays only valid songs of the selected source and never changes other queues",async()=>{
  await select();const {player}=await import("../src/lib/player");const audio=player.audio,queue=player.queueFor("local");const set=vi.spyOn(player,"setQueue").mockResolvedValue();
- fireEvent.click(screen.getByText("播放歌单"));expect(set).toHaveBeenCalledWith([song],0);expect(player.audio).toBe(audio);expect(player.queueFor("local")).toBe(queue);expect((screen.getByText("失效歌").closest("button") as HTMLButtonElement).disabled).toBe(true);
+ fireEvent.click(screen.getByText("播放歌单"));expect(set).toHaveBeenCalledWith([rows[2].song],0);fireEvent.click(screen.getByText("在线歌"));expect(set).toHaveBeenLastCalledWith([song],0);expect(player.audio).toBe(audio);expect(player.queueFor("local")).toBe(queue);expect((screen.getByText("失效歌").closest("button") as HTMLButtonElement).disabled).toBe(true);
 });
 it("M3U picker previews invalid rows before an atomic import and reports skipped/duplicate counts",async()=>{
  await select();fireEvent.click(screen.getByText("导入 M3U"));await screen.findByRole("dialog",{name:"M3U 导入预览"});expect(screen.getByText("第 4 行：失效，文件缺失")).toBeTruthy();expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="playlist_commit_import")).toBe(false);

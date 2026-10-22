@@ -17,6 +17,8 @@ export interface ImportResult {
   root_id: string; track_count: number; persisted: true;
   added_count: number; updated_count: number; duplicate_count: number;
   cover_warning_count?: number;
+  deduplicated_count?: number;
+  remapped_ids?: Record<string,string>;
   warnings?: string[];
   skipped_count?: number;
 }

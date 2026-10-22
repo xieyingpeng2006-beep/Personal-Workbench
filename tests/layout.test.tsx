@@ -173,16 +173,21 @@ it("mutually excludes queue/playlists and restores focus on Escape without touch
   expect((audio as unknown as AudioStub).pause).toHaveBeenCalledTimes(pauseCalls); expect(AudioStub.instances).toHaveLength(1);
 });
 
-it("a closed playlist drawer cannot play from a late playlist-track response", async () => {
+it("opening a playlist only navigates, and leaving its detail ignores late tracks without playing", async () => {
   let resolve!: (value: unknown) => void;
   vi.mocked(invoke).mockImplementation(name => name === "music_account_status" ? Promise.resolve({status:"unverified"})
     : name === "music_my_playlists" ? Promise.resolve([{ id: "remote", name: "远端歌单", trackCount: 1 }])
-    : name === "music_playlist_songs" ? new Promise(yes => { resolve = yes; }) : Promise.resolve(false));
+    : name === "playlist_list" ? Promise.resolve([]) : name === "netease_get_playlist_detail" ? new Promise(yes => { resolve = yes; }) : Promise.resolve(false));
   const { MusicPlayer } = await import("../src/components/MusicPlayer"), { player } = await import("../src/lib/player");
   const setQueue = vi.spyOn(player, "setQueue"); render(<MusicPlayer open onClose={vi.fn()} />); await act(async () => {});
   await act(async () => { fireEvent.click(screen.getByText("我的歌单")); });
-  fireEvent.click(screen.getByText("远端歌单")); fireEvent.click(screen.getByLabelText("关闭抽屉"));
-  await act(async () => { resolve([{ id: 1, source: "netease", name: "迟到歌曲", artist: "歌手" }]); });
+  await act(async () => { fireEvent.click(screen.getByRole("tab", {name:"网易云歌单"})); });
+  fireEvent.click(await screen.findByText("远端歌单"));
+  expect(screen.queryByLabelText("关闭抽屉")).toBeNull();
+  expect(setQueue).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("← 返回我的歌单"));
+  await act(async () => { resolve({id:"remote",name:"远端歌单",trackCount:1,songs:[{ id: "1", source: "netease", name: "迟到歌曲", artist: "歌手" }]}); });
+  expect(screen.queryByText("迟到歌曲")).toBeNull();
   expect(setQueue).not.toHaveBeenCalled();
 });
 

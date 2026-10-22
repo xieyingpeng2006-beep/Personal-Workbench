@@ -23,6 +23,20 @@ function mockReply(command: string) {
   if (command === "music_lyric") return "";
   return null;
 }
+
+it("browses a complete playlist without playback then replaces the queue at the clicked song", async () => {
+  const detail = { id:"p",name:"测试歌单",trackCount:songs.length,creator:"创建者",playCount:12345,songs };
+  vi.mocked(invoke).mockImplementation(async command => command==="netease_get_playlist_detail" ? detail : mockReply(command));
+  const { OnlinePlaylistPage } = await import("../src/components/music/OnlinePlaylistPage");
+  const { player } = await import("../src/lib/player");
+  const set = vi.spyOn(player,"setQueue");
+  render(<OnlinePlaylistPage playlist={detail} active onBack={()=>{}} />);
+  await screen.findByRole("button",{name:"播放 热门歌曲25"});
+  expect(screen.getByText("作者：创建者")).toBeTruthy(); expect(set).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"播放 热门歌曲25"}));
+  await act(async()=>{});
+  expect(player.queueFor("netease")).toHaveLength(50); expect(player.song?.id).toBe("25");
+});
 beforeEach(() => { vi.resetModules(); vi.resetAllMocks(); vi.stubGlobal("Audio", AudioStub);
   vi.mocked(invoke).mockImplementation(async command => mockReply(command)); });
 afterEach(async () => { cleanup(); (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
@@ -34,6 +48,19 @@ async function setup() {
   await act(async () => { fireEvent.click(screen.getByText("搜")); });
   return { view, input, MusicPlayer };
 }
+it("shows only the leading artist, expands namesakes without prefetching hidden songs", async () => {
+  vi.mocked(invoke).mockImplementation(async command => command === "netease_search_artists"
+    ? [artist, { ...artist, id: "2" }, { ...artist, id: "3" }, { ...artist, id: "4" }]
+    : mockReply(command));
+  await setup();
+  expect(screen.getAllByText("进入歌手主页")).toHaveLength(1);
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "netease_get_artist_songs")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "展开其他 3 个同名歌手 ∨" }));
+  expect(screen.getAllByText("进入歌手主页")).toHaveLength(4);
+  expect(screen.getByRole("region", { name: "在线搜索结果" }).querySelectorAll("tbody tr")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "收起其他同名歌手 ∧" }));
+  expect(screen.getAllByText("进入歌手主页")).toHaveLength(1);
+});
 it("renders full rows, adds without interrupting audio and reopens dismissed search without refetching", async () => {
   const { input } = await setup(); const { player } = await import("../src/lib/player");
   const audio = player.audio; audio.currentTime = 27;

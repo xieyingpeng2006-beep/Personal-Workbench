@@ -4,16 +4,16 @@ import { musicService } from "../lib/music/service";
 import { RequestCancelled } from "../lib/requests";
 import type { AccountStatus } from "../lib/music/types";
 
-export type AccountPlatform = "netease";
-const platforms: AccountPlatform[] = ["netease"];
+export type AccountPlatform = "netease" | "kugou";
+const platforms: AccountPlatform[] = ["netease", "kugou"];
 export const ACCOUNT_UNVERIFIED_MESSAGE = "账号已保存，但暂无法在线验证（可能受网络或风控影响）";
 export function useMusicAccounts(open: boolean, toast?: (message: string) => void) {
-  const [statuses, setStatuses] = useState<Record<AccountPlatform, AccountStatus>>({ netease: { status: "unconfigured" } });
+  const [statuses, setStatuses] = useState<Record<AccountPlatform, AccountStatus>>({ netease: { status: "unconfigured" }, kugou: { status: "unconfigured" } });
   const [busy, setBusy] = useState<AccountPlatform | null>(null);
   const [error, setError] = useState("");
   const mounted = useRef(false), activeCommit = useRef(false);
-  const epochs = useRef({ netease: 0 });
-  const reads = useRef({ netease: 0 });
+  const epochs = useRef({ netease: 0, kugou: 0 });
+  const reads = useRef({ netease: 0, kugou: 0 });
   const notices = useRef(new Set<AccountPlatform>());
   const toastRef = useRef(toast); toastRef.current = toast;
   const refresh = async (platform: AccountPlatform) => {
@@ -37,7 +37,7 @@ export function useMusicAccounts(open: boolean, toast?: (message: string) => voi
     mounted.current = true;
     platforms.forEach(platform => { void refresh(platform); });
     const unsubscribe = musicService.onAccountChanged(platform => {
-      if (platform !== "netease") return;
+      if (platform === "local") return;
       epochs.current[platform]++; void refresh(platform);
     });
     return () => { mounted.current = false; unsubscribe(); };

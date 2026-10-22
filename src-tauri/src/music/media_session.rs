@@ -72,6 +72,7 @@ impl Drop for MediaSessions {
 fn cdn(source: &str, host: &str) -> bool {
     let suffixes: &[&str] = match source {
         "netease" => &["music.126.net", "music.163.com"],
+        "kugou" => &["kugou.com", "kugou.net", "kgimg.com"],
         _ => &[],
     };
     suffixes
@@ -96,6 +97,7 @@ fn validate_url(source: &str, url: &reqwest::Url) -> Result<(), String> {
 fn referer(source: &str) -> &'static str {
     match source {
         "netease" => "https://music.163.com/",
+        "kugou" => "https://www.kugou.com/",
         _ => "https://music.163.com/",
     }
 }

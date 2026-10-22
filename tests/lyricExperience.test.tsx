@@ -24,12 +24,22 @@ beforeEach(()=>{
 });
 afterEach(async()=>{cleanup();(await import("../src/lib/player")).player.dispose();vi.useRealTimers();vi.unstubAllGlobals();});
 async function setup(){const {player}=await import("../src/lib/player");await player.setQueue([song],0);await vi.waitFor(()=>expect(player.lyrics).toContain("原歌词"));const {MusicLyrics}=await import("../src/components/music/PlayerParts");render(<MusicLyrics full/>);return player;}
-it("shows untimed embedded lyrics and keeps reload available without inventing seek timestamps",async()=>{
+it("searching lyrics from the metadata editor does not submit or close the parent form",async()=>{
+  const {LibraryMetadataEditor}=await import("../src/components/music/LibraryDialog");
+  const save=vi.fn(async()=>{}),close=vi.fn();
+  render(<LibraryMetadataEditor track={{id:"local",canonical_path:"C:/music.flac",title:"测试歌",artists:["歌手"],album:null,duration_ms:120000,availability:"available",lyric_path:null}} onSave={save} onClose={close}/>);
+  fireEvent.click(screen.getByText("匹配 / 导入歌词"));
+  fireEvent.click(screen.getByText("搜索歌词"));
+  await screen.findByText("匹配专辑",{exact:false});
+  expect(save).not.toHaveBeenCalled();expect(close).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog",{name:"歌曲详细信息"})).toBeTruthy();
+});
+it("shows untimed embedded lyrics without stage tools or invented seek timestamps",async()=>{
   const player=await setup();
   await act(async()=>{ player.lyrics="内嵌第一行\n内嵌第二行"; player.emit(); });
   expect(screen.getByText(/内嵌第一行/).className).toBe("mp-untimed-lyrics");
   expect(screen.queryByText("♪ 暂无歌词")).toBeNull();
-  expect(screen.getByRole("button",{name:"重新加载歌词"})).toBeTruthy();
+  expect(screen.queryByRole("button",{name:"重新加载歌词"})).toBeNull();
   expect(document.querySelectorAll('[data-line]').length).toBe(0);
 });
 it("drags lyrics with a timestamp, holds follow across timeupdate, and resumes on release without seeking",async()=>{
@@ -66,7 +76,7 @@ it("retains the preceding highlight through interlude markers and seeks zero-tim
 });
 it("previews and explicitly binds a searched lyric without changing Audio, position, pause or queue",async()=>{
   const player=await setup();act(()=>{player.seek(27);player.toggle();});const audio=player.audio,src=audio.src,queue=player.queue;
-  fireEvent.click(screen.getByText("匹配 / 导入歌词"));fireEvent.click(screen.getByText("搜索歌词"));
+  await openTools();fireEvent.click(screen.getByText("搜索歌词"));
   fireEvent.click(await screen.findByText("测试歌",{selector:"span"}));await screen.findByText("候选歌词");
   expect(player.lyrics).toContain("原歌词");fireEvent.click(screen.getByText("使用此歌词"));
   await vi.waitFor(()=>expect(player.lyrics).toContain("候选歌词"));
@@ -74,21 +84,21 @@ it("previews and explicitly binds a searched lyric without changing Audio, posit
 });
 it("imports a preview and restores automatic matching without replacing media",async()=>{
   const player=await setup(),audio=player.audio;act(()=>player.seek(18));
-  fireEvent.click(screen.getByText("匹配 / 导入歌词"));fireEvent.click(screen.getByText("导入 .lrc"));await screen.findByText("导入歌词");
+  await openTools();fireEvent.click(screen.getByText("导入 .lrc"));await screen.findByText("导入歌词");
   fireEvent.click(screen.getByText("使用此歌词"));await vi.waitFor(()=>expect(player.lyrics).toContain("导入歌词"));
-  fireEvent.click(screen.getByText("匹配 / 导入歌词"));fireEvent.click(screen.getByText("恢复自动匹配"));
+  await openTools();fireEvent.click(screen.getByText("恢复自动匹配"));
   await vi.waitFor(()=>expect(player.lyrics).toContain("原歌词"));expect(binding).toBeNull();expect(player.audio).toBe(audio);expect(audio.currentTime).toBe(18);
 });
 it("failed binding keeps the dialog, preview and previous playing lyrics",async()=>{
   const player=await setup();const previous=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation((command,args)=>command==="lyric_bind"?Promise.reject("disk full"):previous(command,args));
-  fireEvent.click(screen.getByText("匹配 / 导入歌词"));fireEvent.click(screen.getByText("导入 .lrc"));await screen.findByText("导入歌词");fireEvent.click(screen.getByText("使用此歌词"));
+  await openTools();fireEvent.click(screen.getByText("导入 .lrc"));await screen.findByText("导入歌词");fireEvent.click(screen.getByText("使用此歌词"));
   expect(await screen.findByRole("alert")).toHaveProperty("textContent","disk full");expect(screen.getByRole("dialog")).toBeTruthy();expect(player.lyrics).toContain("原歌词");expect(binding).toBeNull();
 });
 it("a slow save after switching songs cannot refresh or overwrite the new song",async()=>{
   const player=await setup();const previous=vi.mocked(invoke).getMockImplementation()!;let resolve!:()=>void;
   vi.mocked(invoke).mockImplementation((command,args)=>command==="lyric_bind"?new Promise<void>(yes=>{resolve=yes;}):previous(command,args));
-  fireEvent.click(screen.getByText("匹配 / 导入歌词"));fireEvent.click(screen.getByText("导入 .lrc"));await screen.findByText("导入歌词");fireEvent.click(screen.getByText("使用此歌词"));
+  await openTools();fireEvent.click(screen.getByText("导入 .lrc"));await screen.findByText("导入歌词");fireEvent.click(screen.getByText("使用此歌词"));
   await act(async()=>{await player.setQueue([{...song,id:"new",name:"新曲"}],0);});await vi.waitFor(()=>expect(player.lyricsLoading).toBe(false));
   const calls=vi.mocked(invoke).mock.calls.filter(([name])=>name==="lyric_state").length;
   await act(async()=>{resolve();});expect(player.song?.id).toBe("new");expect(player.lyrics).toContain("原歌词");
@@ -140,4 +150,12 @@ it("keeps the original song/artist locations through normal/fullscreen toggles w
   view.rerender(<MusicSong full/>);
   expect(view.container.querySelector(".mp-full-copy .mp-song-name")?.textContent).toBe("测试歌");
   expect(player.audio).toBe(audio);expect(audio.src).toBe(src);expect(audio.currentTime).toBe(27);expect(audio.paused).toBe(paused);expect(player.queue).toBe(queue);
+});
+
+async function openTools(){const {LyricTools}=await import("../src/components/music/LyricTools");const view=render(<LyricTools song={song} onClose={()=>view.unmount()}/>);}
+it("centers and highlights the first future lyric during a long introduction without seeking",async()=>{
+ const player=await setup(),audio=player.audio;act(()=>{player.lyrics="[00:40]前奏后的第一句\n[00:50]后一句";player.seek(0);});
+ expect(screen.getByText("前奏后的第一句").classList.contains("on")).toBe(true);expect(audio.currentTime).toBe(0);
+ act(()=>player.seek(51));expect(screen.getByText("后一句").classList.contains("on")).toBe(true);
+ act(()=>player.seek(5));expect(screen.getByText("前奏后的第一句").classList.contains("on")).toBe(true);expect(player.audio).toBe(audio);
 });

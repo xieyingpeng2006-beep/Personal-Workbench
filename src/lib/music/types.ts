@@ -1,7 +1,7 @@
 import type { RequestScope } from "../requests";
 
-export type SourceId = "netease" | "local";
-export type TrackRef = { source: "netease"; sourceTrackId: string }
+export type SourceId = "netease" | "kugou" | "local";
+export type TrackRef = { source: "netease" | "kugou"; sourceTrackId: string }
   | { source: "local"; libraryTrackId: string };
 export interface Song {
   source: string; id: string; name: string; artist: string; album: string;
@@ -23,6 +23,7 @@ export interface PlaybackResource {
 export interface SearchPage { items: Track[]; nextCursor?: string }
 export interface NeteaseArtist {
   id: string; name: string; avatar: string; brief: string; fans: number | null; songCount: number | null;
+  albumCount?: number | null; verified?: boolean;
 }
 export type LyricResult = ({ status: "available"; lrc: string } | { status: "none" | "unsupported"; lrc: "" })
   & { notice?: string; retryAt?: number };
@@ -32,7 +33,10 @@ export interface AccountStatus {
 }
 export type Capability = "supported" | "best_effort" | "unsupported";
 export interface RequestContext { operationId: string; signal: AbortSignal; scope: RequestScope }
-export interface Playlist { id: string; name: string; trackCount: number; coverImgUrl?: string }
+export interface Playlist { source?: "netease" | "kugou"; creator?: string; playCount?: number | null; id: string; name: string; trackCount: number; coverImgUrl?: string }
+export interface NeteasePlaylistDetail extends Playlist {
+  creator: string; playCount: number | null; songs: Song[]; complete?: boolean; notice?: string;
+}
 export interface MusicSourceAdapter {
   id: SourceId;
   capabilities: Record<"search" | "playback" | "lyrics" | "account" | "playlists", Capability>;

@@ -34,7 +34,7 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
       ctx.signal.addEventListener("abort", release, { once: true });
       try {
         const result = await musicInvoke<string | { audio_url_present: boolean; url: string | null }>(ctx, "music_play_url", { source: id, id: remoteId(track.ref), mediaSessionId });
-        if (typeof result === "object" && result?.audio_url_present === false) throw new MusicError("unavailable", NETEASE_UNAVAILABLE_MESSAGE);
+        if (typeof result === "object" && result?.audio_url_present === false) throw new MusicError("unavailable", id === "netease" ? NETEASE_UNAVAILABLE_MESSAGE : "酷狗当前未提供可播放地址，请在官方平台查看歌曲权限或稍后重试");
         const url = typeof result === "string" ? result : result?.url;
         if (typeof url !== "string" || !url.trim()) throw new MusicError("unavailable", "音源未返回播放地址");
         assertCurrent(ctx);

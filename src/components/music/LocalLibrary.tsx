@@ -1,3 +1,4 @@
+import { sortByTitle } from "../../lib/music/sort";
 import { TrackArtwork } from "./TrackArtwork";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -17,6 +18,8 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [recursive, setRecursive] = useState(true);
   const [query, setQuery] = useState("");
+  const [descending, setDescending] = useState(false);
+  const failures = usePlayerValue(() => player.localFailures);
   const [page, setPage] = useState(0);
   const [rootsOpen, setRootsOpen] = useState(false);
   const trackList = useRef<HTMLDivElement | null>(null);
@@ -69,6 +72,8 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
       if (!result?.persisted) throw new Error("后端未确认导入提交");
       // A successful disk commit must refresh the persistent player's lyrics,
       // even if this panel has since closed. Failure/cancellation never does.
+      player.remapLocalTracks(result.remapped_ids ?? {});
+      window.dispatchEvent(new Event("wb-playlists-changed"));
       void player.refreshLocalLyrics();
       void player.refreshCover();
       if (mounted.current) {
@@ -78,9 +83,10 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
         if (!mounted.current) return;
         const summary = result.added_count === undefined ? `${result.track_count} 首`
           : `新增 ${result.added_count} 首，更新 ${result.updated_count} 首，跳过重复 ${result.duplicate_count} 首`;
-        const message = `导入完成：${summary}${result.skipped_count ? `，跳过 ${result.skipped_count} 个不支持的文件` : ""}${refreshed ? "" : "，列表刷新失败，请重试"}`;
+        const message = `${result.deduplicated_count ? `已自动跳过 ${result.deduplicated_count} 首低音质/重复歌曲。` : ""}导入完成：${summary}${result.skipped_count ? `，跳过 ${result.skipped_count} 个不支持的文件` : ""}${refreshed ? "" : "，列表刷新失败，请重试"}`;
         setNotice([message, ...(result.warnings ?? [])].join("\n"));
-        showToast?.(result.warnings?.length ? result.warnings.join("\n") : message);
+        showToast?.(result.warnings?.length
+          ? [...(result.deduplicated_count ? [message] : []), ...result.warnings].join("\n") : message);
         if (result.cover_warning_count) setError(`${result.cover_warning_count} 张封面无法使用，已尝试其他封面或使用默认黑胶；音乐导入成功。`);
         if (result.duplicate_count > 0) setDuplicates(result.duplicate_count);
       }
@@ -145,10 +151,10 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
     try { await libraryInvoke("library_cancel_scan", { requestId: job.current }); }
     catch (cause) { showError(String(cause)); }
   };
-  const filtered = useMemo(() => snapshot.tracks.filter(track => `${track.title} ${track.artists.join(" ")} ${track.album ?? ""}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())), [snapshot.tracks, query]);
+  const filtered = useMemo(() => sortByTitle(snapshot.tracks.filter(track => `${track.title} ${track.artists.join(" ")} ${track.album ?? ""}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())), track => track.title, descending), [snapshot.tracks, query, descending]);
   const pages = Math.max(1, Math.ceil(filtered.length / 100));
   const currentPage = Math.min(page, pages - 1);
-  useEffect(() => { if (trackList.current) trackList.current.scrollTop = 0; }, [currentPage, query]);
+  useEffect(() => { if (trackList.current) trackList.current.scrollTop = 0; }, [currentPage, query, descending]);
   const tracks = filtered.slice(currentPage * 100, (currentPage + 1) * 100);
   const play = (id: string) => {
     const songs = filtered.filter(track => track.availability === "available").map(track => toSong(libraryTrack(track)));
@@ -180,12 +186,12 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
       <button disabled={busy} onClick={() => void importFolder(root)}>重新扫描</button>
       <button disabled={busy} onClick={() => void remove("root", root.id)}>移除目录</button>
     </div>)}</div>
-    <div className="mp-library-columns" aria-hidden="true"><span>歌曲</span><span>歌手</span><span>时长</span><span>状态</span><span>操作</span></div>
+    <div className="mp-library-columns"><button aria-label="按歌曲标题排序" onClick={() => { setDescending(!descending); setPage(0); }}>歌曲 {descending ? "↓" : "↑"}</button><span>歌手</span><span>时长</span><span>状态</span><span>操作</span></div>
     <div ref={trackList} className="mp-library-tracks" role="region" aria-label="曲库歌曲列表" tabIndex={0}>{tracks.map(track => <div className={"mp-library-track" + (currentId === track.id ? " is-current" : "")} aria-current={currentId === track.id ? "true" : undefined} key={track.id} onContextMenu={event=>requestAddToPlaylist(event,toSong(libraryTrack(track)), () => { void remove("track", track.id); })} onDoubleClick={() => play(track.id)}>
       <button className="mp-library-title" disabled={track.availability !== "available"} onClick={() => play(track.id)} title={track.canonical_path}><TrackArtwork song={toSong(libraryTrack(track))} revision={track.cover_key ?? ""} /><span>{track.title}</span></button>
       <span className="mp-library-artist" title={track.artists.join(" / ")}>{track.artists.join(" / ") || "未知作者"}</span>
       <span>{track.duration_ms === null ? "—" : fmtTime(track.duration_ms / 1000)}</span>
-      <span>{track.availability === "missing" ? "文件缺失" : track.availability === "unreadable" ? "无法读取" : track.lyric_path ? "LRC" : "本地"}</span>
+      <span className={failures[track.id] || track.availability !== "available" ? "local-track-error" : ""}>{track.availability === "missing" ? "文件缺失" : track.availability === "unreadable" ? "无法读取" : failures[track.id] ? "损坏/无法播放" : track.lyric_path ? "LRC" : "本地"}</span>
       <div className="mp-library-track-actions" onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
         <button disabled={busy} onClick={() => void reveal(track.id)} title="在文件夹中打开" aria-label={`在文件夹中打开${track.title}`}>定位</button>
         <button disabled={busy} onClick={() => setEditing(track)} aria-label={`编辑歌曲信息${track.title}`}>详情/编辑</button>

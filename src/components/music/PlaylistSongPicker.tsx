@@ -40,6 +40,6 @@ export function PlaylistSongPicker({ id, onClose, onAdded }: { id: string; onClo
     </label>)}</div>
     {!loading && !filtered.length && <p>没有匹配的歌曲，请先导入本地曲库。</p>}
     {filtered.length > 100 && <div className="mp-playlist-actions"><button disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button><span>{page + 1} / {Math.ceil(filtered.length / 100)}</span><button disabled={(page + 1) * 100 >= filtered.length} onClick={() => setPage(page + 1)}>下一页</button></div>}
-    <div className="modal-actions"><span>已选 {checked.size} 首</span><button disabled={busy} onClick={onClose}>取消</button><button className="btn btn-primary" disabled={busy || loading || !checked.size} onClick={() => void save()}>{busy ? "添加中…" : "加入歌单"}</button></div>
+    <div className="modal-actions song-picker-footer"><span>已选 {checked.size} 首</span><button className="btn btn-soft" disabled={busy} onClick={onClose}>取消</button><button className="btn btn-primary" disabled={busy || loading || !checked.size} onClick={() => void save()}>{busy ? "添加中…" : "加入歌单"}</button></div>
   </LibraryDialog>;
 }

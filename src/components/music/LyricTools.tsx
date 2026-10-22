@@ -55,7 +55,7 @@ export function LyricTools({ song, onClose }: { song: Song; onClose: () => void 
   });
   return <LibraryDialog title="匹配与导入歌词" onClose={onClose} locked={saving || busy}>
     <p>{song.name} · {song.artist || "未知歌手"}</p>
-    <form className="mp-lyric-search" onSubmit={event => { event.preventDefault(); void search(); }}>
+    <form className="mp-lyric-search" onSubmit={event => { event.preventDefault(); event.stopPropagation(); void search(); }}>
       <input className="input" aria-label="歌词搜索关键词" maxLength={512} value={query} disabled={busy} onChange={event => setQuery(event.target.value)} />
       <button type="submit" className="btn btn-soft" disabled={busy}>搜索歌词</button>
       <button type="button" className="btn btn-soft" disabled={busy} onClick={() => void pick()}>导入 .lrc</button>

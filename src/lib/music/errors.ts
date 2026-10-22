@@ -12,11 +12,11 @@ export class MusicError extends Error {
   get code() { return Object.entries(publicCodes).find(([, kind]) => kind === this.kind)?.[0] ?? this.kind.toUpperCase(); }
   override toString() { return this.message; }
 }
-export function playbackErrorMessage(error: unknown): string {
+export function playbackErrorMessage(error: unknown, source = "netease"): string {
   if (error instanceof MusicError) {
     if (error.kind === "copyright_restricted") return "暂无版权";
     if (error.kind === "vip_required") return "该歌曲需要相应的会员或购买权限";
-    if (["unavailable", "invalid_response"].includes(error.kind)) return NETEASE_UNAVAILABLE_MESSAGE;
+    if (["unavailable", "invalid_response"].includes(error.kind)) return source === "netease" ? NETEASE_UNAVAILABLE_MESSAGE : error.message;
     if (["auth_required", "permission"].includes(error.kind)) return error.message;
   }
   return "获取播放地址失败：" + String(error);

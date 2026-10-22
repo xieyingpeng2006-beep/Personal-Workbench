@@ -31,6 +31,7 @@ import "./App.css";
 import "./styles/ui.css";
 import "./styles/personalization.css";
 import "./styles/alignment.css";
+import "./styles/musicPolish.css";
 
 export default function App() {
   const {

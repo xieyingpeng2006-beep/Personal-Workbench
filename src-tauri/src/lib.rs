@@ -45,6 +45,7 @@ pub fn run() {
         .manage(music::media_session::MediaSessions::default())
         .manage(music::account::AccountTasks::default())
         .manage(music::login::LoginManager::default())
+        .manage(music::kugou_login::LoginManager::default())
         .manage(library::ScanTasks::default())
         .manage(library::LibraryState::default())
         .manage(backgrounds::BackgroundState::default())
@@ -115,6 +116,14 @@ pub fn run() {
             deepseek::chat_with_tools,
             deepseek::chat_stream,
             music::music_search,
+            music::kugou_search_artists,
+            music::kugou_get_artist_detail,
+            music::kugou_get_artist_songs,
+            music::kugou_search_playlists,
+            music::kugou_get_playlist_detail,
+            music::kugou_login::open_kugou_login_webview,
+            music::kugou_login::kugou_login_status,
+            music::kugou_login::cancel_kugou_login,
             music::netease_search_artists,
             music::netease_get_artist_detail,
             music::netease_get_artist_songs,
@@ -130,7 +139,8 @@ pub fn run() {
             music::account::store::music_account_status,
             music::account::store::music_verify_account,
             music::music_my_playlists,
-            music::music_playlist_songs
+            music::music_playlist_songs,
+            music::netease_get_playlist_detail
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

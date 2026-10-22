@@ -11,7 +11,7 @@ async fn database() -> SqlitePool {
 fn every_nonempty_input_is_saved_unverified_before_any_verification() {
     tauri::async_runtime::block_on(async {
         let pool = database().await;
-        for platform in ["netease"] {
+        for platform in ["netease", "kugou"] {
             for cookie in [
                 "tracking=value",
                 "token=one; token=two",

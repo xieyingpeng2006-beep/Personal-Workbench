@@ -32,6 +32,137 @@ fn tagged_audio(path: &std::path::Path, album: &str, seconds: usize) {
     tag.save_to_path(path, WriteOptions::default()).unwrap();
 }
 
+fn codec_audio(path: &std::path::Path, title: &str, flac: bool) {
+    use lofty::{
+        config::WriteOptions,
+        tag::{Accessor, Tag, TagExt, TagType},
+    };
+    let bytes = if flac {
+        include_bytes!("../../tests/fixtures/local-audio/tone.flac").as_slice()
+    } else {
+        include_bytes!("../../tests/fixtures/local-audio/tone.mp3").as_slice()
+    };
+    std::fs::write(path, bytes).unwrap();
+    let mut tag = Tag::new(if flac {
+        TagType::VorbisComments
+    } else {
+        TagType::Id3v2
+    });
+    tag.set_title(title.into());
+    tag.set_artist("测试歌手".into());
+    tag.save_to_path(path, WriteOptions::default()).unwrap();
+}
+
+#[test]
+fn higher_quality_import_preserves_uuid_manual_metadata_and_audio_files() {
+    tauri::async_runtime::block_on(async {
+        let folder = Folder::new();
+        let low = folder.0.join("song.mp3");
+        let high = folder.0.join("song.flac");
+        codec_audio(&low, "同一首歌", false);
+        let pool = database().await;
+        import(&pool, &folder.0).await;
+        let before = store::list(&pool).await.unwrap().tracks.remove(0);
+        store::update_metadata(&pool, &before.id, edited())
+            .await
+            .unwrap();
+        codec_audio(&high, "同一首歌", true);
+        let original = std::fs::read(&low).unwrap();
+        let lossless = std::fs::read(&high).unwrap();
+        let result = import(&pool, &folder.0).await;
+        let tracks = store::list(&pool).await.unwrap().tracks;
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].id, before.id);
+        assert!(tracks[0].canonical_path.ends_with("song.flac"));
+        assert_eq!(tracks[0].title, "人工标题");
+        assert_eq!(result.deduplicated_count, 1);
+        assert_eq!(std::fs::read(low).unwrap(), original);
+        assert_eq!(std::fs::read(high).unwrap(), lossless);
+    });
+}
+
+#[test]
+fn all_special_versions_survive_with_identical_artist_and_duration() {
+    tauri::async_runtime::block_on(async {
+        let folder = Folder::new();
+        for (index, version) in [
+            "",
+            " (Live)",
+            " (Remix)",
+            " (氛围版)",
+            " (伴奏)",
+            " (Acoustic)",
+            " (纯音乐)",
+            " (Live 2026)",
+        ]
+        .iter()
+        .enumerate()
+        {
+            codec_audio(
+                &folder.0.join(format!("{index}.flac")),
+                &format!("Song{version}"),
+                true,
+            );
+        }
+        let pool = database().await;
+        let result = import(&pool, &folder.0).await;
+        assert_eq!(result.added_count, 8);
+        assert_eq!(result.deduplicated_count, 0);
+    });
+}
+
+#[test]
+fn existing_duplicates_merge_playlist_snapshots_and_lyric_binding_atomically() {
+    tauri::async_runtime::block_on(async {
+        let folder = Folder::new();
+        let low = folder.0.join("a.mp3");
+        let high = folder.0.join("b.flac");
+        codec_audio(&low, "Song", false);
+        codec_audio(&high, "Initially different", true);
+        let pool = database().await;
+        import(&pool, &folder.0).await;
+        let tracks = store::list(&pool).await.unwrap().tracks;
+        let low_id = &tracks
+            .iter()
+            .find(|t| t.canonical_path.ends_with(".mp3"))
+            .unwrap()
+            .id;
+        let high_id = &tracks
+            .iter()
+            .find(|t| t.canonical_path.ends_with(".flac"))
+            .unwrap()
+            .id;
+        sqlx::query("INSERT INTO playlists VALUES ('p','歌单',1,1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO playlist_tracks VALUES('item','p','local',?,?,?,NULL,0,1)")
+            .bind(low_id).bind(low_id).bind(serde_json::json!({"id":low_id,"source":"local","name":"Song","artist":"测试歌手","album":"","pic":"","durationMs":1000}).to_string())
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO music_lyric_overrides VALUES('local',?,'imported_lrc','[00:00]manual',NULL,NULL,1)").bind(low_id).execute(&pool).await.unwrap();
+        codec_audio(&high, "Song", true);
+        let preview = staged(&folder.0);
+        let tasks = ScanTasks::default();
+        let registration = tasks.begin("main", "fail-merge").unwrap();
+        assert!(store::import(&pool, &preview, &registration, |_| Err(
+            "forced failure".into()
+        ))
+        .await
+        .is_err());
+        assert_eq!(store::list(&pool).await.unwrap().tracks.len(), 2);
+        let result = import(&pool, &folder.0).await;
+        assert_eq!(store::list(&pool).await.unwrap().tracks.len(), 1);
+        assert_eq!(result.remapped_ids.get(low_id), Some(high_id));
+        let row:(String,String,String)=sqlx::query_as("SELECT source_id,local_track_id,json_extract(snapshot_json,'$.id') FROM playlist_tracks").fetch_one(&pool).await.unwrap();
+        assert_eq!(row, (high_id.clone(), high_id.clone(), high_id.clone()));
+        let binding: (String,) = sqlx::query_as("SELECT target_id FROM music_lyric_overrides")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(binding.0, *high_id);
+    });
+}
+
 #[test]
 fn renamed_tagged_copy_is_skipped_in_same_root_and_another_root() {
     tauri::async_runtime::block_on(async {
@@ -74,7 +205,7 @@ fn renamed_tagged_copy_is_skipped_in_same_root_and_another_root() {
 }
 
 #[test]
-fn first_import_deduplicates_same_batch_and_preserves_distinct_albums_and_exact_durations() {
+fn first_import_deduplicates_with_two_second_tolerance_and_preserves_versions() {
     tauri::async_runtime::block_on(async {
         let folder = Folder::new();
         tagged_audio(&folder.0.join("original.wav"), "录音室", 1);
@@ -84,7 +215,7 @@ fn first_import_deduplicates_same_batch_and_preserves_distinct_albums_and_exact_
         )
         .unwrap();
         tagged_audio(&folder.0.join("live-album.wav"), "Live 专辑", 1);
-        tagged_audio(&folder.0.join("long-version.wav"), "录音室", 2);
+        tagged_audio(&folder.0.join("long-version.wav"), "录音室", 4);
         let pool = database().await;
         let result = import(&pool, &folder.0).await;
         assert_eq!(
@@ -104,8 +235,8 @@ fn first_import_deduplicates_same_batch_and_preserves_distinct_albums_and_exact_
         assert!(snapshot
             .tracks
             .iter()
-            .any(|track| track.duration_ms == Some(2000)));
-        // Even a 1 ms difference must coexist under the exact-match rule.
+            .any(|track| track.duration_ms == Some(4000)));
+        // The new tolerance merges the old 1 ms boundary case.
         tagged_audio(&folder.0.join("one-ms.wav"), "录音室", 1);
         let mut preview = staged(&folder.0);
         preview
@@ -117,8 +248,8 @@ fn first_import_deduplicates_same_batch_and_preserves_distinct_albums_and_exact_
         let tasks = ScanTasks::default();
         let registration = tasks.begin("main", "exact").unwrap();
         let result = store::import(&pool, &preview, &registration, |_| Ok(())).await;
-        assert_eq!(registration.finish(result).unwrap().added_count, 1);
-        assert_eq!(store::list(&pool).await.unwrap().tracks.len(), 4);
+        assert_eq!(registration.finish(result).unwrap().added_count, 0);
+        assert_eq!(store::list(&pool).await.unwrap().tracks.len(), 3);
     });
 }
 

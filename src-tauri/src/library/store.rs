@@ -44,6 +44,8 @@ pub struct ImportResult {
     pub added_count: usize,
     pub updated_count: usize,
     pub duplicate_count: usize,
+    pub deduplicated_count: usize,
+    pub remapped_ids: std::collections::HashMap<String, String>,
     pub cover_warning_count: usize,
     pub warnings: Vec<String>,
     pub skipped_count: usize,
@@ -54,6 +56,8 @@ struct ImportCounts {
     added: usize,
     updated: usize,
     duplicate: usize,
+    deduplicated: usize,
+    remapped_ids: std::collections::HashMap<String, String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -232,6 +236,8 @@ pub async fn import(
                 added_count: counts.added,
                 updated_count: counts.updated,
                 duplicate_count: counts.duplicate,
+                deduplicated_count: counts.deduplicated,
+                remapped_ids: counts.remapped_ids,
                 warnings: if preview.progress.encrypted_skipped > 0 {
                     vec![super::scan::ENCRYPTED_MESSAGE.into()]
                 } else {
@@ -264,7 +270,9 @@ async fn merge(
     after_write: &mut impl FnMut(usize) -> Result<(), String>,
 ) -> Result<(String, ImportCounts), String> {
     let mut counts = ImportCounts::default();
-    let mut fingerprints = super::dedup::Index::load(transaction, preview).await?;
+    let fingerprints = super::dedup::Index::load(transaction, preview, registration.flag()).await?;
+    counts.deduplicated = fingerprints.merged;
+    counts.remapped_ids = fingerprints.remapped_ids.clone();
     let root_id: (String,) = if preview.path_key.is_empty() {
         (String::new(),)
     } else {
@@ -283,6 +291,12 @@ async fn merge(
         .map_err(storage)?;
     for (index, candidate) in preview.candidates.iter().enumerate() {
         check_cancel(registration.cancelled())?;
+        if fingerprints.contains(&candidate.canonical_path) {
+            counts.duplicate += 1;
+            counts.deduplicated += 1;
+            after_write(index + 1)?;
+            continue;
+        }
         // The final canonical path is the identity. Matching size + mtime
         // skips new-record creation, while still healing availability,
         // refreshing LRC and attaching overlapping directory membership.
@@ -293,13 +307,6 @@ async fn merge(
                 .await
                 .map_err(storage)?;
         match existing {
-            None if fingerprints.contains(candidate).await? => {
-                counts.duplicate += 1;
-                // Skipped copies have no row or directory association. Keep
-                // progress and cancellation observable even for all-duplicate batches.
-                after_write(index + 1)?;
-                continue;
-            }
             None => counts.added += 1,
             Some((size, mtime)) if size == candidate.file_size && mtime == candidate.mtime => {
                 counts.duplicate += 1;
@@ -312,9 +319,6 @@ async fn merge(
             .bind(&candidate.album).bind(candidate.duration_ms).bind(candidate.file_size).bind(candidate.mtime)
             .bind(stamp).bind(stamp).bind(&candidate.lyric_path).bind(&candidate.cover_key).bind(&candidate.cover_source)
             .fetch_one(&mut **transaction).await.map_err(storage)?;
-        if existing.is_none() {
-            fingerprints.insert(candidate);
-        }
         if !root_id.0.is_empty() {
             sqlx::query("INSERT INTO music_library_membership (root_id,track_id) VALUES (?,?) ON CONFLICT DO NOTHING")
             .bind(&root_id.0).bind(id.0).execute(&mut **transaction).await.map_err(storage)?;

@@ -42,6 +42,17 @@ fn online(line: &str) -> Option<(String, String)> {
     {
         return None;
     }
+    if url.host_str() == Some("www.kugou.com") {
+        if let Some(id) = url
+            .path()
+            .strip_prefix("/mixsong/")
+            .and_then(|p| p.strip_suffix(".html"))
+        {
+            if !id.is_empty() && id.len() <= 96 && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return Some(("kugou".into(), id.into()));
+            }
+        }
+    }
     let fragment = url.fragment().unwrap_or("");
     if url.host_str() == Some("music.163.com") {
         let id = if url.path() == "/song" {
@@ -226,6 +237,7 @@ pub(super) fn render(entries: &[Entry]) -> Result<String, String> {
                 }
             }
             "netease" => format!("https://music.163.com/#/song?id={}", song.id),
+            "kugou" => format!("https://www.kugou.com/mixsong/{}.html", song.id),
             // QQ M3U links are a later stage; newly persisted QQ rows must not panic.
             _ => return Err("[unsupported] 该音源不支持 M3U 导出".into()),
         };

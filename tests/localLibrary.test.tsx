@@ -15,6 +15,40 @@ class AudioStub extends EventTarget {
 }
 const track: LibraryTrack = { id: "uuid-local", canonical_path: "C:\\音乐\\本地.wav", title: "本地测试歌", artists: ["作者"], album: null, duration_ms: 10000, availability: "available", lyric_path: "C:\\音乐\\本地.lrc" };
 const initial: LibrarySnapshot = { roots: [], tracks: [track] };
+
+it("marks a local Audio failure in the list and clears it after a successful retry", async () => {
+  const { player } = await import("../src/lib/player");
+  const { LocalLibrary } = await import("../src/components/music/LocalLibrary");
+  const { toSong } = await import("../src/lib/music/bridge");
+  const { libraryTrack } = await import("../src/lib/music/library");
+  render(<LocalLibrary active />);
+  await screen.findByText(track.title);
+  await act(async () => { await player.setQueue([toSong(libraryTrack(track))], 0); });
+  const audio = player.audio;
+  await act(async () => {
+    Object.defineProperty(audio, "error", { configurable: true, value: { code: 3, message: "decode failed" } });
+    audio.dispatchEvent(new Event("error"));
+  });
+  expect(screen.getByText("损坏/无法播放").className).toBe("local-track-error");
+  expect(player.loading).toBe(false);
+  Object.defineProperty(audio, "error", { configurable: true, value: null });
+  await act(async () => { await player.setQueue([toSong(libraryTrack(track))], 0); });
+  expect(screen.queryByText("损坏/无法播放")).toBeNull();
+  expect(player.audio).toBe(audio);
+});
+
+it("remaps merged library references without resetting active media or pause", async () => {
+  const { player } = await import("../src/lib/player");
+  const { toSong } = await import("../src/lib/music/bridge");
+  const { libraryTrack } = await import("../src/lib/music/library");
+  await player.setQueue([toSong(libraryTrack(track))], 0);
+  player.toggle(); player.seek(5);
+  const audio = player.audio, src = audio.src;
+  player.remapLocalTracks({ [track.id]: "survivor" });
+  expect(player.song?.id).toBe("survivor");
+  expect(player.audio).toBe(audio); expect(audio.src).toBe(src);
+  expect(audio.currentTime).toBe(5); expect(audio.paused).toBe(true);
+});
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (cause: unknown) => void;
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
@@ -131,10 +165,11 @@ it("the lyric retry button bypasses an empty match and preserves Audio, seek and
     : name === "music_search" ? Promise.resolve([{ source: "netease", id: "match", name: track.title, artist: "作者", duration_ms: 10000 }])
     : name === "music_lyric" ? remote.promise : calls(name, args));
   const { MusicLyrics } = await import("../src/components/music/PlayerParts");
-  render(<MusicLyrics />);
-  expect(screen.getByText("暂无匹配歌词，可点击重新加载重试")).toBeTruthy();
+  const { LibraryLyricActions } = await import("../src/components/music/LibraryLyricActions");
+  render(<><MusicLyrics /><LibraryLyricActions track={track} disabled={false} /></>);
+  expect(screen.getByText("可在歌曲详情中重新加载或导入歌词")).toBeTruthy();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "重新加载歌词" })); });
-  expect(screen.getByRole("button", { name: "匹配歌词中…" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "读取歌词…" }).hasAttribute("disabled")).toBe(true);
   expect(screen.getByText("♪ 正在匹配歌词")).toBeTruthy();
   expect(audio.src).toBe(src); expect(audio.currentTime).toBe(6); expect(audio.paused).toBe(true);
   await act(async () => remote.resolve("[00:00]开头\n[00:05]重试高亮"));
@@ -156,7 +191,8 @@ it("a rejected online lyric match is nonfatal and retry respects cooldown while 
   player.toggle(); player.seek(6);
   const audio = player.audio, src = audio.src, queue = player.queueFor("local");
   const { MusicLyrics } = await import("../src/components/music/PlayerParts");
-  render(<MusicLyrics />);
+  const { LibraryLyricActions } = await import("../src/components/music/LibraryLyricActions");
+  render(<><MusicLyrics /><LibraryLyricActions track={track} disabled={false} /></>);
   expect(screen.getByRole("status").textContent).toContain("暂无匹配歌词");
   expect(player.error).toBe("");
   const searches = vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_search").length;
@@ -166,7 +202,7 @@ it("a rejected online lyric match is nonfatal and retry respects cooldown while 
   expect(player.queueFor("local")).toBe(queue);
   vi.mocked(invoke).mockImplementation((name, args) => name === "library_lyric" ? Promise.resolve({ status: "available", lrc: "[00:00]本地优先" }) : calls(name, args));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "重新加载歌词" })); });
-  expect(screen.getByText("本地优先")).toBeTruthy(); expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByText("本地优先")).toBeTruthy(); expect(screen.getByRole("status").textContent).toBe("已重新读取歌词");
 });
 
 it("late initial lyrics and superseded refreshes cannot overwrite the newest refresh", async () => {

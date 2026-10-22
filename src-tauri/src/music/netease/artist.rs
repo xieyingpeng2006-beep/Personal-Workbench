@@ -12,6 +12,8 @@ pub struct Artist {
     pub brief: String,
     pub fans: Option<u64>,
     pub song_count: Option<u64>,
+    pub album_count: Option<u64>,
+    pub verified: bool,
 }
 
 fn image(value: &Value) -> String {
@@ -53,6 +55,9 @@ fn parse_artist(value: &Value) -> Result<Artist, String> {
         brief: value["briefDesc"].as_str().unwrap_or("").into(),
         fans: value["fansSize"].as_u64(),
         song_count: value["musicSize"].as_u64(),
+        album_count: value["albumSize"].as_u64(),
+        // An account ID or popularity alone is not proof of certification.
+        verified: value["verified"].as_bool() == Some(true),
     })
 }
 
@@ -67,15 +72,46 @@ fn matching_artists(data: &Value, query: &str) -> Result<Vec<Artist>, String> {
         };
     };
     let query = query.trim().to_lowercase();
-    rows.iter()
-        .filter(|row| {
-            row["name"]
-                .as_str()
-                .is_some_and(|name| name.trim().to_lowercase() == query)
-        })
-        .take(3)
+    let mut artists: Vec<_> = rows
+        .iter()
+        .filter(|row| matches_query(row, &query))
         .map(parse_artist)
-        .collect()
+        .collect::<Result<_, _>>()?;
+    artists.sort_by_key(|artist| {
+        std::cmp::Reverse((
+            artist.verified,
+            artist.fans.unwrap_or(0),
+            artist.album_count.unwrap_or(0),
+            artist.song_count.unwrap_or(0),
+        ))
+    });
+    let mut seen = std::collections::HashSet::new();
+    artists.retain(|artist| seen.insert(artist.id.clone()));
+    Ok(artists)
+}
+
+fn matches_query(row: &Value, query: &str) -> bool {
+    let name = row["name"].as_str().unwrap_or("").trim().to_lowercase();
+    if name == query {
+        return true;
+    }
+    // Permit established Latin stage-name prefixes such as G.E.M.邓紫棋,
+    // while excluding suffix fan accounts such as 邓紫棋陪伴站.
+    let prefixed = name.strip_suffix(query).is_some_and(|prefix| {
+        !prefix.is_empty()
+            && prefix.chars().any(|c| c.is_ascii_alphabetic())
+            && prefix
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || " .·_-".contains(c))
+    });
+    prefixed
+        || row["alias"].as_array().is_some_and(|aliases| {
+            aliases.iter().any(|alias| {
+                alias
+                    .as_str()
+                    .is_some_and(|alias| alias.trim().to_lowercase() == query)
+            })
+        })
 }
 
 fn top_songs(data: &Value) -> Result<Vec<MusicItem>, String> {
@@ -125,7 +161,7 @@ pub async fn search(app: &tauri::AppHandle, query: &str) -> Result<Vec<Artist>, 
         &[
             ("s", query.into()),
             ("type", "100".into()),
-            ("limit", "20".into()),
+            ("limit", "100".into()),
             ("offset", "0".into()),
         ],
     )
@@ -163,6 +199,38 @@ pub async fn songs(app: &tauri::AppHandle, id: &str) -> Result<Vec<MusicItem>, S
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn main_artist_ranks_before_namesakes_and_preserves_expansion_candidates() {
+        let rows = matching_artists(
+            &json!({"code":200,"result":{"artists":[
+                {"id":1,"name":"邓紫棋","fansSize":2074,"albumSize":1},
+                {"id":7763,"name":"G.E.M.邓紫棋","fansSize":14568104,"albumSize":58},
+                {"id":3,"name":"邓紫棋陪伴站","fansSize":99999999},
+                {"id":4,"name":"邓紫棋","fansSize":19},
+                {"id":5,"name":"邓紫棋","fansSize":32},
+                {"id":6,"name":"邓紫棋","fansSize":186}
+            ]}}),
+            "邓紫棋",
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0].id, "7763");
+        assert!(!rows[0].verified);
+        let ranked = matching_artists(
+            &json!({"code":200,"result":{"artists":[
+                {"id":1,"name":"A","fansSize":999},
+                {"id":2,"name":"A","verified":true},
+                {"id":3,"name":"A","albumSize":10},
+                {"id":4,"name":"A","albumSize":1}
+            ]}}),
+            "a",
+        )
+        .unwrap();
+        assert_eq!(
+            ranked.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["2", "1", "3", "4"]
+        );
+    }
     #[test]
     fn artist_search_matches_exact_name_and_rejects_malformed_success() {
         let data = json!({"code":200,"result":{"artists":[{"id":10763,"name":"曾沛慈","picUrl":"http://p1.music.126.net/avatar.jpg"},

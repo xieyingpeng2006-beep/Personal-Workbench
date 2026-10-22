@@ -15,8 +15,8 @@ const songKey = (song: Song) => trackKey(fromSong(song));
 
 export class PlayerEngine {
   audio = new Audio();
-  private queues: Record<SourceId, Song[]> = { netease: [], local: [] };
-  private indexes: Record<SourceId, number> = { netease: -1, local: -1 };
+  private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], local: [] };
+  private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, local: -1 };
   private playbackSource: SourceId = "netease";
   private restoredQueue = false;
   get queue() { return this.queues[this.playbackSource]; }
@@ -48,6 +48,12 @@ export class PlayerEngine {
   coverError = "";
   loading = false;
   error = ""; // 播放失败原因（APP8 需求2）
+  localFailures: Readonly<Record<string, string>> = {};
+  private localFailure(id: string, message?: string) {
+    const next = { ...this.localFailures };
+    if (message) next[id] = message; else delete next[id];
+    this.localFailures = next;
+  }
   private requests = new RequestScope();
   private lyricRequests = new RequestScope();
   private coverRequests = new RequestScope();
@@ -127,6 +133,7 @@ export class PlayerEngine {
         if (!current()) return;
         // A delayed play event cannot undo a user's explicit pause.
         if (!this.playIntent) { audio.pause(); this.syncPlaying(); this.emit(); return; }
+        if (this.activeSong?.source === "local") this.localFailure(this.activeSong.id);
         this.syncPlaying(); this.canAdvance = this.playing; this.emit();
       },
       pause: () => {
@@ -139,10 +146,11 @@ export class PlayerEngine {
         if (!current() || !audio.error) return;
         this.audioDiagnostic('error');
         if (this.recovery) return;
-        if (this.activeSong?.source === "netease" && [2, 4].includes(audio.error.code)) {
+        if (["netease", "kugou"].includes(this.activeSong?.source ?? "") && [2, 4].includes(audio.error.code)) {
           void this.recoverMedia(); return;
         }
         if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));
+        if (this.activeSong?.source === "local") this.localFailure(this.activeSong.id, "损坏/无法播放");
         this.stopMedia();
         this.requests.cancel();
         this.loading = false;
@@ -160,7 +168,7 @@ export class PlayerEngine {
   private clearStall() { clearTimeout(this.stallTimer); this.stallTimer = undefined; }
 
   private watchStall() {
-    if (this.stallTimer || this.recovery || !this.playIntent || this.activeSong?.source !== "netease") return;
+    if (this.stallTimer || this.recovery || !this.playIntent || !["netease", "kugou"].includes(this.activeSong?.source ?? "")) return;
     const generation = this.mediaGeneration, position = this.audio.currentTime;
     this.stallTimer = setTimeout(() => {
       this.stallTimer = undefined;
@@ -174,7 +182,7 @@ export class PlayerEngine {
 
   private recoverMedia(): Promise<void> {
     if (this.recovery) return this.recovery.task ?? Promise.resolve();
-    if (this.disposed || this.activeSong?.source !== "netease" || !this.loadedKey) return Promise.resolve();
+    if (this.disposed || !["netease", "kugou"].includes(this.activeSong?.source ?? "") || !this.loadedKey) return Promise.resolve();
     const state = { position: Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : this.cur, task: undefined as Promise<void> | undefined };
     this.recovery = state;
     state.task = this.restoreMedia(state);
@@ -234,7 +242,7 @@ export class PlayerEngine {
         musicService.invalidate(track);
         this.playIntent = false; this.canAdvance = false;
         this.audio.pause(); this.syncPlaying();
-        this.error = playbackErrorMessage(failure); this.emit();
+        this.error = playbackErrorMessage(failure, track.ref.source); this.emit();
       }
     } finally {
       if (current()) { this.recovery = null; this.loading = false; this.syncPlaying(); this.emit(); }
@@ -367,6 +375,17 @@ export class PlayerEngine {
     return metadata ? { ...song, ...metadata } : song;
   }
 
+  /** A committed library merge changes references, never the active media. */
+  remapLocalTracks(ids: Record<string, string>) {
+    if (this.disposed || !Object.keys(ids).length) return;
+    const remap = (song: Song): Song => song.source === "local" && ids[song.id] ? { ...song, id: ids[song.id] } : song;
+    this.queues.local = this.queues.local.map(remap);
+    if (this.activeSong) this.activeSong = remap(this.activeSong);
+    if (this.resolvedSong) this.resolvedSong = { ...this.resolvedSong, song: remap(this.resolvedSong.song) };
+    this.lyricRequests.cancel();
+    this.emit();
+  }
+
   /** Called only after a durable metadata commit. Never touches media or play intent. */
   updateLocalTrackMetadata(track: Track) {
     if (this.disposed || track.ref.source !== "local" || track.sessionUrl) return;
@@ -443,7 +462,7 @@ export class PlayerEngine {
     } catch (error) {
       if (current() && !(error instanceof RequestCancelled)) {
         if (String(error) !== NETEASE_UNAVAILABLE_MESSAGE) this.audioDiagnostic('resolve_or_play_rejected');
-        if (s.source === "netease" && this.loadedKey && this.audio.error && [2, 4].includes(this.audio.error.code)) {
+        if (["netease", "kugou"].includes(s.source) && this.loadedKey && this.audio.error && [2, 4].includes(this.audio.error.code)) {
           await this.recoverMedia(); return;
         }
         musicService.invalidate(fromSong(s));
@@ -451,7 +470,9 @@ export class PlayerEngine {
         // A subsequent user gesture can resume it without another URL lookup.
         if (this.audio.error) this.loadedKey = null;
         this.playIntent = false; this.canAdvance = false; this.syncPlaying();
-        this.error = playbackErrorMessage(error); this.emit();
+        if (s.source === "local" && !(error instanceof DOMException && error.name === "NotAllowedError")
+          && !String(error).includes("file_missing")) this.localFailure(s.id, "损坏/无法播放");
+        this.error = playbackErrorMessage(error, s.source); this.emit();
       }
     } finally {
       if (current()) {
@@ -533,7 +554,7 @@ export class PlayerEngine {
     }
     catch (error) {
       if (current()) {
-        if (this.activeSong?.source === "netease" && this.loadedKey && this.audio.error && [2, 4].includes(this.audio.error.code)) {
+        if (["netease", "kugou"].includes(this.activeSong?.source ?? "") && this.loadedKey && this.audio.error && [2, 4].includes(this.audio.error.code)) {
           await this.recoverMedia(); return;
         }
         if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));

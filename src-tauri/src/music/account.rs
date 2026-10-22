@@ -54,7 +54,11 @@ pub(super) async fn set_music_cookie_impl(
     platform: String,
     cookie: String,
 ) -> Result<(), String> {
-    super::login::save_manual(&app, &platform, &cookie).await
+    if platform == "kugou" {
+        super::kugou_login::save_manual(&app, &platform, &cookie).await
+    } else {
+        super::login::save_manual(&app, &platform, &cookie).await
+    }
 }
 
 fn invalid_cookie() -> String {
@@ -62,6 +66,17 @@ fn invalid_cookie() -> String {
 }
 
 fn candidate_cookie(platform: &str, cookie: &str) -> Result<String, String> {
+    if platform == "kugou" {
+        let fields = super::kugou::cookie_fields(cookie);
+        if fields
+            .get("KugooID")
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            && fields.get("t").is_some_and(|v| !v.is_empty())
+        {
+            return Ok(cookie.into());
+        }
+        return Err(invalid_cookie());
+    }
     if !matches!(platform, "netease") {
         return Err("[unsupported] 未知音源".into());
     }

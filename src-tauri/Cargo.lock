@@ -6598,6 +6598,7 @@ dependencies = [
  "md5",
  "percent-encoding",
  "quick-xml",
+ "regex",
  "reqwest 0.12.28",
  "resvg",
  "serde",

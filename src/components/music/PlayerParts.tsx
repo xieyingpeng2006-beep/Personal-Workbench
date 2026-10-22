@@ -6,8 +6,6 @@ import { usePlayerValue } from "../../hooks/usePlayerValue";
 import { Icon } from "../../lib/icons";
 import type { SourceId } from "../../lib/music/types";
 import { CoverImage } from "./CoverImage";
-import { LyricTools } from "./LyricTools";
-import { isDbReady } from "../../lib/db";
 import { requestAddToPlaylist } from "../../lib/music/playlists";
 
 export const MusicProgress = memo(function MusicProgress() {
@@ -51,14 +49,12 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
   const notice = usePlayerValue(() => player.lyricNotice);
   const local = usePlayerValue(() => player.song?.source === "local" && !player.song.localUrl);
   const song = usePlayerValue(() => player.song);
-  const [tools, setTools] = useState(false);
   const identity = `${song?.source}:${song?.id}`;
-  useEffect(() => { setTools(false); }, [identity]);
   const lyricBox = useRef<HTMLDivElement | null>(null);
   const seekToLine = (t: number) => { if (t >= 0) player.seek(t); };
   const lines = useMemo(() => parseLrc(lyrics), [lyrics]);
   const activeLine = usePlayerValue(() => {
-    let idx = -1;
+    let idx = lines.length ? 0 : -1;
     for (let i = 0; i < lines.length; i++) if (lines[i].time <= player.cur + 0.2) idx = i;
     return idx;
   });
@@ -158,11 +154,7 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
 
   return (
           <div className={"mp-lyric-panel" + (full ? " mp-lyric-panel-full" : "")}>
-          {song && !song.localUrl && <div className="mp-lyric-actions"><button disabled={loading} aria-busy={loading}
-            onClick={() => { void player.refreshLyrics(true); }}>{loading ? "匹配歌词中…" : "重新加载歌词"}</button>
-            <button disabled={!isDbReady()} onClick={() => setTools(true)}>匹配 / 导入歌词</button></div>}
           {notice && <div className="mp-lyric-hint" role="status">{notice}</div>}
-          {tools && song && <LyricTools key={identity} song={song} onClose={() => setTools(false)} />}
           {preview !== null && lines[preview] && <div className="mp-lyric-preview-time" role="status" aria-label="拖动歌词时间预览">{fmtTime(lines[preview].time)}</div>}
           <div className={"mp-lyric" + (full ? " mp-lyric-full" : "") + (preview !== null ? " dragging" : "")} ref={lyricBox} onWheel={holdScroll}
             onPointerDown={event => {
@@ -174,7 +166,7 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
             }}
             onKeyDown={event => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) holdScroll(); }}>
             {lines.length === 0 && lyrics.trim() ? <div className="mp-untimed-lyrics">{lyrics}</div> : lines.length === 0 ? (
-              <div className="mp-lyric-empty">{local && loading ? "♪ 正在匹配歌词" : "♪ 暂无歌词"}{local && <div className="mp-lyric-hint">{loading ? "正在读取本地歌词并查找匹配…" : "暂无匹配歌词，可点击重新加载重试"}</div>}</div>
+              <div className="mp-lyric-empty">{local && loading ? "♪ 正在匹配歌词" : "♪ 暂无歌词"}{local && <div className="mp-lyric-hint">{loading ? "正在读取本地歌词并查找匹配…" : "可在歌曲详情中重新加载或导入歌词"}</div>}</div>
             ) : lines.map((l, i) => (
               <div key={i} data-line={i} onClick={event => { if (event.detail > 0 && suppressClick.current) { suppressClick.current = false; return; } seekToLine(l.time); }}
                 className={"mp-line" + (full ? " mp-line-big" : "") + (i === activeLine ? " on" : Math.abs(i - activeLine) <= 2 ? " near" : " distant")}>{l.text}</div>

@@ -1,6 +1,9 @@
 pub(crate) mod account;
 mod failure;
 mod http;
+mod kugou;
+mod kugou_account;
+pub(crate) mod kugou_login;
 pub(crate) mod login;
 pub mod media_session;
 mod netease;
@@ -43,6 +46,7 @@ async fn music_search_impl(
 ) -> Result<Vec<MusicItem>, String> {
     match source.as_str() {
         "netease" => netease::netease_search(&app, &keyword).await,
+        "kugou" => kugou::search(&app, &keyword).await,
         _ => Err("未知音源".into()),
     }
 }
@@ -291,6 +295,23 @@ pub async fn music_playlist_songs(
         .await
 }
 
+#[tauri::command]
+pub async fn netease_get_playlist_detail(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    pid: String,
+) -> Result<netease::playlist::Detail, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            netease::playlist::detail(window.app_handle(), &pid)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
 async fn music_play_url_impl(
     app: tauri::AppHandle,
     source: String,
@@ -298,6 +319,7 @@ async fn music_play_url_impl(
 ) -> Result<Option<String>, String> {
     match source.as_str() {
         "netease" => netease::netease_play_url(&app, &id).await,
+        "kugou" => kugou::play(&app, &id).await,
         _ => Err("未知音源".into()),
     }
 }
@@ -309,6 +331,94 @@ async fn music_lyric_impl(
 ) -> Result<String, String> {
     match source.as_str() {
         "netease" => netease::netease_lyric(&app, &id).await,
+        "kugou" => kugou::lyric(&app, &id).await,
         _ => Ok(String::new()),
     }
+}
+
+#[tauri::command]
+pub async fn kugou_search_artists(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    keyword: String,
+) -> Result<Vec<netease::artist::Artist>, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            kugou::artists(window.app_handle(), &keyword)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn kugou_get_artist_detail(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    artist_id: String,
+    name: String,
+) -> Result<netease::artist::Artist, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            kugou::artist_detail(window.app_handle(), &artist_id, &name)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn kugou_get_artist_songs(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    artist_id: String,
+    name: String,
+) -> Result<Vec<MusicItem>, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            kugou::artist_songs(window.app_handle(), &artist_id, &name)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn kugou_search_playlists(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    keyword: String,
+) -> Result<Vec<kugou::Playlist>, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            kugou::playlists(window.app_handle(), &keyword)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn kugou_get_playlist_detail(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    pid: String,
+    total: u64,
+) -> Result<kugou::Detail, String> {
+    requests
+        .run(window.label(), request_id, async {
+            kugou::playlist_detail(&pid, total)
+                .await
+                .map_err(failure::public)
+        })
+        .await
 }
