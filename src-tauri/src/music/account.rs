@@ -1,6 +1,7 @@
 use tauri::Manager;
 #[cfg(test)]
 static COOKIE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) mod membership;
 pub(crate) mod store;
 pub use store::AccountTasks;
 pub(super) fn cookie_file(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {

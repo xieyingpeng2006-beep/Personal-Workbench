@@ -6,6 +6,7 @@ use tauri::Manager;
 
 #[derive(Default)]
 pub struct AccountTasks {
+    membership: super::membership::Cache,
     jobs: tokio::sync::Mutex<HashMap<String, (String, tokio::task::JoinHandle<()>)>>,
 }
 impl Drop for AccountTasks {
@@ -35,6 +36,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for Account {
 }
 #[derive(Serialize)]
 pub struct AccountStatus {
+    membership: Option<super::membership::Membership>,
     platform: String,
     status: String,
     configured: bool,
@@ -193,7 +195,18 @@ pub async fn music_account_status(
     let verifying = jobs
         .get(&platform)
         .is_some_and(|(revision, task)| revision == &row.revision && !task.is_finished());
+    drop(jobs);
+    let membership = tasks
+        .membership
+        .read(
+            &platform,
+            &row.revision,
+            &row.cookie,
+            configured && row.status == "verified" && !verifying,
+        )
+        .await;
     Ok(AccountStatus {
+        membership,
         platform,
         configured,
         status: if !configured {

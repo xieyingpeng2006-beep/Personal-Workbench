@@ -86,6 +86,20 @@ pub(super) async fn validate_account_cookie(cookie: &str) -> Result<(), String> 
     .await
 }
 
+pub(super) async fn membership(
+    cookie: &str,
+) -> Result<Option<super::account::membership::Membership>, String> {
+    let data = json(
+        mclient()?
+            .post("https://music.163.com/api/nuser/account/get")
+            .header("Referer", "https://music.163.com")
+            .header("Cookie", cookie),
+    )
+    .await?;
+    response::account(&data)?;
+    Ok(super::account::membership::netease(&data))
+}
+
 pub(super) async fn validate_account_request(
     request: reqwest::RequestBuilder,
 ) -> Result<(), String> {

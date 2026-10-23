@@ -28,6 +28,7 @@ export interface NeteaseArtist {
 export type LyricResult = ({ status: "available"; lrc: string } | { status: "none" | "unsupported"; lrc: "" })
   & { notice?: string; retryAt?: number };
 export interface AccountStatus {
+  membership?: "regular" | "vip" | "svip" | null;
   status: "unconfigured" | "configured" | "verifying" | "unverified" | "verified" | "expired" | "unsupported";
   configured?: boolean; platform?: SourceId; revision?: string; checked_at?: number | null; failure_code?: string | null;
 }

@@ -22,6 +22,13 @@ body:has(.music-account-overlay) .toast{z-index:1300}
 .account-logo{background:transparent}.account-placeholder-icon{background:#8fa1bb20;font-size:19px;font-weight:650}
 .account-state{font-size:10px;margin-left:auto;white-space:nowrap;border:1px solid var(--account-line);border-radius:20px;padding:4px 7px;color:var(--account-muted)}
 .account-platform.connected .account-state{color:var(--account-green);border-color:var(--account-green)}
+.account-platform[data-platform]{display:grid;grid-template-columns:36px minmax(0,1fr) 42px 48px;column-gap:8px}
+.account-platform[data-platform] strong{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.account-login-label{font-size:10px;line-height:20px;text-align:center;white-space:nowrap;color:var(--account-muted)}
+.account-platform.connected .account-login-label{color:var(--account-green)}
+.account-membership{box-sizing:border-box;display:inline-flex;justify-content:center;align-items:center;min-height:26px;border:1px solid var(--account-line);border-radius:999px;font-size:10px;line-height:16px;padding:4px 6px;white-space:nowrap;color:var(--account-muted);background:#8fa1bb0b}
+.account-membership[data-tier="vip"],.account-membership[data-tier="svip"]{color:#8e5e12;border-color:#b88b3d66;background:#c89c4512}
+[data-theme="dark"] .account-membership[data-tier="vip"],[data-theme="dark"] .account-membership[data-tier="svip"]{color:#f2d18c;border-color:#d5b47466;background:#c89c451a}
 .account-platform-note{margin-top:12px;font-size:12px}
 .account-operation{border:1px solid var(--account-line);border-radius:22px;padding:22px;background:#9aaaca0a;min-width:0}
 .account-operation-title{display:flex;gap:12px;align-items:center}.account-operation h3{font-size:15px;margin:0;font-weight:650}.account-method{font-size:10px;letter-spacing:.1em;margin-left:auto;color:var(--account-muted)}
@@ -44,6 +51,7 @@ body:has(.music-account-overlay) .toast{z-index:1300}
 @keyframes account-wait{50%{opacity:.35;box-shadow:0 0 0 5px #d2607315}}@keyframes account-saved{from{transform:scale(.8);opacity:.3}to{transform:scale(1);opacity:1}}
 @media(max-width:760px){.music-account-overlay{padding:12px}.music-account-panel{padding:22px;max-height:calc(100dvh - 24px)}.account-layout{grid-template-columns:1fr;gap:22px}.account-platforms{display:grid;grid-template-columns:1fr 1fr}.account-platforms>.account-eyebrow{grid-column:1/-1}.account-platform-note{display:none}.account-platform{gap:7px;padding:10px}.account-platform strong{font-size:12px}.account-state{font-size:9px;padding:3px 5px}.account-footer{flex-wrap:wrap}.account-operation{padding:18px}}
 @media(max-width:420px){.account-platforms{grid-template-columns:1fr}.account-platform.placeholder{min-height:42px;padding:6px 10px}.account-heading h2{font-size:21px}}
+@media(min-width:421px) and (max-width:620px){.account-platforms{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.account-wait-dot,.account-success-mark{animation:none}}
 .reduce-motion .account-wait-dot,.reduce-motion .account-success-mark{animation:none}
 .reduce-transparency .music-account-panel{backdrop-filter:none;background:#eef3f9}

@@ -188,5 +188,22 @@ pub(super) async fn validate_account_cookie(cookie: &str) -> Result<(), String> 
     .await
 }
 
+pub(super) async fn membership(
+    cookie: &str,
+) -> Result<Option<super::account::membership::Membership>, String> {
+    let auth = Credentials::parse(cookie)?;
+    let data = request::call(
+        Operation::Membership,
+        serde_json::json!({"uin_list":[auth.uin]}),
+        Some(&auth),
+        Signing::Unsigned,
+    )
+    .await?;
+    let data = response::payload(&data)?;
+    Ok(super::account::membership::qqmusic(
+        &data["infoMap"][&auth.uin],
+    ))
+}
+
 #[cfg(test)]
 mod tests;

@@ -15,6 +15,19 @@ beforeEach(()=>{
   });
 });
 afterEach(()=>{cleanup();vi.useRealTimers();});
+it("keeps login and membership separate and never invents regular membership", async () => {
+  vi.useFakeTimers(); statuses.netease={status:"verified",configured:true}; await mount();
+  const platform=screen.getByRole("button",{name:/网易云音乐/});
+  expect(within(platform).getByText("已登录")).toBeTruthy();
+  expect(within(platform).getByLabelText("会员等级：待确认")).toBeTruthy();
+  statuses.netease={status:"verified",configured:true,membership:"vip"};
+  await act(async()=>{await vi.advanceTimersByTimeAsync(800);});
+  expect(within(platform).getByLabelText("会员等级：VIP")).toBeTruthy();
+  statuses.netease={status:"unconfigured",configured:false,membership:"vip"};
+  await act(async()=>{await vi.advanceTimersByTimeAsync(800);});
+  expect(within(platform).getByText("未登录")).toBeTruthy();
+  expect(within(platform).queryByText("VIP")).toBeNull();
+});
 async function mount() {
   const {useMusicAccounts}=await import("../src/hooks/useMusicAccounts");
   const {MusicAccounts}=await import("../src/components/music/MusicAccounts");

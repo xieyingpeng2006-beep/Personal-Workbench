@@ -4,17 +4,25 @@ import type { NeteaseLoginState } from "../../../hooks/useNeteaseLogin";
 import type { MusicAccountsProps } from "../MusicAccounts";
 
 export function AccountPlatformList({ status, saved, onUnsupported, platform = "netease", onPlatform, kugou, qqmusic }: { status: AccountStatus; kugou?: AccountStatus; qqmusic?: AccountStatus; platform?: "netease" | "kugou" | "qqmusic"; onPlatform?: (platform: "netease" | "kugou" | "qqmusic") => void; saved?: boolean; onUnsupported: () => void }) {
-  const text = status.status === "verified" ? "已登录" : saved && platform === "netease" ? "会话已保存" : status.configured ? "待验证" : "未登录";
-  const kugouText = kugou?.status === "verified" ? "已登录" : kugou?.status === "verifying" ? "验证中…" : saved && platform === "kugou" ? "会话已保存" : kugou?.configured ? "已保存/未验证" : "未登录";
+  const accounts = { netease: status, kugou, qqmusic };
   return <nav className="account-platforms" aria-label="音乐平台"><span className="account-eyebrow">音乐平台</span>
-    <button className={`account-platform ${platform === "netease" ? "selected" : ""} ${(platform === "netease" && saved) || status.status === "verified" ? "connected" : ""}`} aria-current={platform === "netease"} onClick={() => onPlatform?.("netease")}><span className="account-logo"><MusicPlatformIcon platform="netease" size={32} decorative /></span><strong>网易云音乐</strong><span className="account-state">{text}</span></button>
-    <button data-platform="kugou" className={`account-platform ${platform === "kugou" ? "selected" : ""} ${(platform === "kugou" && saved) || kugou?.status === "verified" ? "connected" : ""}`} aria-current={platform === "kugou"} onClick={() => onPlatform?.("kugou")}><span className="account-logo"><MusicPlatformIcon platform="kugou" size={32} decorative /></span><strong>酷狗音乐</strong><span className="account-state">{kugouText}</span></button>
-    <button data-platform="qqmusic" className={`account-platform ${platform === "qqmusic" ? "selected" : ""} ${qqmusic?.status === "verified" ? "connected" : ""}`} aria-current={platform === "qqmusic"} onClick={() => onPlatform?.("qqmusic")}><span className="account-logo"><MusicPlatformIcon platform="qqmusic" size={32} decorative /></span><strong>QQ 音乐</strong><span className="account-state">{qqmusic?.status === "verified" ? "已登录" : qqmusic?.status === "verifying" ? "验证中…" : qqmusic?.configured ? "已保存/未验证" : "未登录"}</span></button>
+    {(["netease", "kugou", "qqmusic"] as const).map(id => {
+      const account = accounts[id], verified = account?.status === "verified";
+      const configured = account?.configured ?? (account && !["unconfigured", "unsupported"].includes(account.status));
+      const loginText = verified ? "已登录" : account?.status === "verifying" ? "验证中" : configured || (saved && platform === id) ? "待验证" : "未登录";
+      const tier = verified ? account?.membership : undefined;
+      const membership = !configured ? "—" : tier === "regular" ? "普通" : tier === "vip" ? "VIP" : tier === "svip" ? "SVIP" : "待确认";
+      return <button key={id} data-platform={id} className={`account-platform ${platform === id ? "selected" : ""} ${verified ? "connected" : ""}`} aria-current={platform === id} onClick={() => onPlatform?.(id)}>
+        <span className="account-logo"><MusicPlatformIcon platform={id} size={32} decorative /></span>
+        <strong>{({ netease: "网易云音乐", kugou: "酷狗音乐", qqmusic: "QQ 音乐" })[id]}</strong>
+        <span className="account-login-label">{loginText}</span>
+        <span className="account-membership" data-tier={tier ?? "unknown"} aria-label={`会员等级：${membership}`} title={membership === "待确认" ? "暂未取得可靠的官方会员信息" : `会员等级：${membership}`}>{membership}</span>
+      </button>;
+    })}
     <button className="account-platform placeholder" onClick={onUnsupported}><span className="account-placeholder-icon">+</span><strong>更多平台</strong><span className="account-state">暂未接入</span></button>
     <p className="account-platform-note">选择官方登录或手动导入<br />随时管理你的账号连接</p>
   </nav>;
-}
-export function NeteaseLoginPanel({ state, busy, onOpen, onCancel, platform = "netease", verified = false }: { platform?: "netease" | "kugou" | "qqmusic"; verified?: boolean; state?: NeteaseLoginState; busy: boolean; onOpen?: () => void; onCancel?: () => void }) {
+}export function NeteaseLoginPanel({ state, busy, onOpen, onCancel, platform = "netease", verified = false }: { platform?: "netease" | "kugou" | "qqmusic"; verified?: boolean; state?: NeteaseLoginState; busy: boolean; onOpen?: () => void; onCancel?: () => void }) {
   const waiting = state?.phase === "waiting" || state?.phase === "opening", saving = state?.phase === "saving";
   const showVerified = verified && (!state || state.phase === "idle" || state.phase === "saved");
   const connected = showVerified || state?.phase === "saved";

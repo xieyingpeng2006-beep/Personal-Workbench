@@ -90,7 +90,7 @@ it("updates every Kugou status surface after official verification, including re
   const props = { platform: "kugou" as const, inputs: { netease: "", kugou: "" }, busy: null, onInput: vi.fn(), onSave: vi.fn(), onVerify: vi.fn() };
   const view = render(<MusicAccounts {...props} statuses={{ netease: { status: "verified" }, kugou: { status: "unverified", configured: true } }} />);
   const platform = screen.getByRole("button", { name: /酷狗音乐/ });
-  expect(within(platform).getByText("已保存/未验证")).toBeTruthy();
+  expect(within(platform).getByText("待验证")).toBeTruthy();
   expect(platform.classList.contains("connected")).toBe(false);
   view.rerender(<MusicAccounts {...props} statuses={{ netease: { status: "verified" }, kugou: { status: "verified", configured: true } }} />);
   expect(within(platform).getByText("已登录")).toBeTruthy();

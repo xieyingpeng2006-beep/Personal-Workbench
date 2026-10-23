@@ -13,6 +13,7 @@ pub(super) enum Operation {
     Lyric,
     Vkey,
     Account,
+    Membership,
     Playlists,
     PlaylistDetail,
     ArtistDetail,
@@ -25,6 +26,7 @@ impl Operation {
             Self::Lyric => "lyric",
             Self::Vkey => "vkey",
             Self::Account => "account",
+            Self::Membership => "membership",
             Self::Playlists => "playlists",
             Self::PlaylistDetail => "playlist_detail",
             Self::ArtistDetail => "artist_detail",
@@ -37,6 +39,7 @@ impl Operation {
             Self::Lyric => ("music.musichallSong.PlayLyricInfo", "GetPlayLyricInfo"),
             Self::Vkey => ("vkey.GetVkeyServer", "CgiGetVkey"),
             Self::Account => ("music.UserInfo.userInfoServer", "GetLoginUserInfo"),
+            Self::Membership => ("userInfo.VipQueryServer", "SRFVipQuery_V2"),
             Self::Playlists => ("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin"),
             Self::PlaylistDetail => ("music.srfDissInfo.aiDissInfo", "uniform_get_Dissinfo"),
             Self::ArtistDetail => ("music.musichallSinger.SingerInfoInter", "GetSingerDetail"),
@@ -68,6 +71,7 @@ pub(super) fn envelope(
     if matches!(
         operation,
         Operation::Search
+            | Operation::Membership
             | Operation::Playlists
             | Operation::PlaylistDetail
             | Operation::ArtistDetail
