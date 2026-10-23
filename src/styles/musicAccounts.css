@@ -27,8 +27,8 @@ body:has(.music-account-overlay) .toast{z-index:1300}
 .account-login-label{font-size:10px;line-height:20px;text-align:center;white-space:nowrap;color:var(--account-muted)}
 .account-platform.connected .account-login-label{color:var(--account-green)}
 .account-membership{box-sizing:border-box;display:inline-flex;justify-content:center;align-items:center;min-height:26px;border:1px solid var(--account-line);border-radius:999px;font-size:10px;line-height:16px;padding:4px 6px;white-space:nowrap;color:var(--account-muted);background:#8fa1bb0b}
-.account-membership[data-tier="vip"],.account-membership[data-tier="svip"]{color:#8e5e12;border-color:#b88b3d66;background:#c89c4512}
-[data-theme="dark"] .account-membership[data-tier="vip"],[data-theme="dark"] .account-membership[data-tier="svip"]{color:#f2d18c;border-color:#d5b47466;background:#c89c451a}
+.account-membership[data-tier="vip"],.account-membership[data-tier="svip"]{color:#513809;border-color:#b18a38;background:linear-gradient(135deg,#ead39a,#d1ad60);font-weight:700;box-shadow:inset 0 1px 0 #fff3;text-shadow:none}
+[data-theme="dark"] .account-membership[data-tier="vip"],[data-theme="dark"] .account-membership[data-tier="svip"]{color:#20180b;border-color:#ba984f;background:linear-gradient(135deg,#c3a15e,#a98948);box-shadow:inset 0 1px 0 #f4dc9a26}
 .account-platform-note{margin-top:12px;font-size:12px}
 .account-operation{border:1px solid var(--account-line);border-radius:22px;padding:22px;background:#9aaaca0a;min-width:0}
 .account-operation-title{display:flex;gap:12px;align-items:center}.account-operation h3{font-size:15px;margin:0;font-weight:650}.account-method{font-size:10px;letter-spacing:.1em;margin-left:auto;color:var(--account-muted)}

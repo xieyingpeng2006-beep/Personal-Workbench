@@ -6,6 +6,39 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ENDPOINT: &str = "https://login-user.kugou.com/v1/autologin";
 
+pub(super) async fn membership(
+    cookie: &str,
+) -> Result<Option<super::account::membership::Membership>, String> {
+    // Official membership centre's read-only query. The caller supplies the
+    // normalized, verified account Cookie and an eight-second total deadline.
+    // The shared client rejects redirects; neither request nor body is logged.
+    let mut response = mclient()?
+        .get("https://vip.kugou.com/recharge/roleinfo")
+        .header("Referer", "https://vip.kugou.com/")
+        .header("Cookie", cookie)
+        .header("Cache-Control", "no-cache")
+        .send()
+        .await
+        .map_err(|_| "[network] 酷狗会员查询连接失败".to_string())?;
+    if !response.status().is_success() {
+        return Err("[upstream_rejected] 酷狗会员查询暂不可用".into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "[network] 酷狗会员响应读取失败".to_string())?
+    {
+        if body.len() + chunk.len() > 64 * 1024 {
+            return Err("[invalid_response] 酷狗会员响应异常".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let data = serde_json::from_slice(&body)
+        .map_err(|_| "[invalid_response] 酷狗会员响应格式异常".to_string())?;
+    Ok(super::account::membership::kugou(&data))
+}
+
 fn accepted_session(headers: &HeaderMap, expected_user: &str, now: i64) -> bool {
     headers.get_all(SET_COOKIE).iter().any(|value| {
         let Ok(raw) = value.to_str() else {

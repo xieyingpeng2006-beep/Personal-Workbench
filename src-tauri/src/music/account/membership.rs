@@ -71,7 +71,10 @@ impl Cache {
                             .await
                             .ok()
                             .flatten(),
-                        // Kugou's verified session response does not expose a reliable membership contract.
+                        "kugou" => super::super::kugou_account::membership(&cookie)
+                            .await
+                            .ok()
+                            .flatten(),
                         _ => None,
                     }
                 })
@@ -103,6 +106,19 @@ pub(crate) fn netease(data: &serde_json::Value) -> Option<Membership> {
         _ => Some(Membership::Vip),
     }
 }
+pub(crate) fn kugou(data: &serde_json::Value) -> Option<Membership> {
+    // vip.kugou.com's loginModule uses role, not producttype (the purchased SKU).
+    // Authentication failures can still be HTTP 200. Never infer regular from a
+    // missing/unknown role, or promote a music package (31/33) to VIP.
+    if data["errno"].as_u64() != Some(0) || data["error_code"].as_u64() != Some(0) {
+        return None;
+    }
+    match data["role"].as_u64()? {
+        0 => Some(Membership::Regular),
+        1 | 2 | 11 | 13 => Some(Membership::Vip),
+        _ => None,
+    }
+}
 pub(crate) fn qqmusic(data: &serde_json::Value) -> Option<Membership> {
     // Official getVipLogo uses HugeVip for SVIP; iSuperVip is a diamond VIP variant.
     if data["HugeVip"].as_u64() == Some(1) {
@@ -125,6 +141,32 @@ pub(crate) fn qqmusic(data: &serde_json::Value) -> Option<Membership> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn kugou_requires_authenticated_explicit_membership_role() {
+        for role in [1, 2, 11, 13] {
+            assert_eq!(
+                kugou(&json!({"errno":0,"error_code":0,"role":role})),
+                Some(Membership::Vip)
+            );
+        }
+        assert_eq!(
+            kugou(&json!({"errno":0,"error_code":0,"role":0})),
+            Some(Membership::Regular)
+        );
+        for data in [
+            json!({}),
+            json!({"errno":105,"error_code":20017}),
+            json!({"errno":105,"error_code":20017,"role":11}),
+            json!({"errno":0,"role":11}),
+            json!({"error_code":0,"role":11}),
+            json!({"errno":0,"error_code":0,"producttype":"6"}),
+            json!({"errno":0,"error_code":0,"role":31}),
+            json!({"errno":0,"error_code":0,"role":33}),
+            json!({"errno":0,"error_code":0,"role":99}),
+        ] {
+            assert_eq!(kugou(&data), None);
+        }
+    }
     #[test]
     fn losing_verification_clears_membership_and_cancels_pending_lookup() {
         tauri::async_runtime::block_on(async {

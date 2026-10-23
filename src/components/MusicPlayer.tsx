@@ -247,7 +247,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
         <div className="mp-brand"><Icon name="star" size={18} />音乐</div>
         <div className="mp-tabs">
           {SOURCES.map((s) => (
-            <button key={s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => { setSelectedArtist(null); setSelectedPlaylist(null); setSource(sourceId(s.key)); }}>{s.label}</button>
+            <button key={s.key} data-platform={s.key === "local" ? undefined : s.key} aria-pressed={source === s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => { setSelectedArtist(null); setSelectedPlaylist(null); setSource(sourceId(s.key)); }}>{s.label}</button>
           ))}
           <button className="mp-tab" onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else { loadPls(event.currentTarget); } }}>我的歌单</button>
           <button className={"mp-tab" + (configured ? " cookie-on" : "")} title={`${SOURCES.find(s => s.key === onlineSource)?.label}账号配置`}

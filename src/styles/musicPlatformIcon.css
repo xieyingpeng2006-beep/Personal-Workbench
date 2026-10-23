@@ -22,3 +22,13 @@
 [data-theme="dark"] .music-platform-badge[data-platform="kugou"]{--platform-ink:#64bcff}
 [data-theme="dark"] .music-platform-badge[data-platform="qqmusic"]{--platform-ink:#65e4aa}
 [data-theme="dark"] .music-platform-badge[data-platform]{background:color-mix(in srgb,var(--platform-brand) 16%,transparent);border-color:color-mix(in srgb,var(--platform-brand) 40%,transparent)}
+.mp-tab[data-platform="netease"]{--platform-brand:#e60026;--platform-ink:#b51b37}
+.mp-tab[data-platform="kugou"]{--platform-brand:#008cfa;--platform-ink:#0068bd}
+.mp-tab[data-platform="qqmusic"]{--platform-brand:#31c27c;--platform-ink:#087b4b}
+.mp-mask:not(.mp-pure) .mp-top .mp-tabs .mp-tab[data-platform]{border-radius:999px}
+.mp-mask:not(.mp-pure) .mp-top .mp-tabs .mp-tab[data-platform].on{color:var(--platform-ink);background:color-mix(in srgb,var(--platform-brand) 10%,transparent);border-color:color-mix(in srgb,var(--platform-brand) 35%,transparent)}
+[data-theme="dark"] .mp-tab[data-platform="netease"]{--platform-ink:#ff8391}
+[data-theme="dark"] .mp-tab[data-platform="kugou"]{--platform-ink:#64bcff}
+[data-theme="dark"] .mp-tab[data-platform="qqmusic"]{--platform-ink:#65e4aa}
+[data-theme="dark"] .mp-mask:not(.mp-pure) .mp-top .mp-tabs .mp-tab[data-platform].on{background:color-mix(in srgb,var(--platform-brand) 16%,transparent);border-color:color-mix(in srgb,var(--platform-brand) 45%,transparent)}
+.mp-mask .mp-top .mp-tab[data-platform]:focus-visible{outline-color:var(--platform-brand)}
