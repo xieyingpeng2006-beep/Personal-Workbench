@@ -7,8 +7,8 @@ import { neteaseArtworkUrl } from "../../lib/music/artwork";
 import { player } from "../../lib/player";
 import { OnlineSongList } from "./OnlineSongList";
 
-export function OnlinePlaylistPage({ playlist, active, onBack, showToast }: {
-  playlist: Playlist; active: boolean; onBack: () => void; showToast?: (text: string) => void;
+export function OnlinePlaylistPage({ playlist, active, onBack, showToast, backLabel = "我的歌单" }: {
+  playlist: Playlist; active: boolean; onBack: () => void; showToast?: (text: string) => void; backLabel?: string;
 }) {
   const source = playlist.source ?? "netease";
   const [detail, setDetail] = useState<NeteasePlaylistDetail | null>(null);
@@ -27,8 +27,8 @@ export function OnlinePlaylistPage({ playlist, active, onBack, showToast }: {
   }, [playlist.id, active, retry, source, playlist.trackCount]);
   const songs = detail?.songs ?? [];
   const play = (index: number) => { if (!loading && !error && detail && detail.complete !== false) void player.setQueue(songs, index); };
-  return <section className="artist-page online-playlist-page" aria-label={source === "kugou" ? "酷狗歌单详情" : "网易云歌单详情"} hidden={!active}>
-    <div className="artist-navigation"><button onClick={onBack}>← 返回{source === "kugou" ? "歌单搜索" : "我的歌单"}</button><span>{source === "kugou" ? "酷狗音乐" : "网易云音乐"} · 歌单</span></div>
+  return <section className="artist-page online-playlist-page" aria-label={source === "qqmusic" ? "QQ音乐歌单详情" : source === "kugou" ? "酷狗歌单详情" : "网易云歌单详情"} hidden={!active}>
+    <div className="artist-navigation"><button onClick={onBack}>← 返回{backLabel}</button><span>{source === "qqmusic" ? "QQ音乐" : source === "kugou" ? "酷狗音乐" : "网易云音乐"} · 歌单</span></div>
     <div className="artist-page-content">
     <div className="artist-hero">
       <div className="playlist-cover">{(detail?.coverImgUrl || playlist.coverImgUrl)

@@ -9,5 +9,8 @@
 .online-playlist-search input{min-width:0;flex:1;border:1px solid var(--border);border-radius:10px;padding:9px 12px;background:var(--bg-hover);color:var(--text-1)}
 .online-playlist-note{font-size:12px;line-height:1.7;color:var(--text-2);margin:12px 0}
 .mp-playlist-tabs{display:flex;gap:8px;flex-wrap:wrap}
+.mp-playlist-tabs > button{flex:1 1 0;min-width:0;white-space:nowrap;font-size:12px;padding:9px 7px}
 .music-drawer-heading button{display:grid;place-items:center;line-height:1;padding:0;width:32px;height:32px}
 .music-drawer-heading button svg{display:block}
+.mp-mask > .music-drawer{top:calc(var(--music-top-height,52px) + 36px)}
+.mp-list-head .music-platform-badge{flex:0 0 auto}

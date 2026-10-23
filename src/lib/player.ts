@@ -15,8 +15,8 @@ const songKey = (song: Song) => trackKey(fromSong(song));
 
 export class PlayerEngine {
   audio = new Audio();
-  private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], local: [] };
-  private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, local: -1 };
+  private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], qqmusic: [], local: [] };
+  private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, qqmusic: -1, local: -1 };
   private playbackSource: SourceId = "netease";
   private restoredQueue = false;
   get queue() { return this.queues[this.playbackSource]; }
@@ -146,7 +146,7 @@ export class PlayerEngine {
         if (!current() || !audio.error) return;
         this.audioDiagnostic('error');
         if (this.recovery) return;
-        if (["netease", "kugou"].includes(this.activeSong?.source ?? "") && [2, 4].includes(audio.error.code)) {
+        if (["netease", "kugou", "qqmusic"].includes(this.activeSong?.source ?? "") && [2, 4].includes(audio.error.code)) {
           void this.recoverMedia(); return;
         }
         if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));
@@ -168,7 +168,7 @@ export class PlayerEngine {
   private clearStall() { clearTimeout(this.stallTimer); this.stallTimer = undefined; }
 
   private watchStall() {
-    if (this.stallTimer || this.recovery || !this.playIntent || !["netease", "kugou"].includes(this.activeSong?.source ?? "")) return;
+    if (this.stallTimer || this.recovery || !this.playIntent || !["netease", "kugou", "qqmusic"].includes(this.activeSong?.source ?? "")) return;
     const generation = this.mediaGeneration, position = this.audio.currentTime;
     this.stallTimer = setTimeout(() => {
       this.stallTimer = undefined;
@@ -182,7 +182,7 @@ export class PlayerEngine {
 
   private recoverMedia(): Promise<void> {
     if (this.recovery) return this.recovery.task ?? Promise.resolve();
-    if (this.disposed || !["netease", "kugou"].includes(this.activeSong?.source ?? "") || !this.loadedKey) return Promise.resolve();
+    if (this.disposed || !["netease", "kugou", "qqmusic"].includes(this.activeSong?.source ?? "") || !this.loadedKey) return Promise.resolve();
     const state = { position: Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : this.cur, task: undefined as Promise<void> | undefined };
     this.recovery = state;
     state.task = this.restoreMedia(state);
@@ -462,7 +462,7 @@ export class PlayerEngine {
     } catch (error) {
       if (current() && !(error instanceof RequestCancelled)) {
         if (String(error) !== NETEASE_UNAVAILABLE_MESSAGE) this.audioDiagnostic('resolve_or_play_rejected');
-        if (["netease", "kugou"].includes(s.source) && this.loadedKey && this.audio.error && [2, 4].includes(this.audio.error.code)) {
+        if (["netease", "kugou", "qqmusic"].includes(s.source) && this.loadedKey && this.audio.error && [2, 4].includes(this.audio.error.code)) {
           await this.recoverMedia(); return;
         }
         musicService.invalidate(fromSong(s));
@@ -554,7 +554,7 @@ export class PlayerEngine {
     }
     catch (error) {
       if (current()) {
-        if (["netease", "kugou"].includes(this.activeSong?.source ?? "") && this.loadedKey && this.audio.error && [2, 4].includes(this.audio.error.code)) {
+        if (["netease", "kugou", "qqmusic"].includes(this.activeSong?.source ?? "") && this.loadedKey && this.audio.error && [2, 4].includes(this.audio.error.code)) {
           await this.recoverMedia(); return;
         }
         if (this.activeSong) musicService.invalidate(fromSong(this.activeSong));

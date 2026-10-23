@@ -73,6 +73,7 @@ fn cdn(source: &str, host: &str) -> bool {
     let suffixes: &[&str] = match source {
         "netease" => &["music.126.net", "music.163.com"],
         "kugou" => &["kugou.com", "kugou.net", "kgimg.com"],
+        "qqmusic" => &["stream.qqmusic.qq.com", "aqqmusic.tc.qq.com"],
         _ => &[],
     };
     suffixes
@@ -98,6 +99,7 @@ fn referer(source: &str) -> &'static str {
     match source {
         "netease" => "https://music.163.com/",
         "kugou" => "https://www.kugou.com/",
+        "qqmusic" => "https://y.qq.com/",
         _ => "https://music.163.com/",
     }
 }

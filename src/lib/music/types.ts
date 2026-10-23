@@ -1,7 +1,7 @@
 import type { RequestScope } from "../requests";
 
-export type SourceId = "netease" | "kugou" | "local";
-export type TrackRef = { source: "netease" | "kugou"; sourceTrackId: string }
+export type SourceId = "netease" | "kugou" | "qqmusic" | "local";
+export type TrackRef = { source: "netease" | "kugou" | "qqmusic"; sourceTrackId: string }
   | { source: "local"; libraryTrackId: string };
 export interface Song {
   source: string; id: string; name: string; artist: string; album: string;
@@ -33,7 +33,7 @@ export interface AccountStatus {
 }
 export type Capability = "supported" | "best_effort" | "unsupported";
 export interface RequestContext { operationId: string; signal: AbortSignal; scope: RequestScope }
-export interface Playlist { source?: "netease" | "kugou"; creator?: string; playCount?: number | null; id: string; name: string; trackCount: number; coverImgUrl?: string }
+export interface Playlist { source?: "netease" | "kugou" | "qqmusic"; creator?: string; playCount?: number | null; id: string; name: string; trackCount: number; coverImgUrl?: string }
 export interface NeteasePlaylistDetail extends Playlist {
   creator: string; playCount: number | null; songs: Song[]; complete?: boolean; notice?: string;
 }

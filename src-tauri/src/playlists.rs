@@ -44,12 +44,12 @@ pub struct Song {
 }
 impl Song {
     fn validate(&mut self) -> Result<(), String> {
-        if self.source == "kugou"
+        if matches!(self.source.as_str(), "kugou" | "qqmusic")
             && (self.id.len() > 96 || !self.id.bytes().all(|b| b.is_ascii_alphanumeric()))
         {
             return Err("[invalid_response] 无效的酷狗歌曲标识".into());
         }
-        if !["local", "netease", "kugou"].contains(&self.source.as_str())
+        if !["local", "netease", "kugou", "qqmusic"].contains(&self.source.as_str())
             || self.id.trim().is_empty()
             || self.id.len() > 512
             || self.id.chars().any(char::is_control)
@@ -118,7 +118,9 @@ pub struct Preview {
 }
 
 async fn list(pool: &SqlitePool) -> Result<Vec<Playlist>, String> {
-    let rows=sqlx::query("SELECT p.id,p.name,COUNT(t.id) AS track_count,(SELECT snapshot_json FROM playlist_tracks a WHERE a.playlist_id=p.id AND a.source IN ('local','netease','kugou') ORDER BY a.position,a.id LIMIT 1) AS artwork FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id AND t.source IN ('local','netease','kugou') GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)?;
+    // Retired QQ rows may contain invalid legacy snapshots. Keep them on disk,
+    // but only re-enable readable QQ entries (the same filter is used by items).
+    let rows=sqlx::query("SELECT p.id,p.name,COUNT(t.id) AS track_count,(SELECT snapshot_json FROM playlist_tracks a WHERE a.playlist_id=p.id AND (a.source IN ('local','netease','kugou') OR (a.source='qqmusic' AND json_valid(a.snapshot_json))) ORDER BY a.position,a.id LIMIT 1) AS artwork FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id AND (t.source IN ('local','netease','kugou') OR (t.source='qqmusic' AND json_valid(t.snapshot_json))) GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)?;
     rows.into_iter()
         .map(|row| {
             let snapshot: Option<String> = row.try_get("artwork").map_err(error)?;
@@ -175,7 +177,7 @@ async fn local(pool: &SqlitePool, id: &str) -> Result<Option<Entry>, String> {
     }))
 }
 async fn items(pool: &SqlitePool, id: &str) -> Result<Vec<Item>, String> {
-    let rows=sqlx::query("SELECT id,source,source_id,local_track_id,snapshot_json FROM playlist_tracks WHERE playlist_id=? AND source IN ('local','netease','kugou') ORDER BY position,id").bind(id).fetch_all(pool).await.map_err(error)?;
+    let rows=sqlx::query("SELECT id,source,source_id,local_track_id,snapshot_json FROM playlist_tracks WHERE playlist_id=? AND (source IN ('local','netease','kugou') OR (source='qqmusic' AND json_valid(snapshot_json))) ORDER BY position,id").bind(id).fetch_all(pool).await.map_err(error)?;
     let mut out = Vec::new();
     for row in rows {
         let mut song: Song =

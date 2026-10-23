@@ -7,6 +7,8 @@ pub(crate) mod kugou_login;
 pub(crate) mod login;
 pub mod media_session;
 mod netease;
+mod qqmusic;
+pub(crate) mod qqmusic_login;
 /* 网易云官方免费通道；本地曲库通过受控 asset 播放。 */
 
 use serde::Serialize;
@@ -47,6 +49,7 @@ async fn music_search_impl(
     match source.as_str() {
         "netease" => netease::netease_search(&app, &keyword).await,
         "kugou" => kugou::search(&app, &keyword).await,
+        "qqmusic" => qqmusic::search(&app, &keyword).await,
         _ => Err("未知音源".into()),
     }
 }
@@ -320,6 +323,7 @@ async fn music_play_url_impl(
     match source.as_str() {
         "netease" => netease::netease_play_url(&app, &id).await,
         "kugou" => kugou::play(&app, &id).await,
+        "qqmusic" => qqmusic::play_url(&app, &id).await.map(Some),
         _ => Err("未知音源".into()),
     }
 }
@@ -332,6 +336,7 @@ async fn music_lyric_impl(
     match source.as_str() {
         "netease" => netease::netease_lyric(&app, &id).await,
         "kugou" => kugou::lyric(&app, &id).await,
+        "qqmusic" => qqmusic::lyric(&app, &id).await,
         _ => Ok(String::new()),
     }
 }
@@ -417,6 +422,89 @@ pub async fn kugou_get_playlist_detail(
     requests
         .run(window.label(), request_id, async {
             kugou::playlist_detail(&pid, total)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn qqmusic_search_artists(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    keyword: String,
+) -> Result<Vec<netease::artist::Artist>, String> {
+    requests
+        .run(window.label(), request_id, async {
+            qqmusic::browse::artists(&keyword)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn qqmusic_get_artist_detail(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    artist_id: String,
+) -> Result<netease::artist::Artist, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            qqmusic::browse::artist_detail(window.app_handle(), &artist_id)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn qqmusic_get_artist_songs(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    artist_id: String,
+) -> Result<Vec<MusicItem>, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            qqmusic::browse::artist_songs(window.app_handle(), &artist_id)
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn qqmusic_my_playlists(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+) -> Result<Vec<qqmusic::browse::Playlist>, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            qqmusic::browse::playlists(window.app_handle())
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn qqmusic_get_playlist_detail(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    pid: String,
+) -> Result<qqmusic::browse::Detail, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            qqmusic::browse::detail(window.app_handle(), &pid)
                 .await
                 .map_err(failure::public)
         })

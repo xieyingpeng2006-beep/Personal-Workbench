@@ -46,7 +46,7 @@ fn storage(_: sqlx::Error) -> String {
     "[storage] 账号数据库读写失败，请稍后重试".into()
 }
 fn platform_valid(platform: &str) -> Result<(), String> {
-    if matches!(platform, "netease" | "kugou") {
+    if matches!(platform, "netease" | "kugou" | "qqmusic") {
         Ok(())
     } else {
         Err("[unsupported] 未知音源".into())
@@ -116,6 +116,7 @@ async fn verify(platform: &str, cookie: &str) -> Result<(), String> {
     match platform {
         "netease" => super::super::netease::validate_account_cookie(&candidate).await,
         "kugou" => super::super::kugou_account::validate_account_cookie(&candidate).await,
+        "qqmusic" => super::super::qqmusic::validate_account_cookie(&candidate).await,
         _ => Err("[unsupported] 未知音源".into()),
     }
 }
@@ -166,9 +167,9 @@ pub async fn music_account_status(
     let tasks = app.state::<AccountTasks>();
     let mut jobs = tasks.jobs.lock().await;
     let configured = !row.cookie.trim().is_empty();
-    // Upgrade sessions saved before Kugou verification existed, once per revision.
+    // Upgrade sessions saved before supported official verification, once per revision.
     // A completed job is retained so an overlapping stale status read cannot restart it.
-    if platform == "kugou"
+    if matches!(platform.as_str(), "kugou" | "qqmusic")
         && configured
         && row.status == "unverified"
         && row.failure_code.as_deref() == Some("UNSUPPORTED_CAPABILITY")

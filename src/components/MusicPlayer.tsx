@@ -32,6 +32,7 @@ import "../styles/onlineMusic.css";
 const SOURCES = [
   { key: "netease", label: "网易云" },
   { key: "kugou", label: "酷狗" },
+  { key: "qqmusic", label: "QQ音乐" },
   { key: "local", label: "本地曲库" },
 ];
 
@@ -40,13 +41,14 @@ const emptySearch = (): SearchState => ({ kw: "", results: [], searchErr: "", sh
 
 export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?: () => void; showToast?: (message: string) => void }) {
   const root = useRef<HTMLDivElement | null>(null);
+  const top = useRef<HTMLDivElement | null>(null);
   const bar = useRef<HTMLDivElement | null>(null), dock = useRef<HTMLDivElement | null>(null);
   usePlayerKeyboard(props.open, root);
   const song = usePlayerValue(() => player.displaySong);
   const { choices: backgrounds } = useBackgrounds();
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const [source, setSource] = useState<SourceId>("netease");
-  const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), kugou: emptySearch(), local: emptySearch() }));
+  const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), kugou: emptySearch(), qqmusic: emptySearch(), local: emptySearch() }));
   const { kw, results, searchErr, showResults, resultKeyword, artists, artistNotice } = searchStates[source] ?? emptySearch();
   const searchBox = useRef<HTMLDivElement>(null), searchPanel = useRef<HTMLDivElement>(null);
   const [selectedArtist, setSelectedArtist] = useState<ArtistPreview | null>(null);
@@ -71,18 +73,20 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
   };
   const [showCookie, setShowCookie] = useState(false);
   const [accountPlatform, setAccountPlatform] = useState<AccountPlatform>("netease");
-  const neteaseLogin = useNeteaseLogin(), kugouLogin = useNeteaseLogin("kugou");
-  const login = accountPlatform === "kugou" ? kugouLogin : neteaseLogin;
+  const neteaseLogin = useNeteaseLogin(), kugouLogin = useNeteaseLogin("kugou"), qqLogin = useNeteaseLogin("qqmusic");
+  const login = accountPlatform === "qqmusic" ? qqLogin : accountPlatform === "kugou" ? kugouLogin : neteaseLogin;
   const [playlistResults, setPlaylistResults] = useState<Playlist[]>([]);
   const [resultKind, setResultKind] = useState<"songs" | "playlists">("songs");
   useEffect(() => { setResultKind("songs"); }, [source]);
   const accounts = useMusicAccounts(props.open && showCookie, props.showToast);
-  const cookieNetease = accounts.statuses.netease.configured ?? !["unconfigured", "unsupported"].includes(accounts.statuses.netease.status);
+  const onlineSource = source === "local" ? "netease" : source;
+  const configured = accounts.statuses[onlineSource].configured;
 
 
-  const [cookieInputs, setCookieInputs] = useState({ netease: "", kugou: "" });
+  const [cookieInputs, setCookieInputs] = useState({ netease: "", kugou: "", qqmusic: "" });
   const [lyricsMode, setLyricsMode] = useState(false);
   const barHeight = useMeasuredHeight(bar, props.open);
+  const topHeight = useMeasuredHeight(top, props.open);
   const dockHeight = useMeasuredHeight(dock, !props.open && !!song);
   useEffect(() => {
     if (props.open || !song) return;
@@ -235,10 +239,10 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
       <MusicControls onToggleList={trigger => { props.onOpen?.(); openDrawer("queue", trigger); }} />
     </div>}
     <div ref={root} className={"mp-mask" + (lyricsMode ? " mp-pure" : source === "local" ? " mp-local" : "") + (drawer ? " mp-with-drawer" : "") + (props.open ? "" : " hidden")}
-      style={{ "--music-bar-height": `${barHeight}px` } as CSSProperties}>
+      style={{ "--music-bar-height": `${barHeight}px`, "--music-top-height": `${topHeight}px` } as CSSProperties}>
       <BackgroundSurface target="player" active={props.open} pure={lyricsMode} />
       {lyricsMode && !backgrounds.player?.url && <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
-      <div className="mp-top">
+      <div className="mp-top" ref={top}>
         {accounts.error && !showCookie && <div role="alert" style={{ color: "var(--text-1)" }}>{accounts.error}</div>}
         <div className="mp-brand"><Icon name="star" size={18} />音乐</div>
         <div className="mp-tabs">
@@ -246,8 +250,8 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
             <button key={s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => { setSelectedArtist(null); setSelectedPlaylist(null); setSource(sourceId(s.key)); }}>{s.label}</button>
           ))}
           <button className="mp-tab" onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else { loadPls(event.currentTarget); } }}>我的歌单</button>
-          <button className={"mp-tab" + ((source === "kugou" ? accounts.statuses.kugou.configured : cookieNetease) ? " cookie-on" : "")} title={source === "kugou" ? "酷狗账号配置" : "网易云账号配置"}
-            onClick={() => { setAccountPlatform(source === "kugou" ? "kugou" : "netease"); setShowCookie(v => !v); }}>
+          <button className={"mp-tab" + (configured ? " cookie-on" : "")} title={`${SOURCES.find(s => s.key === onlineSource)?.label}账号配置`}
+            onClick={() => { setAccountPlatform(onlineSource); setShowCookie(v => !v); }}>
             账号
           </button>
         </div>
@@ -275,6 +279,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
             <button onClick={() => setShowResults(false)} title="收起"><Icon name="close" size={14} /></button>
           </div>
           <div className="online-search-body">
+          {source === "qqmusic" && resultKind === "songs" && <p className="artist-notice">官方搜索可能仅返回少量候选歌曲；可进入歌手主页查看更多作品。</p>}
           {searchErr && <div className="mp-lyric-empty">{searchErr}</div>}
           {searchErr && results.length > 0 && <div className="mp-lyric-hint">保留上次成功搜索：{resultKeyword}</div>}
           {artistNotice && <p className="artist-notice">{artistNotice}</p>}
@@ -294,7 +299,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
 
       {selectedArtist && source !== "local" && <ArtistPage source={source} key={`${source}:${selectedArtist.artist.id}`} preview={selectedArtist} active={props.open && !lyricsMode}
         onBack={() => { setSelectedArtist(null); setShowResults(true); searchBox.current?.querySelector("input")?.focus(); }} showToast={props.showToast} />}
-      {selectedPlaylist && source !== "local" && <OnlinePlaylistPage key={selectedPlaylist.id} playlist={selectedPlaylist} active={props.open && !lyricsMode}
+      {selectedPlaylist && source !== "local" && <OnlinePlaylistPage key={`${source}:${selectedPlaylist.id}`} playlist={selectedPlaylist} active={props.open && !lyricsMode} backLabel={playlistOrigin === "search" ? "歌单搜索" : "我的歌单"}
         onBack={() => { setSelectedPlaylist(null); if (playlistOrigin === "search") { setResultKind("playlists"); setShowResults(true); } else { loadPls(); } }} showToast={props.showToast} />}
       <div className="music-stage" hidden={!!(selectedArtist || selectedPlaylist) && source !== "local" && !lyricsMode}><MusicSong full={lyricsMode} localLayout={source === "local"} /></div>
       <LocalLibrary active={props.open && source === "local" && !lyricsMode} showToast={props.showToast} />

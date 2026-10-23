@@ -46,6 +46,7 @@ pub fn run() {
         .manage(music::account::AccountTasks::default())
         .manage(music::login::LoginManager::default())
         .manage(music::kugou_login::LoginManager::default())
+        .manage(music::qqmusic_login::LoginManager::default())
         .manage(library::ScanTasks::default())
         .manage(library::LibraryState::default())
         .manage(backgrounds::BackgroundState::default())
@@ -116,6 +117,14 @@ pub fn run() {
             deepseek::chat_with_tools,
             deepseek::chat_stream,
             music::music_search,
+            music::qqmusic_search_artists,
+            music::qqmusic_get_artist_detail,
+            music::qqmusic_get_artist_songs,
+            music::qqmusic_my_playlists,
+            music::qqmusic_get_playlist_detail,
+            music::qqmusic_login::open_qqmusic_login_webview,
+            music::qqmusic_login::qqmusic_login_status,
+            music::qqmusic_login::cancel_qqmusic_login,
             music::kugou_search_artists,
             music::kugou_get_artist_detail,
             music::kugou_get_artist_songs,

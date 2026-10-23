@@ -54,7 +54,9 @@ pub(super) async fn set_music_cookie_impl(
     platform: String,
     cookie: String,
 ) -> Result<(), String> {
-    if platform == "kugou" {
+    if platform == "qqmusic" {
+        super::qqmusic_login::save_manual(&app, &platform, &cookie).await
+    } else if platform == "kugou" {
         super::kugou_login::save_manual(&app, &platform, &cookie).await
     } else {
         super::login::save_manual(&app, &platform, &cookie).await
@@ -66,6 +68,10 @@ fn invalid_cookie() -> String {
 }
 
 fn candidate_cookie(platform: &str, cookie: &str) -> Result<String, String> {
+    if platform == "qqmusic" {
+        super::qqmusic::validate_cookie_format(cookie)?;
+        return Ok(cookie.into());
+    }
     if platform == "kugou" {
         let fields = super::kugou::cookie_fields(cookie);
         if fields

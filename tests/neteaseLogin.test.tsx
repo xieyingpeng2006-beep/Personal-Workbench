@@ -74,7 +74,7 @@ it("restores saved state after reopening and releases polling and listeners", as
 it("keeps unsupported platforms visual only and removes decorative connectors", async () => {
   render(<Harness />); await act(async () => {});
   const platform = within(screen.getByRole("navigation", { name: "音乐平台" }));
-  fireEvent.click(platform.getByRole("button", { name: /QQ 音乐/ }));
+  fireEvent.click(platform.getByRole("button", { name: /更多平台/ }));
   expect(screen.getByText("暂不支持")).toBeTruthy();
   expect(screen.queryByRole("checkbox", { name: "显示节点连线" })).toBeNull();
   expect(document.querySelector(".account-connector")).toBeNull();

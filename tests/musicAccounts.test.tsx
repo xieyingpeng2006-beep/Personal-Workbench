@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 let statuses: Record<string,AccountStatus>;
 beforeEach(()=>{
   vi.resetModules(); vi.resetAllMocks();
-  statuses={netease:{status:"unconfigured"},kugou:{status:"unconfigured"}};
+  statuses={netease:{status:"unconfigured"},kugou:{status:"unconfigured"},qqmusic:{status:"unconfigured"}};
   vi.mocked(invoke).mockImplementation(async(command,args)=>{
     const platform=String(args?.platform);
     if(command==="music_account_status") return statuses[platform];
@@ -21,7 +21,7 @@ async function mount() {
   const {useState}=await import("react");
   const toast=vi.fn();
   function Harness(){
-    const accounts=useMusicAccounts(true,toast),[inputs,setInputs]=useState({netease:"",kugou:""});
+    const accounts=useMusicAccounts(true,toast),[inputs,setInputs]=useState({netease:"",kugou:"",qqmusic:""});
     return <>{accounts.error&&<div role="alert">{accounts.error}</div>}<MusicAccounts {...accounts} inputs={inputs}
       onInput={(platform,value)=>setInputs(old=>({...old,[platform]:value}))}
       onSave={(platform,clear)=>{void accounts.save(platform,inputs[platform],clear);}}

@@ -8,7 +8,7 @@ export interface NeteaseLoginState {
   message?: string;
 }
 const idle: NeteaseLoginState = { sessionId: "", sequence: 0, phase: "idle" };
-export function useNeteaseLogin(platform: "netease" | "kugou" = "netease") {
+export function useNeteaseLogin(platform: "netease" | "kugou" | "qqmusic" = "netease") {
   const [state, setState] = useState(idle);
   const current = useRef(idle), mounted = useRef(false), handled = useRef(""), requesting = useRef(false);
   const accept = (value: NeteaseLoginState | undefined) => {

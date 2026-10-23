@@ -12,7 +12,7 @@ const registry = globalThis as typeof globalThis & { [key]?: QueueSession };
 // playback intent survive, and nothing is written to persistent storage.
 export function saveQueueSession(session: QueueSession) {
   registry[key] = {
-    queues: { netease: [...session.queues.netease], kugou: [...(session.queues.kugou ?? [])], local: [...session.queues.local] },
+    queues: { netease: [...session.queues.netease], kugou: [...(session.queues.kugou ?? [])], qqmusic: [...(session.queues.qqmusic ?? [])], local: [...session.queues.local] },
     indexes: { ...session.indexes }, source: session.source,
   };
 }
@@ -20,7 +20,7 @@ export function takeQueueSession() {
   const session = registry[key];
   delete registry[key];
   // Ignore retired source queues during a live upgrade.
-  return session ? { queues: { netease: session.queues.netease ?? [], kugou: session.queues.kugou ?? [], local: session.queues.local ?? [] },
-    indexes: { netease: session.indexes.netease ?? -1, kugou: session.indexes.kugou ?? -1, local: session.indexes.local ?? -1 },
-    source: session.source === "netease" ? "netease" as const : session.source === "kugou" ? "kugou" as const : "local" as const } : undefined;
+  return session ? { queues: { netease: session.queues.netease ?? [], kugou: session.queues.kugou ?? [], qqmusic: session.queues.qqmusic ?? [], local: session.queues.local ?? [] },
+    indexes: { netease: session.indexes.netease ?? -1, kugou: session.indexes.kugou ?? -1, qqmusic: session.indexes.qqmusic ?? -1, local: session.indexes.local ?? -1 },
+    source: session.source === "netease" ? "netease" as const : session.source === "kugou" ? "kugou" as const : session.source === "qqmusic" ? "qqmusic" as const : "local" as const } : undefined;
 }

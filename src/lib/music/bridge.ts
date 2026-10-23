@@ -2,7 +2,7 @@ import type { Song, SourceId, Track } from "./types";
 import { MusicError } from "./errors";
 
 export function sourceId(source: string): SourceId {
-  if (source === "netease" || source === "kugou" || source === "local") return source;
+  if (source === "netease" || source === "kugou" || source === "qqmusic" || source === "local") return source;
   throw new MusicError("unsupported", "未知音源");
 }
 export function fromSong(song: Song & { duration_ms?: number }): Track {

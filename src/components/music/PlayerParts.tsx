@@ -200,7 +200,7 @@ export const MusicSong = memo(function MusicSong({ full, localLayout = false }: 
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const playing = usePlayerValue(() => player.playing);
   const p = { playing };
-  const sourceLabel = song?.source === "local" ? "本地" : "在线 · 网易云";
+  const sourceLabel = song?.source === "local" ? "本地" : song?.source === "qqmusic" ? "在线 · QQ音乐" : song?.source === "kugou" ? "在线 · 酷狗" : "在线 · 网易云";
   return <>
       {full ? (
         <div className="mp-full">
@@ -250,7 +250,7 @@ export const MusicQueue = memo(function MusicQueue({ open, onClose, source, embe
   const queue = usePlayerValue(() => source ? player.queueFor(source) : player.queue);
   const index = usePlayerValue(() => source ? player.playingIndexFor(source) : player.index);
   const selected = source ?? player.queueSource;
-  const label = selected === "local" ? "本地" : "在线 · 网易云";
+  const label = selected === "local" ? "本地" : selected === "qqmusic" ? "在线 · QQ音乐" : selected === "kugou" ? "在线 · 酷狗" : "在线 · 网易云";
   const p = { queue, index };
   return <>
       {open && (

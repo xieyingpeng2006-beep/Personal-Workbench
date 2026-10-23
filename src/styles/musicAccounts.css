@@ -50,6 +50,9 @@ body:has(.music-account-overlay) .toast{z-index:1300}
 [data-theme="dark"].reduce-transparency .music-account-panel,[data-theme="dark"] .reduce-transparency .music-account-panel{background:#202b3c}
 
 .account-platform[data-platform="kugou"].selected{background:linear-gradient(120deg,#2198df22,#72b8da14);border-color:#3194c780}
+.account-platform[data-platform="qqmusic"].selected{background:linear-gradient(120deg,#16a37024,#65bc9614);border-color:#24976a80}
+.music-account-panel[data-platform="qqmusic"] .account-open-login{background:linear-gradient(125deg,#187f5c,#1b6958);border-color:#95dfb966;box-shadow:0 6px 20px #187f5c22}
+.music-account-panel[data-platform="qqmusic"] .account-open-login:hover:not(:disabled){background:linear-gradient(125deg,#126c4d,#155748)}
 .music-account-panel[data-platform="kugou"] .account-open-login{background:linear-gradient(125deg,#1979b8,#236299);border-color:#96c9ee66;box-shadow:0 6px 20px #1979b822}.music-account-panel[data-platform="kugou"] .account-open-login:hover:not(:disabled){background:linear-gradient(125deg,#156aa3,#1e5687)}
 .account-manual .mp-plat-tag{color:var(--account-muted)}
 @media(min-width:761px) and (max-height:720px){

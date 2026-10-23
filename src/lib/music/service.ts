@@ -44,7 +44,7 @@ export class MusicService {
   private lyricLookup: RequestContext | null = null;
   private accountListeners = new Set<(source: SourceId) => void>();
   private accountEpochs = new Map<SourceId, number>();
-  constructor(adapters: MusicSourceAdapter[] = [netease, onlineAdapter("kugou"), local]) {
+  constructor(adapters: MusicSourceAdapter[] = [netease, onlineAdapter("kugou"), onlineAdapter("qqmusic"), local]) {
     this.sources = new Map(adapters.map(adapter => [adapter.id, adapter]));
   }
   adapter(id: SourceId) {
@@ -88,7 +88,7 @@ export class MusicService {
     const current = () => { assertCurrent(ctx); if (epoch !== this.version(track.ref.source)) throw new RequestCancelled(); };
     return this.read(ctx, async () => {
       const target = options.target ?? track;
-      const persistent = isDbReady() && !target.sessionUrl && target.ref.source !== "kugou";
+      const persistent = isDbReady() && !target.sessionUrl && ["local", "netease"].includes(target.ref.source);
       const key = this.lyricCache.key(target);
       // Local disk always precedes bindings and caches, including explicit reloads.
       const local = track.ref.source === "local" ? await this.read(ctx, () => this.adapter("local").lyrics(track.ref, ctx), "local") : null;

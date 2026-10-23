@@ -1,5 +1,6 @@
 .mp-results.online-search-results {
-  width:min(1120px,94%); max-height:calc(100% - var(--music-bar-height,80px) - 135px);
+  top:calc(var(--music-top-height,68px) + 24px);
+  width:min(1120px,94%); max-height:calc(100% - var(--music-bar-height,80px) - var(--music-top-height,68px) - 91px);
   padding:16px; border:1px solid var(--line); color:var(--text); background:var(--color-surface);
   box-shadow:0 20px 65px rgba(0,0,0,.25); display:flex; flex-direction:column; gap:12px; overflow:hidden;
 }

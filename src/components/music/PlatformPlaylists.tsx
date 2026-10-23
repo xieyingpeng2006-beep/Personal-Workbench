@@ -12,8 +12,8 @@ export function PlatformPlaylists({ initialSource = "local", onOpen, showToast }
 }) {
   const [source, setSource] = useState(initialSource);
   return <><div className="mp-playlist-tabs" role="tablist" aria-label="歌单平台">
-    {(["local", "netease", "kugou"] as const).map(id => <button key={id} role="tab" aria-selected={source === id}
-      className={source === id ? "on" : ""} onClick={() => setSource(id)}>{({ local: "本地歌单", netease: "网易云歌单", kugou: "酷狗歌单" })[id]}</button>)}
+    {(["local", "netease", "kugou", "qqmusic"] as const).map(id => <button key={id} role="tab" aria-selected={source === id}
+      className={source === id ? "on" : ""} onClick={() => setSource(id)}>{({ local: "本地歌单", netease: "网易云歌单", kugou: "酷狗歌单", qqmusic: "QQ音乐歌单" })[id]}</button>)}
   </div>{source === "local" ? <LocalPlaylists showToast={showToast} /> : <RemotePlaylists key={source} source={source} onOpen={onOpen} />}</>;
 }
 

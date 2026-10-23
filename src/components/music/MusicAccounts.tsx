@@ -9,8 +9,8 @@ import "../../styles/musicAccounts.css";
 
 export interface MusicAccountsProps {
   platform?: AccountPlatform; onPlatform?: (platform: AccountPlatform) => void;
-  statuses: { netease: AccountStatus; kugou?: AccountStatus }; busy: AccountPlatform | null;
-  inputs: { netease: string; kugou?: string }; onInput: (platform: AccountPlatform, value: string) => void;
+  statuses: { netease: AccountStatus; kugou?: AccountStatus; qqmusic?: AccountStatus }; busy: AccountPlatform | null;
+  inputs: { netease: string; kugou?: string; qqmusic?: string }; onInput: (platform: AccountPlatform, value: string) => void;
   onSave: (platform: AccountPlatform, clear?: boolean) => void; onVerify: (platform: AccountPlatform) => void;
   login?: NeteaseLoginState; onOpenLogin?: () => void; onCancelLogin?: () => void; onClose?: () => void;
   accountError?: string;
@@ -39,8 +39,8 @@ export function MusicAccounts(props: MusicAccountsProps) {
       <header className="account-heading"><div><span className="account-eyebrow">ACCOUNT / CONNECTION</span><h2>连接你的音乐世界</h2><p>通过官方窗口登录，同步音乐平台账号会话</p></div>
         <button className="account-close" aria-label="关闭账号面板" onClick={props.onClose}><Icon name="close" size={18} /></button></header>
       <div className="account-layout">
-        <AccountPlatformList platform={platform} onPlatform={props.onPlatform} kugou={props.statuses.kugou} status={props.statuses.netease} saved={props.login?.phase === "saved"} onUnsupported={() => setNotice("暂不支持")} />
-        <div className="account-operation" aria-label={platform === "kugou" ? "酷狗账号" : "网易云账号"}>
+        <AccountPlatformList platform={platform} onPlatform={props.onPlatform} kugou={props.statuses.kugou} qqmusic={props.statuses.qqmusic} status={props.statuses.netease} saved={props.login?.phase === "saved"} onUnsupported={() => setNotice("暂不支持")} />
+        <div className="account-operation" aria-label={platform === "qqmusic" ? "QQ音乐账号" : platform === "kugou" ? "酷狗账号" : "网易云账号"}>
           {props.accountError && <p role="alert">{props.accountError}</p>}
           <NeteaseLoginPanel platform={platform} verified={props.statuses[platform]?.status === "verified"} state={props.login} busy={props.busy !== null} onOpen={props.onOpenLogin} onCancel={props.onCancelLogin} />
           <ManualCookieForm {...props} />

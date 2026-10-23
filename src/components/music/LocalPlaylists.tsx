@@ -57,7 +57,7 @@ export function LocalPlaylists({showToast}:{showToast?:(message:string)=>void} =
     const source=first.song.source as SourceId;
     const songs=sortedItems.filter(i=>i.valid&&i.song.source===source).map(i=>i.song);
     const index=songs.findIndex(song=>song.id===first.song.id);void player.setQueue(songs,index);
-    const skipped=items.filter(i=>!i.valid).length;setNotice(`播放${source==="local"?"本地":source==="kugou"?"酷狗":"网易云"} ${songs.length} 首${skipped?`，跳过失效 ${skipped} 首`:""}；其他音源队列保留`);
+    const skipped=items.filter(i=>!i.valid).length;setNotice(`播放${source==="local"?"本地":source==="kugou"?"酷狗":source==="qqmusic"?"QQ音乐":"网易云"} ${songs.length} 首${skipped?`，跳过失效 ${skipped} 首`:""}；其他音源队列保留`);
   };
   return <div className="mp-local-playlists" aria-busy={busy||loading}>
     <div className="mp-playlist-actions">

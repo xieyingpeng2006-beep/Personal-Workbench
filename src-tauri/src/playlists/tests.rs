@@ -96,6 +96,25 @@ fn v17_upgrade_drops_plugin_registry_and_filters_legacy_rows_without_parsing_the
 }
 
 #[test]
+fn qqmusic_snapshots_roundtrip_with_artwork() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        let mut value = entry("qqmid123");
+        value.song.source = "qqmusic".into();
+        value.song.pic = "https://y.gtimg.cn/music/cover.jpg".into();
+        let saved = commit(&pool, None, Some("QQ歌单".into()), vec![value], 0)
+            .await
+            .unwrap();
+        let rows = items(&pool, &saved.id).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].song.source, "qqmusic");
+        assert_eq!(rows[0].song.pic, "https://y.gtimg.cn/music/cover.jpg");
+        assert_eq!(list(&pool).await.unwrap()[0].track_count, 1);
+        pool.close().await;
+    });
+}
+
+#[test]
 fn m3u_folder_picker_reports_audio_only_folder_and_accepts_one_playlist() {
     let folder = Folder::new();
     fs::write(folder.0.join("song.mp3"), "audio").unwrap();

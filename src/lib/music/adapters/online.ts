@@ -17,7 +17,7 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
     id,
     capabilities: { search: "supported", playback: id === "netease" ? "supported" : "best_effort",
       lyrics: "supported", account: "supported",
-      playlists: id === "netease" ? "supported" : "unsupported" },
+      playlists: id !== "kugou" ? "supported" : "unsupported" },
     async search(keyword, ctx) {
       const items = await musicInvoke<Song[]>(ctx, "music_search", { source: id, keyword });
       if (items.some(song => song.source !== id)) throw new MusicError("invalid_response", "搜索结果与音源不匹配");
@@ -34,7 +34,7 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
       ctx.signal.addEventListener("abort", release, { once: true });
       try {
         const result = await musicInvoke<string | { audio_url_present: boolean; url: string | null }>(ctx, "music_play_url", { source: id, id: remoteId(track.ref), mediaSessionId });
-        if (typeof result === "object" && result?.audio_url_present === false) throw new MusicError("unavailable", id === "netease" ? NETEASE_UNAVAILABLE_MESSAGE : "酷狗当前未提供可播放地址，请在官方平台查看歌曲权限或稍后重试");
+        if (typeof result === "object" && result?.audio_url_present === false) throw new MusicError("unavailable", id === "netease" ? NETEASE_UNAVAILABLE_MESSAGE : id === "qqmusic" ? "QQ音乐当前未提供完整可播放地址，请在官方平台查看歌曲权限" : "酷狗当前未提供可播放地址，请在官方平台查看歌曲权限或稍后重试");
         const url = typeof result === "string" ? result : result?.url;
         if (typeof url !== "string" || !url.trim()) throw new MusicError("unavailable", "音源未返回播放地址");
         assertCurrent(ctx);
@@ -63,12 +63,13 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
     },
     saveAccount,
     clearAccount: () => saveAccount(""),
-    playlists: id === "netease" ? {
+    playlists: id !== "kugou" ? {
       async list(ctx) {
-        const rows = await musicInvoke<Array<{ id: number | string; name: string; trackCount: number; coverImgUrl?: string }>>(ctx, "music_my_playlists", {});
-        return rows.map(row => ({ ...row, id: String(row.id) }));
+        const rows = await musicInvoke<Array<{ id: number | string; name: string; trackCount: number; coverImgUrl?: string }>>(ctx, id === "qqmusic" ? "qqmusic_my_playlists" : "music_my_playlists", {});
+        return rows.map(row => ({ ...row, ...(id === "qqmusic" ? {source: id} : {}), id: String(row.id) }));
       },
       async tracks(pid, ctx) {
+        if (id === "qqmusic") return (await musicInvoke<{songs:Song[]}>(ctx, "qqmusic_get_playlist_detail", {pid})).songs.map(fromSong);
         return (await musicInvoke<Song[]>(ctx, "music_playlist_songs", { pid })).map(fromSong);
       },
     } : undefined,

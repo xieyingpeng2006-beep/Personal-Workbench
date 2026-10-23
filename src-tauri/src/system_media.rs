@@ -36,7 +36,10 @@ impl Metadata {
 pub fn online_url(value: &str) -> Result<reqwest::Url, String> {
     let mut url = reqwest::Url::parse(value).map_err(|_| "无效的在线封面地址")?;
     let host = url.host_str().ok_or("在线封面缺少域名")?;
-    if !(host.ends_with(".music.126.net") || host == "music.126.net")
+    if !(host.ends_with(".music.126.net")
+        || host == "music.126.net"
+        || host == "y.gtimg.cn"
+        || host == "qpic.y.qq.com")
         || !["http", "https"].contains(&url.scheme())
         || !url.username().is_empty()
         || url.password().is_some()

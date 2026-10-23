@@ -17,7 +17,7 @@ export function ArtistAvatar({ artist }: { artist: NeteaseArtist }) {
 }
 
 export function ArtistPage({ preview, active, onBack, showToast, source = "netease" }: {
-  preview: ArtistPreview; source?: "netease" | "kugou"; active: boolean; onBack: () => void; showToast?: (text: string) => void;
+  preview: ArtistPreview; source?: "netease" | "kugou" | "qqmusic"; active: boolean; onBack: () => void; showToast?: (text: string) => void;
 }) {
   const [artist, setArtist] = useState(preview.artist);
   const [songs, setSongs] = useState<Song[]>(preview.songs ?? []);
@@ -41,7 +41,7 @@ export function ArtistPage({ preview, active, onBack, showToast, source = "netea
     return () => scope.cancel();
   }, [preview.artist.id, active, retry, source]);
   return <section className="artist-page" aria-label="歌手主页" hidden={!active}>
-    <div className="artist-navigation"><button onClick={onBack}>← 返回搜索</button><span>{source === "kugou" ? "酷狗音乐" : "网易云音乐"} · 歌手</span></div>
+    <div className="artist-navigation"><button onClick={onBack}>← 返回搜索</button><span>{source === "qqmusic" ? "QQ音乐" : source === "kugou" ? "酷狗音乐" : "网易云音乐"} · 歌手</span></div>
     <div className="artist-page-content">
     <div className="artist-hero">
       <ArtistAvatar artist={artist} />
