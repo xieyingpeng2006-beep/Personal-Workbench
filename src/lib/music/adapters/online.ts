@@ -17,7 +17,7 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
     id,
     capabilities: { search: "supported", playback: id === "netease" ? "supported" : "best_effort",
       lyrics: "supported", account: "supported",
-      playlists: id !== "kugou" ? "supported" : "unsupported" },
+      playlists: "supported" },
     async search(keyword, ctx) {
       const items = await musicInvoke<Song[]>(ctx, "music_search", { source: id, keyword });
       if (items.some(song => song.source !== id)) throw new MusicError("invalid_response", "搜索结果与音源不匹配");
@@ -63,15 +63,15 @@ export function onlineAdapter(id: Exclude<SourceId, "local">): MusicSourceAdapte
     },
     saveAccount,
     clearAccount: () => saveAccount(""),
-    playlists: id !== "kugou" ? {
+    playlists: {
       async list(ctx) {
-        const rows = await musicInvoke<Array<{ id: number | string; name: string; trackCount: number; coverImgUrl?: string }>>(ctx, id === "qqmusic" ? "qqmusic_my_playlists" : "music_my_playlists", {});
-        return rows.map(row => ({ ...row, ...(id === "qqmusic" ? {source: id} : {}), id: String(row.id) }));
+        const rows = await musicInvoke<Array<{ id: number | string; name: string; trackCount: number; coverImgUrl?: string }>>(ctx, id === "netease" ? "music_my_playlists" : `${id}_my_playlists`, {});
+        return rows.map(row => ({ ...row, ...(id !== "netease" ? {source: id} : {}), id: String(row.id) }));
       },
       async tracks(pid, ctx) {
-        if (id === "qqmusic") return (await musicInvoke<{songs:Song[]}>(ctx, "qqmusic_get_playlist_detail", {pid})).songs.map(fromSong);
+        if (id === "qqmusic" || id === "kugou") return (await musicInvoke<{songs:Song[]}>(ctx, `${id}_get_playlist_detail`, {pid})).songs.map(fromSong);
         return (await musicInvoke<Song[]>(ctx, "music_playlist_songs", { pid })).map(fromSong);
       },
-    } : undefined,
+    },
   };
 }

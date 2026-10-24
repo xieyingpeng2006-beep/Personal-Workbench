@@ -59,7 +59,7 @@ it("does not fetch NetEase personal playlists from the Kugou drawer", async () =
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "music_account_status") return { status: "unverified", configured: true };
     if (name === "playlist_list") return [];
-    if (name === "kugou_search_playlists") return [{id:"12",name:"公开歌单样本",trackCount:1,source:"kugou"}];
+    if (name === "kugou_my_playlists") return [{id:"cloud_12",name:"个人歌单样本",trackCount:1,source:"kugou"}];
     return original(name, args);
   });
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
@@ -68,10 +68,10 @@ it("does not fetch NetEase personal playlists from the Kugou drawer", async () =
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "我的歌单", exact: true })); });
   expect(screen.getByRole("dialog", { name: "我的歌单" })).toBeTruthy();
   await act(async () => { fireEvent.click(screen.getByRole("tab", {name:"酷狗歌单"})); });
-  expect(await screen.findByText("公开歌单样本")).toBeTruthy();
-  expect(screen.getByText(/个人账号歌单同步暂不可用/)).toBeTruthy();
+  expect(await screen.findByText("个人歌单样本")).toBeTruthy();
+  expect(screen.queryByText(/个人账号歌单同步暂不可用/)).toBeNull();
   expect(screen.getByRole("tab", {name:"网易云歌单"})).toBeTruthy();
-  expect(invoke).toHaveBeenCalledWith("kugou_search_playlists", expect.objectContaining({keyword:"流行"}));
+  expect(invoke).toHaveBeenCalledWith("kugou_my_playlists", expect.objectContaining({requestId:expect.any(String)}));
   expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "music_my_playlists")).toBe(false);
 });
 it("keeps a partial official playlist visible without replacing or adding to queues", async () => {

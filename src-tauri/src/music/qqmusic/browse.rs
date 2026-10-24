@@ -89,13 +89,18 @@ fn playlist(v: &Value) -> Result<Playlist, String> {
                 .ok_or_else(invalid)?,
         )
         .ok_or_else(invalid)?,
-        cover_img_url: image(
-            v.get("picurl")
-                .or_else(|| v.get("diss_cover"))
-                .or_else(|| v.get("pic"))
-                .or_else(|| v.get("dirPicUrl"))
-                .unwrap_or(&Value::Null),
-        ),
+        cover_img_url: [
+            "picUrl",
+            "bigpicUrl",
+            "picurl",
+            "diss_cover",
+            "pic",
+            "dirPicUrl",
+        ]
+        .iter()
+        .map(|key| image(&v[*key]))
+        .find(|url| !url.is_empty())
+        .unwrap_or_default(),
         creator: text(
             v.get("host_nick")
                 .or_else(|| v.get("nickname"))
@@ -205,7 +210,7 @@ pub async fn artists(keyword: &str) -> Result<Vec<Artist>, String> {
         .as_array()
         .ok_or_else(invalid)?
         .iter()
-        .filter(|v| text(&v["name"]).to_lowercase() == keyword.trim().to_lowercase())
+        .filter(|v| crate::music::netease::artist::matches_name(&text(&v["name"]), keyword))
         .take(30)
         .map(|v| {
             let id = text(&v["mid"]);
@@ -330,6 +335,10 @@ mod tests {
         assert_eq!(own.id, "456");
         assert_eq!(own.track_count, 0);
         assert!(!own.cover_img_url.is_empty());
+        let current = playlist(&json!({"tid":"789","dirName":"当前歌单","songNum":2,"picUrl":"https://y.gtimg.cn/cover.jpg"})).unwrap();
+        assert_eq!(current.cover_img_url, "https://y.gtimg.cn/cover.jpg");
+        let fallback = playlist(&json!({"tid":"789","dirName":"当前歌单","songNum":2,"picUrl":"","bigpicUrl":"https://y.gtimg.cn/large.jpg"})).unwrap();
+        assert_eq!(fallback.cover_img_url, "https://y.gtimg.cn/large.jpg");
         assert_eq!(rows[0].duration_ms, 2000);
         assert!(page(&raw, "124").is_err());
         let mut truncated = raw.clone();

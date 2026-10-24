@@ -18,8 +18,6 @@ export function PlatformPlaylists({ initialSource = "local", onOpen, showToast }
 }
 
 function RemotePlaylists({ source, onOpen }: { source: Exclude<SourceId, "local">; onOpen: (playlist: Playlist) => void }) {
-  const [keyword, setKeyword] = useState("");
-  const [query, setQuery] = useState("流行");
   const [rows, setRows] = useState<Playlist[]>([]);
   const [loading, setLoading] = useState(true), [error, setError] = useState(""), [revision, setRevision] = useState(0);
   const mounted = useRef(false);
@@ -28,19 +26,14 @@ function RemotePlaylists({ source, onOpen }: { source: Exclude<SourceId, "local"
   useEffect(() => {
     const scope = new RequestScope(), id = scope.start(), ctx = musicContext(scope, id);
     setLoading(true); setError(""); setRows([]);
-    const task = source === "kugou" ? musicService.searchPlaylists(query, ctx) : musicService.playlists(source, ctx);
+    const task = musicService.playlists(source, ctx);
     void task.then(items => { if (scope.isCurrent(id)) setRows(items.map(row => ({ ...row, source }))); })
       .catch(cause => { if (scope.isCurrent(id) && !(cause instanceof RequestCancelled)) setError(String(cause)); })
       .finally(() => { if (scope.isCurrent(id)) setLoading(false); });
     return () => scope.cancel();
-  }, [source, query, revision]);
+  }, [source, revision]);
   return <div className="mp-pls-sheet">
     <div className="mp-list-head"><MusicPlatformBadge platform={source} /><button onClick={() => setRevision(v => v + 1)} disabled={loading}>刷新</button></div>
-    {source === "kugou" && <><p className="online-playlist-note">公开歌单 · 个人账号歌单同步暂不可用。可按名称搜索并查看歌曲。</p>
-      <form className="online-playlist-search" onSubmit={event => { event.preventDefault(); if (keyword.trim()) { setQuery(keyword.trim()); setRevision(v => v + 1); } }}>
-        <input aria-label="搜索酷狗歌单" placeholder="搜索酷狗歌单…" value={keyword} onChange={event => setKeyword(event.target.value)} />
-        <button disabled={loading || !keyword.trim()}>搜索</button>
-      </form></>}
     <div className="mp-list-body">
       {loading && <p className="mp-lyric-empty" role="status">正在加载歌单…</p>}
       {error && <p className="mp-lyric-empty" role="alert">{error}<button onClick={() => setRevision(v => v + 1)}>重试</button></p>}

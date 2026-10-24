@@ -44,8 +44,21 @@ pub struct Song {
 }
 impl Song {
     fn validate(&mut self) -> Result<(), String> {
+        let cloud_track = self.source == "kugou"
+            && self
+                .id
+                .strip_prefix("mix_")
+                .and_then(|s| s.split_once('_'))
+                .is_some_and(|(id, hash)| {
+                    !id.is_empty()
+                        && id.len() <= 20
+                        && id.bytes().all(|b| b.is_ascii_digit())
+                        && hash.len() == 32
+                        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                });
         if matches!(self.source.as_str(), "kugou" | "qqmusic")
-            && (self.id.len() > 96 || !self.id.bytes().all(|b| b.is_ascii_alphanumeric()))
+            && (self.id.len() > 96
+                || (!self.id.bytes().all(|b| b.is_ascii_alphanumeric()) && !cloud_track))
         {
             return Err("[invalid_response] 无效的酷狗歌曲标识".into());
         }

@@ -18,6 +18,8 @@ beforeEach(() => {
     if (name === "playlist_list" || name === "qqmusic_search_artists") return [];
     if (name === "music_search") return [{ ...song, source: (args as {source:string}).source }];
     if (name === "qqmusic_my_playlists") return [playlist];
+    if (name === "kugou_my_playlists") return [{...playlist, source:"kugou",id:"cloud_123",name:"酷狗个人歌单"}];
+    if (name === "kugou_get_playlist_detail") return {...playlist,source:"kugou",id:"cloud_123",name:"酷狗个人歌单",creator:"作者",songs:[{...song,source:"kugou"}],complete:true};
     if (name === "qqmusic_get_playlist_detail") return { ...playlist, creator:"作者", songs:[song], complete:true };
     if (name === "music_play_url") return "http://127.0.0.1:9999/media/fixture";
     if (name === "music_lyric") return "";
@@ -56,4 +58,18 @@ it("routes QQ search, badge, queue and official login independently", async () =
   await act(async () => { fireEvent.click(screen.getByRole("button",{name:/打开官方登录窗口/})); });
   expect(invoke).toHaveBeenCalledWith("open_qqmusic_login_webview");
   expect(vi.mocked(invoke).mock.calls.some(([name])=>name === "open_netease_login_webview")).toBe(false);
+});
+
+it("loads personal Kugou playlists in the drawer without substituting public recommendations", async () => {
+  const { MusicPlayer } = await import("../src/components/MusicPlayer");
+  const { player } = await import("../src/lib/player"); const play = vi.spyOn(player,"setQueue");
+  render(<MusicPlayer open onClose={()=>{}} />); await act(async()=>{});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"我的歌单",exact:true}));});
+  await act(async()=>{fireEvent.click(screen.getByRole("tab",{name:"酷狗歌单"}));});
+  fireEvent.click(await screen.findByText("酷狗个人歌单"));
+  await screen.findByRole("button",{name:"播放 QQ测试曲"});
+  expect(invoke).toHaveBeenCalledWith("kugou_my_playlists",expect.objectContaining({requestId:expect.any(String)}));
+  expect(invoke).toHaveBeenCalledWith("kugou_get_playlist_detail",expect.objectContaining({pid:"cloud_123"}));
+  expect(vi.mocked(invoke).mock.calls.some(([name])=>name==="kugou_search_playlists")).toBe(false);
+  expect(play).not.toHaveBeenCalled();
 });

@@ -92,26 +92,36 @@ fn matching_artists(data: &Value, query: &str) -> Result<Vec<Artist>, String> {
 
 fn matches_query(row: &Value, query: &str) -> bool {
     let name = row["name"].as_str().unwrap_or("").trim().to_lowercase();
+    if matches_name(&name, query) {
+        return true;
+    }
+    row["alias"].as_array().is_some_and(|aliases| {
+        aliases.iter().any(|alias| {
+            alias
+                .as_str()
+                .is_some_and(|alias| matches_name(alias, query))
+        })
+    })
+}
+
+pub(crate) fn matches_name(name: &str, query: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return false;
+    }
     if name == query {
         return true;
     }
     // Permit established Latin stage-name prefixes such as G.E.M.邓紫棋,
     // while excluding suffix fan accounts such as 邓紫棋陪伴站.
-    let prefixed = name.strip_suffix(query).is_some_and(|prefix| {
+    name.strip_suffix(query.as_str()).is_some_and(|prefix| {
         !prefix.is_empty()
             && prefix.chars().any(|c| c.is_ascii_alphabetic())
             && prefix
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || " .·_-".contains(c))
-    });
-    prefixed
-        || row["alias"].as_array().is_some_and(|aliases| {
-            aliases.iter().any(|alias| {
-                alias
-                    .as_str()
-                    .is_some_and(|alias| alias.trim().to_lowercase() == query)
-            })
-        })
+    })
 }
 
 fn top_songs(data: &Value) -> Result<Vec<MusicItem>, String> {

@@ -121,6 +121,7 @@ pub fn run() {
             music::qqmusic_get_artist_detail,
             music::qqmusic_get_artist_songs,
             music::qqmusic_my_playlists,
+            music::kugou_my_playlists,
             music::qqmusic_get_playlist_detail,
             music::qqmusic_login::open_qqmusic_login_webview,
             music::qqmusic_login::qqmusic_login_status,

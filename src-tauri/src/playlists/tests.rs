@@ -343,6 +343,32 @@ fn forged_snapshot_never_redirects_a_file_or_changes_url_identity() {
     assert_eq!(issues.len(), 2);
 }
 #[test]
+fn cloud_track_roundtrips_via_official_stable_page() {
+    let id = "mix_123_0123456789ABCDEF0123456789ABCDEF";
+    let mut track = Song {
+        source: "kugou".into(),
+        ..song(id)
+    };
+    track.validate().unwrap();
+    let text = m3u::render(&[Entry {
+        song: track,
+        path: None,
+    }])
+    .unwrap();
+    assert!(text.contains(
+        "https://www.kugou.com/song/#hash=0123456789ABCDEF0123456789ABCDEF&album_audio_id=123"
+    ));
+    let (rows, issues) = m3u::parse(&text, std::path::Path::new("."), &HashMap::new()).unwrap();
+    assert!(issues.is_empty());
+    assert_eq!(rows[0].song.id, id);
+    assert!(Song {
+        source: "kugou".into(),
+        ..song("mix_123_bad")
+    }
+    .validate()
+    .is_err());
+}
+#[test]
 fn m3u8_is_strict_utf8_m3u_supports_gbk_and_export_failure_keeps_old_file() {
     let folder = Folder::new();
     let path = folder.0.join("歌单.m3u");

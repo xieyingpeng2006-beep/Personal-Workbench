@@ -279,7 +279,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
             <button onClick={() => setShowResults(false)} title="收起"><Icon name="close" size={14} /></button>
           </div>
           <div className="online-search-body">
-          {source === "qqmusic" && resultKind === "songs" && <p className="artist-notice">官方搜索可能仅返回少量候选歌曲；可进入歌手主页查看更多作品。</p>}
+          {source === "qqmusic" && resultKind === "songs" && results.length > 0 && results.every(song => !song.durationMs && !song.album && !song.pic) && <p className="artist-notice">当前仅取得官方候选歌曲；可重新验证 QQ 音乐账号后再搜索，或进入歌手主页查看更多作品。</p>}
           {searchErr && <div className="mp-lyric-empty">{searchErr}</div>}
           {searchErr && results.length > 0 && <div className="mp-lyric-hint">保留上次成功搜索：{resultKeyword}</div>}
           {artistNotice && <p className="artist-notice">{artistNotice}</p>}

@@ -3,6 +3,7 @@ mod failure;
 mod http;
 mod kugou;
 mod kugou_account;
+mod kugou_artist;
 pub(crate) mod kugou_login;
 pub(crate) mod login;
 pub mod media_session;
@@ -412,16 +413,33 @@ pub async fn kugou_search_playlists(
 }
 
 #[tauri::command]
+pub async fn kugou_my_playlists(
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+) -> Result<Vec<kugou::Playlist>, String> {
+    use tauri::Manager;
+    requests
+        .run(window.label(), request_id, async {
+            kugou::my_playlists(window.app_handle())
+                .await
+                .map_err(failure::public)
+        })
+        .await
+}
+
+#[tauri::command]
 pub async fn kugou_get_playlist_detail(
     window: tauri::Window,
     requests: tauri::State<'_, crate::requests::Requests>,
     request_id: Option<String>,
     pid: String,
-    total: u64,
+    total: Option<u64>,
 ) -> Result<kugou::Detail, String> {
+    use tauri::Manager;
     requests
         .run(window.label(), request_id, async {
-            kugou::playlist_detail(&pid, total)
+            kugou::detail(window.app_handle(), &pid, total.unwrap_or(0))
                 .await
                 .map_err(failure::public)
         })

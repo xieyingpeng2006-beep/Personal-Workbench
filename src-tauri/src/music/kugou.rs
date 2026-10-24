@@ -1,4 +1,5 @@
 //! Official web requests only. Never resolve through another source or log credentials/URLs.
+mod cloud;
 use super::{account::read_cookie, http::mclient, netease::artist::Artist, MusicItem};
 use serde::Serialize;
 use serde_json::Value;
@@ -44,7 +45,9 @@ fn image(v: &Value) -> String {
     if !matches!(url.scheme(), "http" | "https")
         || !url
             .host_str()
-            .is_some_and(|h| h == "kugou.com" || h.ends_with(".kugou.com"))
+            .is_some_and(|h| {
+                h == "kugou.com" || h.ends_with(".kugou.com") || h == "c1.kgimg.com"
+            })
     {
         return String::new();
     }
@@ -279,11 +282,23 @@ pub(super) async fn search(
 }
 async fn info(app: &tauri::AppHandle, id: &str) -> Result<Value, String> {
     input(id)?;
+    let identity = if let Some(id) = id.strip_prefix("mix_") {
+        let (id, hash) = id.split_once('_').ok_or_else(invalid)?;
+        if hash.len() != 32 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(invalid());
+        }
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        ("album_audio_id", id.to_owned())
+    } else {
+        ("encode_album_audio_id", id.to_owned())
+    };
     request(
         app,
         "wwwapi.kugou.com",
         "/play/songinfo",
-        &[("platid", "4".into()), ("encode_album_audio_id", id.into())],
+        &[("platid", "4".into()), identity],
     )
     .await
 }
@@ -308,7 +323,7 @@ pub(super) async fn artists(app: &tauri::AppHandle, keyword: &str) -> Result<Vec
     let mut out = Vec::new();
     for v in rows(&data)? {
         let name = clean(&v["AuthorName"]);
-        if name.to_lowercase() != keyword.trim().to_lowercase() {
+        if !super::netease::artist::matches_name(&name, keyword) {
             continue;
         }
         let id = text(&v["AuthorId"]);
@@ -335,11 +350,13 @@ pub(super) async fn artist_detail(
     name: &str,
 ) -> Result<Artist, String> {
     input(id)?;
-    artists(app, name)
+    let mut artist = artists(app, name)
         .await?
         .into_iter()
         .find(|a| a.id == id)
-        .ok_or_else(invalid)
+        .ok_or_else(invalid)?;
+    artist.brief = super::kugou_artist::load(id).await?;
+    Ok(artist)
 }
 pub(super) async fn artist_songs(
     app: &tauri::AppHandle,
@@ -368,6 +385,16 @@ pub struct Playlist {
     creator: String,
     play_count: Option<u64>,
     source: &'static str,
+}
+pub(super) async fn my_playlists(app: &tauri::AppHandle) -> Result<Vec<Playlist>, String> {
+    cloud::list(app).await
+}
+pub(super) async fn detail(app: &tauri::AppHandle, id: &str, total: u64) -> Result<Detail, String> {
+    if id.starts_with("cloud_") {
+        cloud::detail(app, id).await
+    } else {
+        playlist_detail(id, total).await
+    }
 }
 pub(super) async fn playlists(
     app: &tauri::AppHandle,
@@ -505,5 +532,7 @@ mod tests {
             "] ; injection"
         );
         assert!(image(&Value::String("https://kugou.com.evil.test/x".into())).is_empty());
+        assert_eq!(image(&Value::String("http://c1.kgimg.com/custom/{size}/cover.jpg".into())), "https://c1.kgimg.com/custom/480/cover.jpg");
+        assert!(image(&Value::String("https://c1.kgimg.com.evil.test/x".into())).is_empty());
     }
 }

@@ -50,6 +50,22 @@ fn online(line: &str) -> Option<(String, String)> {
         }
     }
     if url.host_str() == Some("www.kugou.com") {
+        if url.path() == "/song/" {
+            let mut query = url.clone();
+            query.set_query(url.fragment());
+            let fields: std::collections::HashMap<_, _> = query.query_pairs().collect();
+            let id = fields.get("album_audio_id")?;
+            let hash = fields.get("hash")?;
+            if !id.is_empty()
+                && id.len() <= 20
+                && id.bytes().all(|b| b.is_ascii_digit())
+                && hash.len() == 32
+                && hash.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Some(("kugou".into(), format!("mix_{id}_{}", hash.to_uppercase())));
+            }
+            return None;
+        }
         if let Some(id) = url
             .path()
             .strip_prefix("/mixsong/")
@@ -244,7 +260,12 @@ pub(super) fn render(entries: &[Entry]) -> Result<String, String> {
                 }
             }
             "netease" => format!("https://music.163.com/#/song?id={}", song.id),
-            "kugou" => format!("https://www.kugou.com/mixsong/{}.html", song.id),
+            "kugou" => match song.id.strip_prefix("mix_").and_then(|s| s.split_once('_')) {
+                Some((id, hash)) => {
+                    format!("https://www.kugou.com/song/#hash={hash}&album_audio_id={id}")
+                }
+                None => format!("https://www.kugou.com/mixsong/{}.html", song.id),
+            },
             "qqmusic" => format!("https://y.qq.com/n/ryqq/songDetail/{}", song.id),
             // QQ M3U links are a later stage; newly persisted QQ rows must not panic.
             _ => return Err("[unsupported] 该音源不支持 M3U 导出".into()),

@@ -45,7 +45,7 @@ fn decoded<T>(operation: Operation, result: Result<T, String>) -> Result<T, Stri
 }
 
 pub(super) async fn search(
-    _app: &tauri::AppHandle,
+    app: &tauri::AppHandle,
     keyword: &str,
 ) -> Result<Vec<MusicItem>, String> {
     let keyword = keyword.trim();
@@ -55,11 +55,17 @@ pub(super) async fn search(
             "请输入1–256字的搜索关键词",
         ));
     }
-    // Public catalogue browsing must not depend on a saved account's validity.
+    // The official web catalogue suppresses anonymous requests. Use the saved
+    // session when available; malformed old credentials must not block public fallback.
+    let auth = match credentials(app).await {
+        Ok(auth) => auth,
+        Err(error) if error.starts_with("[auth_required]") => None,
+        Err(error) => return Err(error),
+    };
     budget(Operation::Search, async {
         let params = serde_json::json!({"query":keyword,"page_num":1,"num_per_page":30,"search_type":0,
             "remoteplace":"yqq.yqq.yqq","searchid":(uuid::Uuid::new_v4().as_u128() % 10_000_000_000_000_000u128).to_string()});
-        match search_with(|signing| request::call(Operation::Search, params.clone(), None, signing)).await {
+        match search_with(|signing| request::call(Operation::Search, params.clone(), auth.as_ref(), signing)).await {
             Ok(rows) if !rows.is_empty() => Ok(rows),
             Err(error) if !search_can_fallback(&error) => Err(error),
             _ => {
