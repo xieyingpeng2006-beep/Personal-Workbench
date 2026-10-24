@@ -1,8 +1,8 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../../lib/icons";
 
-export function MusicDrawer({ title, children, onClose, returnFocus }: {
-  title: string; children: ReactNode; onClose: () => void; returnFocus: HTMLElement | null;
+export function MusicDrawer({ title, children, onClose, returnFocus, side = "right" }: {
+  title: string; children: ReactNode; onClose: () => void; returnFocus: HTMLElement | null; side?: "left" | "right";
 }) {
   const close = useRef(onClose), previous = useRef(returnFocus), node = useRef<HTMLElement>(null);
   close.current = onClose; previous.current = returnFocus;
@@ -21,7 +21,7 @@ export function MusicDrawer({ title, children, onClose, returnFocus }: {
       else document.querySelector<HTMLButtonElement>('.mp-mask:not(.hidden) .mp-bar [title="列表"]')?.focus();
     };
   }, []);
-  return <aside ref={node} className="music-drawer island-surface" role="dialog" aria-modal="false" aria-label={title}>
+  return <aside ref={node} className={`music-drawer music-drawer-${side} island-surface`} role="dialog" aria-modal="false" aria-label={title}>
     <header className="music-drawer-heading"><h2>{title}</h2><button title="关闭抽屉" aria-label="关闭抽屉" onClick={onClose}><Icon name="close" size={18} /></button></header>
     <div className="music-drawer-content">{children}</div>
   </aside>;
