@@ -1,11 +1,12 @@
 import { sortByTitle } from "../../lib/music/sort";
 import { PlaylistSongPicker } from "./PlaylistSongPicker";
 import { TrackArtwork } from "./TrackArtwork";
+import { LocalPlaylistPage } from "./LocalPlaylistPage";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RequestCancelled, RequestScope } from "../../lib/requests";
 import { musicContext } from "../../lib/music/context";
-import { playlists, requestAddToPlaylist, type LocalPlaylist, type PlaylistItem, type PlaylistPreview } from "../../lib/music/playlists";
-import { player, fmtTime } from "../../lib/player";
+import { playlists, type LocalPlaylist, type PlaylistItem, type PlaylistPreview } from "../../lib/music/playlists";
+import { player } from "../../lib/player";
 import { isDbReady } from "../../lib/db";
 import { LibraryDialog } from "./LibraryDialog";
 import type { SourceId } from "../../lib/music/types";
@@ -15,10 +16,10 @@ export function MyPlaylists({children, showToast, defaultRemote=false, remoteLab
   if(!isDbReady())return <>{children}</>;
   return <><div className="mp-playlist-tabs"><button className={!remote?"on":""} onClick={()=>setRemote(false)}>本地歌单</button><button className={remote?"on":""} onClick={()=>setRemote(true)}>{remoteLabel}</button></div>{remote?children:<LocalPlaylists showToast={showToast}/>}</>;
 }
-export function LocalPlaylists({showToast}:{showToast?:(message:string)=>void} = {}) {
+export function LocalPlaylists({showToast, initialPlaylist, onOpen, onBack}:{showToast?:(message:string)=>void; initialPlaylist?:LocalPlaylist; onOpen?:(playlist:LocalPlaylist)=>void; onBack?:()=>void} = {}) {
   const [adding,setAdding]=useState(false);
   const [descending,setDescending]=useState(false);
-  const [list,setList]=useState<LocalPlaylist[]>([]),[selected,setSelected]=useState<LocalPlaylist|null>(null),[items,setItems]=useState<PlaylistItem[]>([]);
+  const [list,setList]=useState<LocalPlaylist[]>([]),[selected,setSelected]=useState<LocalPlaylist|null>(initialPlaylist??null),[items,setItems]=useState<PlaylistItem[]>([]);
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const [edit,setEdit]=useState<{id:string|null;name:string}|null>(null),[deleting,setDeleting]=useState(false),[preview,setPreview]=useState<PlaylistPreview|null>(null),[importName,setImportName]=useState("");
   const guard=useRef(false),mounted=useRef(false),scope=useRef(new RequestScope()),draft=useRef<string|null>(null);
@@ -27,12 +28,12 @@ export function LocalPlaylists({showToast}:{showToast?:(message:string)=>void} =
     const id=scope.current.start();const ctx=musicContext(scope.current,id);setLoading(true);
     try {
       const result=await playlists.list(ctx);const rows=target?await playlists.items(target.id,ctx):[];
-      if(mounted.current&&scope.current.isCurrent(id)){setList(result);setItems(rows);setSelected(target?result.find(p=>p.id===target.id)??null:null);}
+      if(mounted.current&&scope.current.isCurrent(id)){const next=target?result.find(p=>p.id===target.id)??null:null;setList(result);setItems(rows);setSelected(onOpen?null:next);if(next&&onOpen)onOpen(next);else if(initialPlaylist&&!next)onBack?.();}
     }catch(cause){if(mounted.current&&scope.current.isCurrent(id)&&!(cause instanceof RequestCancelled))setError(String(cause));}
     finally{if(mounted.current&&scope.current.isCurrent(id))setLoading(false);}
   };
   useEffect(()=>{
-    mounted.current=true;void read(null);
+    mounted.current=true;void read(initialPlaylist??null);
     const changed=()=>{if(!guard.current)void read();};window.addEventListener("wb-playlists-changed",changed);
     return()=>{mounted.current=false;scope.current.cancel();window.removeEventListener("wb-playlists-changed",changed);if(draft.current)void playlists.discard(draft.current).catch(()=>{});};
   },[]);
@@ -40,7 +41,7 @@ export function LocalPlaylists({showToast}:{showToast?:(message:string)=>void} =
     if(guard.current)return;guard.current=true;setBusy(true);setError("");setNotice("");scope.current.cancel();
     try{await task();}catch(cause){if(mounted.current){setError(String(cause));showToast?.(String(cause));}}finally{guard.current=false;if(mounted.current){setBusy(false);setLoading(false);}}
   };
-  const choose=(p:LocalPlaylist|null)=>{if(guard.current)return;setSelected(p);setItems([]);setError("");void read(p);};
+  const choose=(p:LocalPlaylist|null)=>{if(guard.current)return;if(p&&onOpen){onOpen(p);return;}if(!p&&onBack){onBack();return;}setSelected(p);setItems([]);setError("");void read(p);};
   const closePreview=()=>{if(guard.current)return;const token=draft.current;draft.current=null;setPreview(null);if(token)void playlists.discard(token).catch(()=>{});};
   const pick=(folder=false)=>run(async()=>{const value=await playlists.pick(folder);if(!value)return;if(!mounted.current){void playlists.discard(value.token);return;}if(draft.current)await playlists.discard(draft.current);draft.current=value.token;setPreview(value);setImportName(value.name);});
   const importPreview=()=>run(async()=>{
@@ -59,24 +60,27 @@ export function LocalPlaylists({showToast}:{showToast?:(message:string)=>void} =
     const index=songs.findIndex(song=>song.id===first.song.id);void player.setQueue(songs,index);
     const skipped=items.filter(i=>!i.valid).length;setNotice(`播放${source==="local"?"本地":source==="kugou"?"酷狗":source==="qqmusic"?"QQ音乐":"网易云"} ${songs.length} 首${skipped?`，跳过失效 ${skipped} 首`:""}；其他音源队列保留`);
   };
-  return <div className="mp-local-playlists" aria-busy={busy||loading}>
-    <div className="mp-playlist-actions">
-      {selected&&<button disabled={busy} onClick={()=>choose(null)}>返回歌单</button>}
-      <button disabled={busy} onClick={()=>setEdit({id:null,name:""})}>新建歌单</button><button disabled={busy} onClick={()=>void pick()}>导入 M3U</button><button disabled={busy} onClick={()=>void pick(true)}>从文件夹导入 M3U</button>
-      <button disabled={busy} onClick={()=>{setError("");void read();}}>刷新</button>
-    </div>
-    {error&&<div className="mp-error" role="alert">{error}</div>}{notice&&<p role="status" className="mp-lyric-hint">{notice}</p>}
-    {loading&&<p role="status">读取歌单中…</p>}
-    {selected?<>
-      <h3>{selected.name}</h3><div className="mp-playlist-actions"><button disabled={busy||loading} onClick={()=>setAdding(true)}>添加歌曲</button><button disabled={busy||loading||!items.some(i=>i.valid)} onClick={()=>play()}>播放歌单</button><button disabled={busy} onClick={()=>setEdit({id:selected.id,name:selected.name})}>重命名</button><button disabled={busy} onClick={()=>setDeleting(true)}>删除歌单</button>
-      {(["m3u8","m3u"] as const).map(format=><button key={format} disabled={busy||loading||!items.some(i=>i.valid)} onClick={()=>void run(async()=>{const result=await playlists.export(selected.id,format);if(mounted.current&&result)setNotice(`已导出 ${result.written} 首，跳过失效 ${result.skipped} 首`);})}>导出 .{format}</button>)}</div>
-      <p className="mp-lyric-hint">按所点歌曲的音源播放，保留其他音源队列。失效歌曲会自动跳过。</p>
-      <button className="playlist-title-sort" aria-label="按歌单歌曲标题排序" onClick={()=>setDescending(!descending)}>歌曲 {descending?"↓":"↑"}</button>
-      <div className="mp-playlist-items">{sortedItems.map(item=><div key={item.id} className={"mp-playlist-row"+(!item.valid?" invalid":"")} onContextMenu={event=>requestAddToPlaylist(event,item.song)} onDoubleClick={()=>play(item)}>
-        <button disabled={!item.valid||busy||loading} onClick={()=>play(item)}><TrackArtwork song={item.song} /><span>{item.song.name}<small>{item.song.artist||"未知歌手"} · {item.song.source} · {fmtTime(item.song.durationMs/1000)}</small></span></button>
-        {!item.valid&&<span title={item.reason??""}>失效</span>}<button disabled={busy} aria-label={`从歌单移除${item.song.name}`} onClick={()=>void run(async()=>{await playlists.remove(selected.id,item.id);if(mounted.current)await read();})}>移除</button>
-      </div>)}</div>{!loading&&!items.length&&<p>歌单还是空的，可右键歌曲添加。</p>}
-    </>:<div className="mp-playlist-items">{list.map(p=><button className="mp-playlist-summary" disabled={busy} key={p.id} onClick={()=>choose(p)}><TrackArtwork song={p.artwork??undefined} /><strong>{p.name}</strong><span>{p.track_count} 首</span></button>)}{!loading&&!list.length&&<p>暂无本地歌单，创建一个或导入 M3U。</p>}</div>}
+  const management=<>
+    <button disabled={busy} onClick={()=>setEdit({id:null,name:""})}>新建歌单</button>
+    <button disabled={busy} onClick={()=>void pick()}>导入 M3U</button>
+    <button disabled={busy} onClick={()=>void pick(true)}>从文件夹导入 M3U</button>
+    <button disabled={busy} onClick={()=>{setError("");void read();}}>刷新</button>
+    {selected&&<>
+      <button disabled={busy} onClick={()=>setEdit({id:selected.id,name:selected.name})}>重命名</button>
+      <button disabled={busy} onClick={()=>setDeleting(true)}>删除歌单</button>
+      {(["m3u8","m3u"] as const).map(format=><button key={format} disabled={busy||loading||!items.some(i=>i.valid)} onClick={()=>void run(async()=>{const result=await playlists.export(selected.id,format);if(mounted.current&&result)setNotice(`已导出 ${result.written} 首，跳过失效 ${result.skipped} 首`);})}>导出 .{format}</button>)}
+    </>}
+  </>;
+  return <>
+    {selected?<LocalPlaylistPage playlist={selected} items={sortedItems} loading={loading} busy={busy} error={error} notice={notice} descending={descending}
+      actions={management} onBack={()=>choose(null)} onAdd={()=>setAdding(true)} onPlay={play} onSort={()=>setDescending(!descending)}
+      onRemove={item=>void run(async()=>{await playlists.remove(selected.id,item.id);if(mounted.current)await read();})} />
+    :<div className="mp-local-playlists" aria-busy={busy||loading}>
+      <div className="mp-playlist-actions">{management}</div>
+      {error&&<div className="mp-error" role="alert">{error}</div>}{notice&&<p role="status" className="mp-lyric-hint">{notice}</p>}
+      {loading&&<p role="status">读取歌单中…</p>}
+      <div className="mp-playlist-items">{list.map(p=><button className="mp-playlist-summary" disabled={busy} key={p.id} onClick={()=>choose(p)}><TrackArtwork song={p.artwork??undefined} /><strong>{p.name}</strong><span>{p.track_count} 首</span></button>)}{!loading&&!list.length&&<p>暂无本地歌单，创建一个或导入 M3U。</p>}</div>
+    </div>}
     {adding&&selected&&<PlaylistSongPicker id={selected.id} onClose={()=>setAdding(false)} onAdded={count=>{setAdding(false);setNotice(`已添加 ${count} 首歌曲`);void read();}}/>}
     {edit&&<LibraryDialog title={edit.id?"重命名歌单":"新建歌单"} locked={busy} onClose={()=>setEdit(null)}><form onSubmit={event=>{event.preventDefault();void run(async()=>{const id=await playlists.save(edit.id,edit.name);if(mounted.current){setEdit(null);await read(edit.id?{id,name:edit.name,track_count:selected?.track_count??0}:null);}});}}>
       <input className="input" aria-label="歌单名称" maxLength={100} value={edit.name} disabled={busy} onChange={event=>setEdit({...edit,name:event.target.value})}/>{error&&<div className="mp-error" role="alert">{error}</div>}
@@ -86,5 +90,5 @@ export function LocalPlaylists({showToast}:{showToast?:(message:string)=>void} =
       {!selected&&<input className="input" aria-label="导入歌单名称" maxLength={100} disabled={busy} value={importName} onChange={event=>setImportName(event.target.value)}/>}
       <div className="mp-lyric-preview">{preview.issues.map((issue,i)=><div key={i}>{issue}</div>)}</div><p>只匹配已有曲库和支持的在线歌曲链接；失效项会跳过。</p>
       <div className="modal-actions"><button className="btn btn-soft" disabled={busy} onClick={closePreview}>取消</button><button className="btn btn-primary" disabled={busy||!preview.valid_count||(!selected&&!importName.trim())} onClick={()=>void importPreview()}>确认导入</button></div></LibraryDialog>}
-  </div>;
+  </>;
 }

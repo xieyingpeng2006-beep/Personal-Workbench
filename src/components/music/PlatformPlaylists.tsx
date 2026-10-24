@@ -4,17 +4,19 @@ import { musicContext } from "../../lib/music/context";
 import { musicService } from "../../lib/music/service";
 import type { Playlist, SourceId } from "../../lib/music/types";
 import { LocalPlaylists } from "./LocalPlaylists";
+import type { LocalPlaylist } from "../../lib/music/playlists";
 import { MusicPlatformBadge } from "./MusicPlatformIcon";
 import { TrackArtwork } from "./TrackArtwork";
 
-export function PlatformPlaylists({ initialSource = "local", onOpen, showToast }: {
+export function PlatformPlaylists({ initialSource = "local", onOpen, onOpenLocal, showToast }: {
   initialSource?: SourceId; onOpen: (playlist: Playlist) => void; showToast?: (text: string) => void;
+  onOpenLocal?: (playlist: LocalPlaylist) => void;
 }) {
   const [source, setSource] = useState(initialSource);
   return <><div className="mp-playlist-tabs" role="tablist" aria-label="歌单平台">
     {(["local", "netease", "kugou", "qqmusic"] as const).map(id => <button key={id} role="tab" aria-selected={source === id}
       className={source === id ? "on" : ""} onClick={() => setSource(id)}>{({ local: "本地歌单", netease: "网易云歌单", kugou: "酷狗歌单", qqmusic: "QQ音乐歌单" })[id]}</button>)}
-  </div>{source === "local" ? <LocalPlaylists showToast={showToast} /> : <RemotePlaylists key={source} source={source} onOpen={onOpen} />}</>;
+  </div>{source === "local" ? <LocalPlaylists showToast={showToast} onOpen={onOpenLocal} /> : <RemotePlaylists key={source} source={source} onOpen={onOpen} />}</>;
 }
 
 function RemotePlaylists({ source, onOpen }: { source: Exclude<SourceId, "local">; onOpen: (playlist: Playlist) => void }) {

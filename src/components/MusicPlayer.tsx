@@ -23,6 +23,8 @@ import { LocalLibrary } from "./music/LocalLibrary";
 import { MusicDrawer } from "./music/MusicDrawer";
 import { useMeasuredHeight } from "../hooks/useMeasuredHeight";
 import { PlatformPlaylists } from "./music/PlatformPlaylists";
+import { LocalPlaylists } from "./music/LocalPlaylists";
+import type { LocalPlaylist } from "../lib/music/playlists";
 import { PlaylistContextMenu } from "./music/PlaylistContextMenu";
 import { AlbumBackdrop } from "./music/CoverImage";
 import { OnlineSongList } from "./music/OnlineSongList";
@@ -54,6 +56,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
   const [selectedArtist, setSelectedArtist] = useState<ArtistPreview | null>(null);
   const [expandedArtists, setExpandedArtists] = useState(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
+  const [selectedLocalPlaylist, setSelectedLocalPlaylist] = useState<LocalPlaylist | null>(null);
   const [playlistOrigin, setPlaylistOrigin] = useState<"search" | "drawer">("drawer");
   const [playlistSource, setPlaylistSource] = useState<SourceId>("local");
   const updateSearch = (patch: Partial<SearchState>) => setSearchStates(states => ({ ...states, [source]: { ...(states[source] ?? emptySearch()), ...patch } }));
@@ -141,6 +144,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
 
   const doSearch = async (force = false) => {
     if (!kw.trim()) return;
+    setSelectedLocalPlaylist(null);
     if (!force && resultKind === "songs" && resultKeyword === kw.trim() && !searchErr) { setShowResults(true); return; }
     const requestId = searchRequests.current.start();
     setSearching(true); setSearchErr(""); setResultKind("songs");
@@ -183,6 +187,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
 
   const searchPlaylists = async () => {
     if (!kw.trim() || source !== "kugou") return;
+    setSelectedLocalPlaylist(null);
     const requestId = searchRequests.current.start();
     setSearching(true); setSearchErr(""); setResultKind("playlists"); setPlaylistResults([]);
     setSelectedArtist(null); setSelectedPlaylist(null); setShowResults(true); setDrawer(null);
@@ -198,6 +203,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
     openDrawer("playlists", trigger);
   };
   const openPl = (playlist: Playlist) => {
+    setSelectedLocalPlaylist(null);
     playlistRequests.current.cancel(); setSelectedArtist(null); setShowResults(false);
     setPlaylistOrigin("drawer"); setPlaylistSource(playlist.source ?? "netease");
     setSource(playlist.source ?? "netease"); setSelectedPlaylist(playlist); setDrawer(null);
@@ -247,7 +253,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
         <div className="mp-brand"><Icon name="star" size={18} />音乐</div>
         <div className="mp-tabs">
           {SOURCES.map((s) => (
-            <button key={s.key} data-platform={s.key === "local" ? undefined : s.key} aria-pressed={source === s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => { setSelectedArtist(null); setSelectedPlaylist(null); setSource(sourceId(s.key)); }}>{s.label}</button>
+            <button key={s.key} data-platform={s.key === "local" ? undefined : s.key} aria-pressed={source === s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => { setSelectedLocalPlaylist(null); setSelectedArtist(null); setSelectedPlaylist(null); setSource(sourceId(s.key)); }}>{s.label}</button>
           ))}
           <button className="mp-tab" onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else { loadPls(event.currentTarget); } }}>我的歌单</button>
           <button className={"mp-tab" + (configured ? " cookie-on" : "")} title={`${SOURCES.find(s => s.key === onlineSource)?.label}账号配置`}
@@ -286,12 +292,12 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
           {resultKind === "songs" && artists.slice(0, expandedArtists ? artists.length : 1).map((preview, index) => <div className="artist-search-card" key={preview.artist.id}>
             <ArtistAvatar artist={preview.artist} /><div><span className="artist-eyebrow">歌手</span><strong>{preview.artist.name}</strong>
               <p>{preview.error || (preview.songs ? `${source === "kugou" ? "匹配作品" : "热门歌曲"} ${preview.songs.length} 首 · ${preview.songs.slice(0, 2).map(song => song.name).join(" / ")}` : index === 0 ? "正在加载热门歌曲…" : "进入主页查看歌曲")}</p></div>
-            <button onClick={() => { setSelectedPlaylist(null); setSelectedArtist(preview); setShowResults(false); setDrawer(null); }}>进入歌手主页</button>
+            <button onClick={() => { setSelectedLocalPlaylist(null); setSelectedPlaylist(null); setSelectedArtist(preview); setShowResults(false); setDrawer(null); }}>进入歌手主页</button>
           </div>)}
           {resultKind === "songs" && artists.length > 1 && <button className="artist-expand" aria-expanded={expandedArtists} onClick={() => setExpandedArtists(value => !value)}>
             {expandedArtists ? "收起其他同名歌手 ∧" : `展开其他 ${artists.length - 1} 个同名歌手 ∨`}
           </button>}
-          {resultKind === "playlists" && <div className="online-playlist-results">{playlistResults.map(playlist => <button className="online-playlist-result" key={playlist.id} onClick={() => { setPlaylistOrigin("search"); setSelectedPlaylist(playlist); setShowResults(false); }}><TrackArtwork song={{source:"kugou", id:playlist.id, pic:playlist.coverImgUrl ?? ""}} /><span><strong>{playlist.name}</strong><small>{playlist.creator || "未知作者"} · {playlist.trackCount} 首</small></span><span aria-hidden="true">›</span></button>)}</div>}
+          {resultKind === "playlists" && <div className="online-playlist-results">{playlistResults.map(playlist => <button className="online-playlist-result" key={playlist.id} onClick={() => { setSelectedLocalPlaylist(null); setPlaylistOrigin("search"); setSelectedPlaylist(playlist); setShowResults(false); }}><TrackArtwork song={{source:"kugou", id:playlist.id, pic:playlist.coverImgUrl ?? ""}} /><span><strong>{playlist.name}</strong><small>{playlist.creator || "未知作者"} · {playlist.trackCount} 首</small></span><span aria-hidden="true">›</span></button>)}</div>}
           {resultKind === "songs" && <OnlineSongList songs={results} label="在线搜索歌曲列表" onPlay={playResults} showToast={props.showToast} />}
           </div>
         </div>
@@ -301,8 +307,10 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
         onBack={() => { setSelectedArtist(null); setShowResults(true); searchBox.current?.querySelector("input")?.focus(); }} showToast={props.showToast} />}
       {selectedPlaylist && source !== "local" && <OnlinePlaylistPage key={`${source}:${selectedPlaylist.id}`} playlist={selectedPlaylist} active={props.open && !lyricsMode} backLabel={playlistOrigin === "search" ? "歌单搜索" : "我的歌单"}
         onBack={() => { setSelectedPlaylist(null); if (playlistOrigin === "search") { setResultKind("playlists"); setShowResults(true); } else { loadPls(); } }} showToast={props.showToast} />}
-      <div className="music-stage" hidden={!!(selectedArtist || selectedPlaylist) && source !== "local" && !lyricsMode}><MusicSong full={lyricsMode} localLayout={source === "local"} /></div>
-      <LocalLibrary active={props.open && source === "local" && !lyricsMode} showToast={props.showToast} />
+      {selectedLocalPlaylist && props.open && !lyricsMode && <LocalPlaylists key={selectedLocalPlaylist.id} initialPlaylist={selectedLocalPlaylist} showToast={props.showToast}
+        onBack={() => { setSelectedLocalPlaylist(null); setPlaylistSource("local"); setDrawer("playlists"); }} />}
+      <div className="music-stage" hidden={!!(selectedLocalPlaylist || ((selectedArtist || selectedPlaylist) && source !== "local")) && !lyricsMode}><MusicSong full={lyricsMode} localLayout={source === "local"} /></div>
+      <LocalLibrary active={props.open && source === "local" && !lyricsMode && !selectedLocalPlaylist} showToast={props.showToast} />
       <MusicError />
       <div ref={bar} className="mp-bar island-surface">
         <MusicProgress />
@@ -312,7 +320,10 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
 
       {drawer && <MusicDrawer title={showList ? "播放队列" : "我的歌单"} returnFocus={returnFocus.current}
         onClose={() => { playlistRequests.current.cancel(); setDrawer(null); }}>
-      {showPls ? <PlatformPlaylists initialSource={playlistSource} onOpen={openPl} showToast={props.showToast} /> : <MusicQueue open={showList} onClose={() => setShowList(false)} source={source} embedded />}
+      {showPls ? <PlatformPlaylists initialSource={playlistSource} onOpen={openPl} onOpenLocal={playlist => {
+        searchRequests.current.cancel(); setSearching(false); setShowResults(false); setSelectedArtist(null); setSelectedPlaylist(null);
+        setPlaylistSource("local"); setSelectedLocalPlaylist(playlist); setDrawer(null);
+      }} showToast={props.showToast} /> : <MusicQueue open={showList} onClose={() => setShowList(false)} source={source} embedded />}
       </MusicDrawer>}
     </div><PlaylistContextMenu /></>,
     document.body,

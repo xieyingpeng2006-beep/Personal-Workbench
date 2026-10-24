@@ -41,7 +41,7 @@ it("deletion needs an explicit selection and failure keeps the old playlist",asy
 });
 it("plays only valid songs of the selected source and never changes other queues",async()=>{
  await select();const {player}=await import("../src/lib/player");const audio=player.audio,queue=player.queueFor("local");const set=vi.spyOn(player,"setQueue").mockResolvedValue();
- fireEvent.click(screen.getByText("播放歌单"));expect(set).toHaveBeenCalledWith([rows[2].song],0);fireEvent.click(screen.getByText("在线歌"));expect(set).toHaveBeenLastCalledWith([song],0);expect(player.audio).toBe(audio);expect(player.queueFor("local")).toBe(queue);expect((screen.getByText("失效歌").closest("button") as HTMLButtonElement).disabled).toBe(true);
+ fireEvent.click(screen.getByRole("button",{name:"播放全部"}));expect(set).toHaveBeenCalledWith([rows[2].song],0);fireEvent.click(screen.getByText("在线歌"));expect(set).toHaveBeenLastCalledWith([song],0);expect(player.audio).toBe(audio);expect(player.queueFor("local")).toBe(queue);expect((screen.getByText("失效歌").closest("button") as HTMLButtonElement).disabled).toBe(true);
 });
 it("M3U picker previews invalid rows before an atomic import and reports skipped/duplicate counts",async()=>{
  await select();fireEvent.click(screen.getByText("导入 M3U"));await screen.findByRole("dialog",{name:"M3U 导入预览"});expect(screen.getByText("第 4 行：失效，文件缺失")).toBeTruthy();expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="playlist_commit_import")).toBe(false);
@@ -61,5 +61,33 @@ it("right-click adding creates a playlist and song in one commit without startin
 it("late playlist-item responses cannot replace a newer selected playlist",async()=>{
  const previous=vi.mocked(invoke).getMockImplementation()!;let resolve!:(value:unknown)=>void;list.push({id:"second",name:"第二歌单",track_count:0});
  vi.mocked(invoke).mockImplementation((command,args)=>command==="playlist_items"&&args?.id==="p"?new Promise(yes=>{resolve=yes;}):command==="playlist_items"?Promise.resolve([]):previous(command,args));
- await setup();fireEvent.click(screen.getByText("已有歌单"));await vi.waitFor(()=>expect(resolve).toBeTypeOf("function"));fireEvent.click(screen.getByText("返回歌单"));await screen.findByText("第二歌单");fireEvent.click(screen.getByText("第二歌单"));await screen.findByText("歌单还是空的，可右键歌曲添加。");await act(async()=>resolve(rows));expect(screen.queryByText("失效歌")).toBeNull();expect(screen.getByRole("heading",{name:"第二歌单"})).toBeTruthy();
+ await setup();fireEvent.click(screen.getByText("已有歌单"));await vi.waitFor(()=>expect(resolve).toBeTypeOf("function"));fireEvent.click(screen.getByText("← 返回我的歌单"));await screen.findByText("第二歌单");fireEvent.click(screen.getByText("第二歌单"));await screen.findByText("歌单还是空的，可点击“添加歌曲”或右键歌曲添加。");await act(async()=>resolve(rows));expect(screen.queryByText("失效歌")).toBeNull();expect(screen.getByRole("heading",{name:"第二歌单"})).toBeTruthy();
+});
+
+it("opens local details in the main player, returns to the local tab, and preserves Audio and online pages",async()=>{
+ const {MusicPlayer}=await import("../src/components/MusicPlayer");const {player}=await import("../src/lib/player");const audio=player.audio,set=vi.spyOn(player,"setQueue");
+ render(<MusicPlayer open onClose={()=>{}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"我的歌单",exact:true}));fireEvent.click(await screen.findByText("已有歌单"));
+ const page=await screen.findByRole("region",{name:"本地歌单详情"});await within(page).findByText("失效歌");
+ expect(screen.queryByRole("dialog",{name:"我的歌单"})).toBeNull();expect(page.parentElement?.classList.contains("mp-mask")).toBe(true);
+ expect(within(page).getByText("本地歌单 - 已有歌单")).toBeTruthy();expect(within(page).getAllByRole("columnheader").map(n=>n.textContent)).toEqual(["#","歌曲 ↑","歌手","专辑","时长","操作"]);
+ expect(set).not.toHaveBeenCalled();expect(player.audio).toBe(audio);
+ fireEvent.click(within(page).getByRole("button",{name:"← 返回我的歌单"}));
+ expect((await screen.findByRole("tab",{name:"本地歌单",exact:true})).getAttribute("aria-selected")).toBe("true");
+ fireEvent.click(screen.getByText("导入 M3U"));await screen.findByRole("dialog",{name:"M3U 导入预览"});fireEvent.click(screen.getByText("确认导入"));
+ const importedPage=await screen.findByRole("region",{name:"本地歌单详情"});expect(importedPage.parentElement?.classList.contains("mp-mask")).toBe(true);expect(screen.queryByRole("dialog",{name:"我的歌单"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"QQ音乐",exact:true}));expect(screen.queryByRole("region",{name:"本地歌单详情"})).toBeNull();expect(player.audio).toBe(audio);
+});
+
+it("adds from the new detail button only after storage succeeds and refreshes the table",async()=>{
+ const previous=vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation(async(command,args)=>{
+  if(command==="library_list")return{roots:[],tracks:[{id:"new-local",title:"新加入的歌曲",artists:["歌手"],album:"新专辑",duration_ms:180000,availability:"available",canonical_path:"D:/Music/new.mp3",lyric_path:null}]};
+  if(command==="playlist_add"&&failure!==command){const added=(args?.songs as typeof song[])[0];rows.push({id:"new-item",song:added,valid:true,reason:null});list[0].track_count=rows.length;return{id:"p",added:1,duplicates:0,skipped:0,persisted:true};}
+  return previous(command,args);
+ });
+ await select();fireEvent.click(screen.getByRole("button",{name:"添加歌曲",exact:true}));
+ const modal=await screen.findByRole("dialog",{name:"添加歌曲"});fireEvent.click(await within(modal).findByRole("checkbox"));failure="playlist_add";
+ fireEvent.click(within(modal).getByRole("button",{name:"加入歌单"}));await within(modal).findByRole("alert");expect(rows).toHaveLength(3);expect(screen.getByRole("dialog",{name:"添加歌曲"})).toBeTruthy();
+ failure="";fireEvent.click(within(modal).getByRole("button",{name:"加入歌单"}));await screen.findByRole("button",{name:"播放 新加入的歌曲"});expect(screen.queryByRole("dialog",{name:"添加歌曲"})).toBeNull();expect(screen.getByText("4 首")).toBeTruthy();
 });

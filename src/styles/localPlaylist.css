@@ -1,0 +1,20 @@
+/* Scoped to local playlist details; online playlist and library pages are unchanged. */
+.local-playlist-page .artist-navigation > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }
+.local-playlist-page .artist-navigation > button { flex:none; }
+.local-playlist-page .playlist-cover > .track-artwork { width:100%; height:100%; border-radius:inherit; }
+.local-playlist-page .artist-intro h1 { overflow-wrap:anywhere; }
+.local-playlist-page .artist-stats { flex-wrap:wrap; gap:8px 20px; }
+.local-playlist-primary { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-top:24px; }
+.local-playlist-primary > button { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:40px; white-space:nowrap; box-sizing:border-box; }
+.local-playlist-add { padding:9px 20px; border:1px solid var(--line); border-radius:999px; background:var(--glass); color:var(--text); font-size:14px; font-weight:600; }
+.local-playlist-add:hover { background:var(--accent-soft); border-color:var(--accent-ink); }
+.local-playlist-page button:disabled { opacity:.5; cursor:not-allowed; }
+.local-playlist-tools { position:relative; color:var(--text-2); font-size:12px; }
+.local-playlist-tools > summary { cursor:pointer; padding:10px 8px; white-space:nowrap; }
+.local-playlist-menu { position:absolute; top:100%; right:0; z-index:4; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; width:300px; max-width:70vw; padding:10px; border:1px solid var(--line); border-radius:14px; background:var(--color-surface); box-shadow:0 8px 30px rgba(0,0,0,.18); }
+.local-playlist-menu > button { padding:9px; border-radius:8px; text-align:left; color:var(--text); background:var(--glass); font-size:12px; }
+.local-playlist-menu > button:hover { background:var(--accent-soft); }
+.local-playlist-sort { color:inherit; font:inherit; padding:0; }
+.local-playlist-page tr.is-unavailable .online-song-title small { display:block; color:var(--text-2); margin-top:4px; }
+.local-playlist-page .artist-notice { padding:10px 24px; }
+@media(max-height:740px) { .local-playlist-primary { margin-top:16px; } .local-playlist-page .playlist-cover { width:112px; } }
