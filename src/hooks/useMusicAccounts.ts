@@ -7,6 +7,8 @@ import type { AccountStatus } from "../lib/music/types";
 export type AccountPlatform = "netease" | "kugou" | "qqmusic";
 const platforms: AccountPlatform[] = ["netease", "kugou", "qqmusic"];
 export const ACCOUNT_UNVERIFIED_MESSAGE = "账号已保存，但暂无法在线验证（可能受网络或风控影响）";
+export const ACCOUNT_LOGIN_REQUIRED_MESSAGE = "登录凭证无效或已过期，请打开官方登录窗口重新登录";
+export const accountNeedsLogin = (status?: AccountStatus) => status?.status !== "verified" && status?.status !== "verifying" && status?.failure_code === "NOT_LOGGED_IN";
 export function useMusicAccounts(open: boolean, toast?: (message: string) => void) {
   const [statuses, setStatuses] = useState<Record<AccountPlatform, AccountStatus>>({ netease: { status: "unconfigured" }, kugou: { status: "unconfigured" }, qqmusic: { status: "unconfigured" } });
   const [busy, setBusy] = useState<AccountPlatform | null>(null);
@@ -25,7 +27,7 @@ export function useMusicAccounts(open: boolean, toast?: (message: string) => voi
       setStatuses(values => ({ ...values, [platform]: value }));
       if (notices.current.has(platform) && value.status !== "verifying") {
         notices.current.delete(platform);
-        toastRef.current?.(value.status === "verified" ? "账号在线验证通过" : ACCOUNT_UNVERIFIED_MESSAGE);
+        toastRef.current?.(value.status === "verified" ? "账号在线验证通过" : accountNeedsLogin(value) ? ACCOUNT_LOGIN_REQUIRED_MESSAGE : ACCOUNT_UNVERIFIED_MESSAGE);
       }
     } catch (failure) {
       if (!mounted.current || epoch !== epochs.current[platform] || reads.current[platform] !== read || failure instanceof RequestCancelled) return;
@@ -35,7 +37,6 @@ export function useMusicAccounts(open: boolean, toast?: (message: string) => voi
   };
   useEffect(() => {
     mounted.current = true;
-    platforms.forEach(platform => { void refresh(platform); });
     const unsubscribe = musicService.onAccountChanged(platform => {
       if (platform === "local") return;
       epochs.current[platform]++; void refresh(platform);
@@ -43,11 +44,10 @@ export function useMusicAccounts(open: boolean, toast?: (message: string) => voi
     return () => { mounted.current = false; unsubscribe(); };
   }, []);
   useEffect(() => {
-    if (!open) return;
     let active = true, timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       await Promise.all(platforms.map(platform => refresh(platform)));
-      if (active) timer = setTimeout(() => { void poll(); }, 750);
+      if (active) timer = setTimeout(() => { void poll(); }, open ? 750 : 60_000);
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };

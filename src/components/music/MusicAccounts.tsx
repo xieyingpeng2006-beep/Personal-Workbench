@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AccountPlatform } from "../../hooks/useMusicAccounts";
+import { accountNeedsLogin } from "../../hooks/useMusicAccounts";
 import type { AccountStatus } from "../../lib/music/types";
 import type { NeteaseLoginState } from "../../hooks/useNeteaseLogin";
 import { AccountPlatformList, NeteaseLoginPanel, ManualCookieForm } from "./accounts/AccountParts";
@@ -42,7 +43,7 @@ export function MusicAccounts(props: MusicAccountsProps) {
         <AccountPlatformList platform={platform} onPlatform={props.onPlatform} kugou={props.statuses.kugou} qqmusic={props.statuses.qqmusic} status={props.statuses.netease} saved={props.login?.phase === "saved"} onUnsupported={() => setNotice("暂不支持")} />
         <div className="account-operation" aria-label={platform === "qqmusic" ? "QQ音乐账号" : platform === "kugou" ? "酷狗账号" : "网易云账号"}>
           {props.accountError && <p role="alert">{props.accountError}</p>}
-          <NeteaseLoginPanel platform={platform} verified={props.statuses[platform]?.status === "verified"} state={props.login} busy={props.busy !== null} onOpen={props.onOpenLogin} onCancel={props.onCancelLogin} />
+          <NeteaseLoginPanel platform={platform} verified={props.statuses[platform]?.status === "verified"} needsLogin={accountNeedsLogin(props.statuses[platform])} state={props.login} busy={props.busy !== null} onOpen={props.onOpenLogin} onCancel={props.onCancelLogin} />
           <ManualCookieForm {...props} />
         </div>
       </div>

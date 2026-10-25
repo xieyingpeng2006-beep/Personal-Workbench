@@ -76,14 +76,26 @@ async fn json_with_trace(
         .map_err(|_| response::error("invalid_response", "响应不是有效 JSON"))
 }
 
-pub(super) async fn validate_account_cookie(cookie: &str) -> Result<(), String> {
-    validate_account_request(
-        mclient()?
+pub(super) async fn validate_account_cookie(cookie: &str) -> Result<String, String> {
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        let response = mclient()?
             .post("https://music.163.com/api/nuser/account/get")
             .header("Referer", "https://music.163.com")
-            .header("Cookie", cookie),
-    )
+            .header("Cookie", cookie)
+            .send()
+            .await
+            .map_err(request_error)?;
+        let (headers, data) = super::account::session::body(response).await?;
+        response::account(&data)?;
+        Ok(super::account::session::merge(
+            cookie,
+            &headers,
+            &["music.163.com", "163.com"],
+            &["MUSIC_U", "__csrf"],
+        ))
+    })
     .await
+    .map_err(|_| "[timeout] 账号验证超时，请稍后重试".to_string())?
 }
 
 pub(super) async fn membership(
@@ -100,13 +112,14 @@ pub(super) async fn membership(
     Ok(super::account::membership::netease(&data))
 }
 
+#[cfg(test)]
 pub(super) async fn validate_account_request(
     request: reqwest::RequestBuilder,
 ) -> Result<(), String> {
     // Includes body decoding; credential validation never holds the file-write mutex.
     let data = tokio::time::timeout(std::time::Duration::from_secs(5), json(request))
         .await
-        .map_err(|_| "[timeout] 账号验证超时，请稍后重试，未保存".to_string())??;
+        .map_err(|_| "[timeout] 账号验证超时，请稍后重试".to_string())??;
     response::account(&data).map(|_| ())
 }
 

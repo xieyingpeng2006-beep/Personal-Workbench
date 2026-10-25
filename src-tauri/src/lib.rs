@@ -30,6 +30,7 @@ pub fn run() {
                 );
             }
             system_integration::setup_shortcuts(app);
+            music::account::store::start_maintenance(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

@@ -4,6 +4,7 @@ mod credentials;
 mod diagnostics;
 mod request;
 mod response;
+mod session;
 
 use super::{account::read_cookie, MusicItem};
 use credentials::Credentials;
@@ -176,22 +177,10 @@ where
     Err(response::unavailable())
 }
 
-pub(super) async fn validate_account_cookie(cookie: &str) -> Result<(), String> {
-    let credentials = Credentials::parse(cookie)?;
-    budget(Operation::Account, async {
-        let data = request::call(
-            Operation::Account,
-            serde_json::json!({}),
-            Some(&credentials),
-            Signing::Unsigned,
-        )
-        .await?;
-        decoded(
-            Operation::Account,
-            response::account(&data, &credentials.uin),
-        )
-    })
-    .await
+pub(super) async fn validate_account_cookie(cookie: &str) -> Result<String, String> {
+    tokio::time::timeout(Duration::from_secs(16), session::maintain(cookie))
+        .await
+        .map_err(|_| response::error("timeout", "会话验证超时，请稍后重试"))?
 }
 
 pub(super) async fn membership(

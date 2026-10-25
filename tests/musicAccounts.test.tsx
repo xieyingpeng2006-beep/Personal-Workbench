@@ -52,9 +52,9 @@ it.each(["网易云"])("%s saves malformed nonempty credentials before verificat
   const platform="netease";
   statuses[platform]={status:"unverified",configured:true,failure_code:"NOT_LOGGED_IN"};
   await act(async()=>{await vi.advanceTimersByTimeAsync(800);});
-  expect(row.getByText("已保存/未验证")).toBeTruthy();expect(screen.queryByRole("alert")).toBeNull();
+  expect(row.getByText("已保存 · 需重新登录")).toBeTruthy();expect(screen.queryByRole("alert")).toBeNull();
   expect((row.getByPlaceholderText("网页版 Cookie 里的 MUSIC_U 值") as HTMLInputElement).value).toContain("token=new");
-  expect(toast).toHaveBeenCalledWith("账号已保存，但暂无法在线验证（可能受网络或风控影响）");
+  expect(toast).toHaveBeenCalledWith("登录凭证无效或已过期，请打开官方登录窗口重新登录");
 });
 it("background success and explicit revalidation update the green tag without saving again",async()=>{
   vi.useFakeTimers();statuses.netease={status:"unverified",configured:true};await mount();
@@ -75,4 +75,22 @@ it("a real storage failure keeps the previous verified state and input",async()=
 it("unmount stops account polling without cancelling an already committed credential write",async()=>{
   vi.useFakeTimers();const {unmount}=await mount();const count=vi.mocked(invoke).mock.calls.length;unmount();
   await vi.advanceTimersByTimeAsync(2000);expect(invoke).toHaveBeenCalledTimes(count);
+});
+it("checks all platforms with the panel closed and releases the maintenance view timer", async()=>{
+  vi.useFakeTimers();
+  const {useMusicAccounts}=await import("../src/hooks/useMusicAccounts");
+  function Harness(){const accounts=useMusicAccounts(false);return <span>{accounts.statuses.qqmusic.status}</span>;}
+  const view=render(<Harness/>);await act(async()=>{});
+  statuses.qqmusic={status:"unverified",configured:true,failure_code:"NOT_LOGGED_IN"};
+  await act(async()=>{await vi.advanceTimersByTimeAsync(60_100);});
+  expect(screen.getByText("unverified")).toBeTruthy();
+  const calls=vi.mocked(invoke).mock.calls.filter(([name])=>name==="music_account_status");
+  for(const platform of ["netease","kugou","qqmusic"]) expect(calls.filter(([,args])=>args?.platform===platform)).toHaveLength(2);
+  view.unmount();const count=vi.mocked(invoke).mock.calls.length;
+  await vi.advanceTimersByTimeAsync(120_000);expect(invoke).toHaveBeenCalledTimes(count);
+});
+it("network failure stays unverified and never asks for a new login",async()=>{
+  statuses.netease={status:"unverified",configured:true,failure_code:"NETWORK_TIMEOUT"};await mount();
+  expect(screen.getByText("已保存/未验证")).toBeTruthy();
+  expect(screen.queryByText("需登录")).toBeNull();
 });

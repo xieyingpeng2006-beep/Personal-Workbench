@@ -93,7 +93,23 @@ fn extract_music_u(cookies: &[tauri::webview::Cookie<'_>]) -> Result<Option<Stri
         }
         value = Some(candidate.into());
     }
-    Ok(value.map(|value| format!("MUSIC_U={value}")))
+    Ok(value.map(|value| {
+        let mut session = format!("MUSIC_U={value}");
+        // Retain only the official CSRF companion, never unrelated browsing cookies.
+        if let Some(csrf) = cookies.iter().find(|cookie| {
+            cookie.name() == "__csrf"
+                && matches!(
+                    cookie.domain().unwrap_or("").trim_start_matches('.'),
+                    "music.163.com" | "163.com"
+                )
+                && !cookie.value().is_empty()
+                && cookie.value().len() <= 256
+                && cookie.value().bytes().all(|b| b.is_ascii_alphanumeric())
+        }) {
+            session.push_str(&format!("; __csrf={}", csrf.value()));
+        }
+        session
+    }))
 }
 fn close_window(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(&label(id)) {
@@ -302,6 +318,21 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(extract_music_u(&[cookie(&"a".repeat(16385), "music.163.com")]).is_err());
+    }
+    #[test]
+    fn keeps_official_csrf_companion_without_tracking_cookies() {
+        let result = extract_music_u(&[
+            cookie("fixture-token", "music.163.com"),
+            tauri::webview::Cookie::build(("__csrf", "csrfFixture123"))
+                .domain(".music.163.com")
+                .build(),
+            tauri::webview::Cookie::build(("tracking", "ignored"))
+                .domain(".music.163.com")
+                .build(),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(result, "MUSIC_U=fixture-token; __csrf=csrfFixture123");
     }
     #[test]
     fn only_current_waiting_session_can_commit_and_events_have_no_cookie() {

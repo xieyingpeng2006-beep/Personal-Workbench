@@ -100,3 +100,11 @@ it("updates every Kugou status surface after official verification, including re
   expect(document.querySelector(".account-connector")).toBeNull();
   expect(screen.queryByText("已保存/未验证")).toBeNull();
 });
+it.each(["netease", "kugou", "qqmusic"] as const)("%s expired credentials override a stale saved login event", platform => {
+  render(<MusicAccounts platform={platform} statuses={{netease:{status:"unconfigured"},[platform]:{status:"unverified",configured:true,failure_code:"NOT_LOGGED_IN"}}}
+    inputs={{netease:""}} busy={null} onInput={vi.fn()} onSave={vi.fn()} onVerify={vi.fn()} login={snapshot("saved",3)} />);
+  expect(screen.getByText("需登录")).toBeTruthy();
+  expect(screen.getByText("已保存 · 需重新登录")).toBeTruthy();
+  expect(screen.queryByText("登录会话已保存")).toBeNull();
+  expect(document.querySelector(".account-login.connected")).toBeNull();
+});

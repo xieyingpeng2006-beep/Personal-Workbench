@@ -78,10 +78,10 @@ fn extract_session(cookies: &[tauri::webview::Cookie<'_>]) -> Result<Option<Stri
     for cookie in cookies {
         let domain = cookie.domain().unwrap_or("").trim_start_matches('.');
         if !matches!(domain, "qq.com" | "y.qq.com")
-            || !matches!(
+            || !(matches!(
                 cookie.name(),
                 "uin" | "wxuin" | "qqmusic_key" | "qm_keyst" | "musickey" | "login_type"
-            )
+            ) || super::account::session::QQ_AUXILIARY_FIELDS.contains(&cookie.name()))
         {
             continue;
         }
@@ -115,10 +115,19 @@ fn extract_session(cookies: &[tauri::webview::Cookie<'_>]) -> Result<Option<Stri
     let (Some(uid), Some(key)) = (uid, key) else {
         return Ok(None);
     };
-    let raw = format!(
-        "uin={uid}; qqmusic_key={key}; tmeLoginType={}",
-        if wx { "1" } else { "2" }
+    let mut raw = format!(
+        "uin={uid}; qqmusic_key={key}; tmeLoginType={}; login_type={}",
+        if wx { "1" } else { "2" },
+        if wx { "2" } else { "1" }
     );
+    for name in super::account::session::QQ_AUXILIARY_FIELDS {
+        // Do not mix QQ and WeChat OAuth sessions when both exist in the browser.
+        if name.starts_with("wx") == wx {
+            if let Some(value) = fields.get(name) {
+                raw.push_str(&format!("; {name}={value}"));
+            }
+        }
+    }
     if super::qqmusic::validate_cookie_format(&raw).is_err() {
         return Ok(None);
     }
@@ -288,6 +297,29 @@ pub(super) async fn save_manual(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn login_retains_only_matching_platform_renewal_fields() {
+        let cookies: Vec<_> = [
+            ("uin", "123"),
+            ("qqmusic_key", "qq-fixture"),
+            ("login_type", "1"),
+            ("psrf_qqrefresh_token", "qq-refresh"),
+            ("wxrefresh_token", "wrong-login"),
+            ("tracking", "unrelated"),
+        ]
+        .into_iter()
+        .map(|(name, value)| {
+            tauri::webview::Cookie::build((name, value))
+                .domain(".qq.com")
+                .build()
+        })
+        .collect();
+        let result = extract_session(&cookies).unwrap().unwrap();
+        assert!(result.contains("psrf_qqrefresh_token=qq-refresh"));
+        assert!(result.contains("login_type=1"));
+        assert!(!result.contains("wrong-login"));
+        assert!(!result.contains("unrelated"));
+    }
     #[test]
     fn login_keeps_official_navigation_and_music_credentials_only() {
         assert!(allowed_navigation(&LOGIN_URL.parse().unwrap()));

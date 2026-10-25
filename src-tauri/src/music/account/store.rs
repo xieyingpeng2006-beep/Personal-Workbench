@@ -7,12 +7,17 @@ use tauri::Manager;
 #[derive(Default)]
 pub struct AccountTasks {
     membership: super::membership::Cache,
-    jobs: tokio::sync::Mutex<HashMap<String, (String, tokio::task::JoinHandle<()>)>>,
+    jobs: tokio::sync::Mutex<HashMap<String, Job>>,
+}
+struct Job {
+    revision: String,
+    started_at: i64,
+    task: tokio::task::JoinHandle<()>,
 }
 impl Drop for AccountTasks {
     fn drop(&mut self) {
-        for (_, handle) in self.jobs.get_mut().values() {
-            handle.abort();
+        for job in self.jobs.get_mut().values() {
+            job.task.abort();
         }
     }
 }
@@ -97,7 +102,7 @@ async fn finish(
     pool: &SqlitePool,
     platform: &str,
     revision: &str,
-    result: Result<(), String>,
+    result: Result<Option<String>, String>,
 ) -> Result<(), String> {
     let code = result.as_ref().err().map(|error| {
         let public = super::super::failure::public(error.clone());
@@ -107,33 +112,93 @@ async fn finish(
             .map(|(kind, _)| kind.to_owned())
             .unwrap_or("UNAVAILABLE".into())
     });
-    sqlx::query("UPDATE music_accounts SET status=?,checked_at=?,failure_code=? WHERE platform=? AND revision=? AND cookie<>''")
+    sqlx::query("UPDATE music_accounts SET status=?,checked_at=?,failure_code=?,cookie=COALESCE(?,cookie) WHERE platform=? AND revision=? AND cookie<>''")
         .bind(if result.is_ok(){"verified"}else{"unverified"})
         .bind(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64)
-        .bind(code).bind(platform).bind(revision).execute(pool).await.map_err(storage)?;
+        .bind(code).bind(result.ok().flatten()).bind(platform).bind(revision).execute(pool).await.map_err(storage)?;
     Ok(())
 }
-async fn verify(platform: &str, cookie: &str) -> Result<(), String> {
+async fn verify(platform: &str, cookie: &str) -> Result<Option<String>, String> {
     let candidate = candidate_cookie(platform, cookie)?;
     match platform {
-        "netease" => super::super::netease::validate_account_cookie(&candidate).await,
-        "kugou" => super::super::kugou_account::validate_account_cookie(&candidate).await,
-        "qqmusic" => super::super::qqmusic::validate_account_cookie(&candidate).await,
+        "netease" => super::super::netease::validate_account_cookie(&candidate)
+            .await
+            .map(Some),
+        "kugou" => super::super::kugou_account::validate_account_cookie(&candidate)
+            .await
+            .map(Some),
+        "qqmusic" => super::super::qqmusic::validate_account_cookie(&candidate)
+            .await
+            .map(Some),
         _ => Err("[unsupported] 未知音源".into()),
     }
 }
-fn launch(
-    pool: SqlitePool,
-    platform: String,
-    revision: String,
-    cookie: String,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
+fn launch(pool: SqlitePool, platform: String, revision: String, cookie: String) -> Job {
+    let job_revision = revision.clone();
+    let task = tokio::spawn(async move {
         let result = verify(&platform, &cookie).await;
         if finish(&pool, &platform, &revision, result).await.is_err() {
             eprintln!("[music.account] verification result could not be persisted");
         }
-    })
+    });
+    Job {
+        revision: job_revision,
+        started_at: super::session::now_ms(),
+        task,
+    }
+}
+
+const CHECK_INTERVAL: i64 = 6 * 60 * 60 * 1000;
+const RETRY_INTERVAL: i64 = 30 * 60 * 1000;
+fn due(row: &Account, now: i64) -> bool {
+    if row.cookie.trim().is_empty() || row.failure_code.as_deref() == Some("NOT_LOGGED_IN") {
+        return false;
+    }
+    let delay = if row.failure_code.is_some() {
+        RETRY_INTERVAL
+    } else {
+        CHECK_INTERVAL
+    };
+    row.checked_at
+        .is_none_or(|checked| now.saturating_sub(checked) >= delay)
+}
+
+// Lock before reading the revision: a concurrent manual save must not be displaced
+// by a scheduled job created from a stale row. Failed writes also have a retry floor.
+async fn maintain(app: &tauri::AppHandle, platform: &str) -> Result<(), String> {
+    let tasks = app.state::<AccountTasks>();
+    let mut jobs = tasks.jobs.lock().await;
+    let (pool, row) = ensure(app, platform).await?;
+    let now = super::session::now_ms();
+    if !due(&row, now)
+        || jobs.get(platform).is_some_and(|job| {
+            job.revision == row.revision
+                && (!job.task.is_finished() || now.saturating_sub(job.started_at) < RETRY_INTERVAL)
+        })
+    {
+        return Ok(());
+    }
+    if let Some(old) = jobs.remove(platform) {
+        old.task.abort();
+    }
+    jobs.insert(
+        platform.into(),
+        launch(pool, platform.into(), row.revision, row.cookie),
+    );
+    Ok(())
+}
+
+pub(crate) fn start_maintenance(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        // The SQL plugin initializes after setup. Retry quietly until ready, and
+        // resume within a minute after sleep; network work is independently bounded.
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            for platform in ["netease", "kugou", "qqmusic"] {
+                let _ = maintain(&app, platform).await;
+            }
+        }
+    });
 }
 pub(crate) async fn save(
     app: &tauri::AppHandle,
@@ -146,16 +211,13 @@ pub(crate) async fn save(
     let mut jobs = tasks.jobs.lock().await;
     // No parsing or network before this durable commit. Nonempty malformed input is saved too.
     let revision = commit(&pool, platform, cookie).await?;
-    if let Some((_, old)) = jobs.remove(platform) {
-        old.abort();
+    if let Some(old) = jobs.remove(platform) {
+        old.task.abort();
     }
     if !cookie.trim().is_empty() {
         jobs.insert(
             platform.into(),
-            (
-                revision.clone(),
-                launch(pool, platform.into(), revision, cookie.trim().into()),
-            ),
+            launch(pool, platform.into(), revision, cookie.trim().into()),
         );
     }
     Ok(())
@@ -165,36 +227,14 @@ pub async fn music_account_status(
     app: tauri::AppHandle,
     platform: String,
 ) -> Result<AccountStatus, String> {
-    let (pool, row) = ensure(&app, &platform).await?;
+    maintain(&app, &platform).await?;
     let tasks = app.state::<AccountTasks>();
-    let mut jobs = tasks.jobs.lock().await;
+    let jobs = tasks.jobs.lock().await;
+    let (_, row) = ensure(&app, &platform).await?;
     let configured = !row.cookie.trim().is_empty();
-    // Upgrade sessions saved before supported official verification, once per revision.
-    // A completed job is retained so an overlapping stale status read cannot restart it.
-    if matches!(platform.as_str(), "kugou" | "qqmusic")
-        && configured
-        && row.status == "unverified"
-        && row.failure_code.as_deref() == Some("UNSUPPORTED_CAPABILITY")
-        && !jobs
-            .get(&platform)
-            .is_some_and(|(revision, _)| revision == &row.revision)
-    {
-        jobs.insert(
-            platform.clone(),
-            (
-                row.revision.clone(),
-                launch(
-                    pool,
-                    platform.clone(),
-                    row.revision.clone(),
-                    row.cookie.clone(),
-                ),
-            ),
-        );
-    }
     let verifying = jobs
         .get(&platform)
-        .is_some_and(|(revision, task)| revision == &row.revision && !task.is_finished());
+        .is_some_and(|job| job.revision == row.revision && !job.task.is_finished());
     drop(jobs);
     let membership = tasks
         .membership
@@ -202,7 +242,7 @@ pub async fn music_account_status(
             &platform,
             &row.revision,
             &row.cookie,
-            configured && row.status == "verified" && !verifying,
+            configured && row.status == "verified",
         )
         .await;
     Ok(AccountStatus {
@@ -211,7 +251,7 @@ pub async fn music_account_status(
         configured,
         status: if !configured {
             "unconfigured".into()
-        } else if verifying {
+        } else if verifying && row.status != "verified" {
             "verifying".into()
         } else {
             row.status
@@ -230,15 +270,12 @@ pub async fn music_verify_account(app: tauri::AppHandle, platform: String) -> Re
         return Err("[auth_required] 请先保存账号".into());
     }
     let revision = commit(&pool, &platform, &row.cookie).await?;
-    if let Some((_, old)) = jobs.remove(&platform) {
-        old.abort();
+    if let Some(old) = jobs.remove(&platform) {
+        old.task.abort();
     }
     jobs.insert(
         platform.clone(),
-        (
-            revision.clone(),
-            launch(pool, platform, revision, row.cookie),
-        ),
+        launch(pool, platform, revision, row.cookie),
     );
     Ok(())
 }
