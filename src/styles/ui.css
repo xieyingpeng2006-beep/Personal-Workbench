@@ -68,6 +68,21 @@ button:disabled { cursor:not-allowed; opacity:.5; }
 .nav-third-level { margin:0 0 10px 8px; padding-left:6px; border-left:1px solid rgba(130,188,229,.2); }
 .auxiliary-rail .nav-item.sub { margin-left:0; padding-left:8px; }
 .auxiliary-empty { color:var(--wb-island-muted); font-size:12px; line-height:1.7; }
+.sortable-apps { position:relative; flex:none; }
+.sortable-apps.favorites { display:flex; flex-direction:column; gap:3px; }
+.sortable-app { position:relative; border-radius:12px; }
+.auxiliary-rail .sortable-app .app-item { padding-right:24px; }
+.sortable-apps.favorites .app-item { padding-right:10px; }
+.app-drag-handle { position:absolute; right:1px; top:50%; transform:translateY(-50%); width:22px; height:30px; display:grid; place-items:center; border-radius:8px; color:var(--wb-island-muted); cursor:grab; touch-action:none; opacity:0; transition:opacity .14s; }
+.sortable-app:hover .app-drag-handle, .sortable-app:focus-within .app-drag-handle, .is-dragged .app-drag-handle { opacity:1; }
+.favorites .sortable-app:hover .app-star, .favorites .sortable-app:focus-within .app-star { opacity:0; }
+.is-sorting { user-select:none; }
+.is-sorting .sortable-app { will-change:transform; transition:transform .16s cubic-bezier(.2,.8,.2,1); }
+.is-sorting .sortable-app.is-dragged { z-index:2; transition:none; background:var(--wb-island-selected); box-shadow:0 5px 12px rgba(10,30,48,.16); outline:1px solid var(--wb-island-muted); outline-offset:-1px; }
+.is-dragged .app-item, .is-dragged .app-drag-handle { cursor:grabbing; }
+body.reduce-motion .is-sorting .sortable-app { transition:none; }
+@media(prefers-reduced-motion:reduce) { .is-sorting .sortable-app, .app-drag-handle { transition:none; } }
+@media(hover:none) { .app-drag-handle { opacity:1; } .favorites .app-star { opacity:0; } }
 .auxiliary-player { margin-top:16px; flex:none; color:var(--wb-on-island); background:var(--wb-island-hover); }
 .main { margin-left:calc(var(--wb-nav-width) + 32px); padding:20px 24px 36px; }
 .app-shell.player-docked .main { padding-bottom:calc(var(--wb-player-dock-height) + 24px); }

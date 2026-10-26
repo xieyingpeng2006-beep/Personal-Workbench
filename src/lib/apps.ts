@@ -1,5 +1,6 @@
 /* 侧边栏「应用」启动器数据（Word APP3 · 需求3）：分类 + 子项，均可自定义增删 */
 import { validAppIcon } from "./appIconUpload";
+import Pinyin from "tiny-pinyin";
 
 /** Windows' Copy as path includes surrounding quotes; keep one canonical target. */
 export function normalizeAppTarget(value: string): string {
@@ -15,6 +16,8 @@ export interface AppEntry {
   target: string; // http(s) 链接 或 本地 exe/快捷方式路径，launch_app 自动识别
   note?: string;  // 备注（Word APP4 需求1：子项可编辑备注等）
   star?: boolean; // 常用星标（Word APP7 需求1：常用应用组）
+  favoriteOrder?: number; // 常用列表独立顺序，缺省按中文拼音/英文名称排列
+  appOrder?: number; // 分类内手动顺序；缺省按中文拼音/英文名称排列
   iconData?: string; // 用户上传并缩小后的 PNG，随应用偏好保存
   autoIconData?: string; // 从官网/本地程序获取并缩小后的PNG
   autoIconTarget?: string; // 自动图标对应的启动目标，避免编辑后串图
@@ -59,4 +62,43 @@ export function appCategories(list: AppEntry[]): string[] {
   const out: string[] = [];
   list.forEach((a) => { if (!out.includes(a.category)) out.push(a.category); });
   return out;
+}
+
+export type AppSortScope = { category: string } | "favorites";
+
+const appNames = new Intl.Collator("zh-CN", { sensitivity: "base", numeric: true });
+const nameKeys = new Map<string, string>();
+function nameKey(name: string): string {
+  const cached = nameKeys.get(name);
+  if (cached !== undefined) return cached;
+  // A Chinese collator alone puts all Hanzi before Latin, instead of mixing A-Z initials.
+  const key = Pinyin.convertToPinyin(name.trim(), "", true);
+  if (nameKeys.size >= 512) nameKeys.clear();
+  nameKeys.set(name, key);
+  return key;
+}
+function sortApps(list: AppEntry[], field: "appOrder" | "favoriteOrder"): AppEntry[] {
+  const rank = (app: AppEntry) => Number.isFinite(app[field]) ? app[field]! : Infinity;
+  return list.sort((a, b) => (rank(a) - rank(b)) || appNames.compare(nameKey(a.name), nameKey(b.name)) || appNames.compare(a.name, b.name));
+}
+export function favoriteApps(list: AppEntry[]): AppEntry[] {
+  return sortApps(list.filter(app => app.star), "favoriteOrder");
+}
+export function categoryApps(list: AppEntry[], category: string): AppEntry[] {
+  return sortApps(list.filter(app => app.category === category), "appOrder");
+}
+
+/** Only permute slots belonging to this category; category order and other apps stay put. */
+export function reorderApps(list: AppEntry[], id: string, overId: string, scope: AppSortScope): AppEntry[] {
+  const scoped = scope === "favorites" ? favoriteApps(list) : categoryApps(list, scope.category);
+  const from = scoped.findIndex(app => app.id === id), to = scoped.findIndex(app => app.id === overId);
+  if (from < 0 || to < 0 || from === to) return list;
+  const [moved] = scoped.splice(from, 1);
+  scoped.splice(to, 0, moved);
+  if (scope === "favorites") {
+    const ranks = new Map(scoped.map((app, index) => [app.id, index]));
+    return list.map(app => ranks.has(app.id) ? { ...app, favoriteOrder: ranks.get(app.id) } : app);
+  }
+  let index = 0;
+  return list.map(app => app.category === scope.category ? { ...scoped[index], appOrder: index++ } : app);
 }

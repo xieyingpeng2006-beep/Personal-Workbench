@@ -1,8 +1,8 @@
 import { Icon } from "../../lib/icons";
 import { NAV_GROUPS, VIEW_TITLES } from "../../lib/constants";
-import { appCategories } from "../../lib/apps";
+import { appCategories, categoryApps, favoriteApps } from "../../lib/apps";
 import { categoryIcon } from "../../lib/appIcons";
-import { AppBrandIcon } from "../AppBrandIcon";
+import { SortableApps } from "./SortableApps";
 import { AppsController } from "../../hooks/useApps";
 import { useNavigation } from "../../hooks/useNavigation";
 
@@ -45,6 +45,10 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
     </nav>
     {auxiliaryOpen && <section id="navigation-auxiliary" className="auxiliary-rail island-surface" aria-label={`${navSection}功能`}>
       <div className="auxiliary-heading"><div><div className="brand-name">{navSection}</div><div className="brand-sub">个人工作台</div></div>
+        {((navSection === "应用" && apps.some(app => Number.isFinite(app.appOrder)))
+          || (navSection === "常用应用" && apps.some(app => app.star && Number.isFinite(app.favoriteOrder)))) &&
+          <button className="icon-btn" title="恢复默认排序（拼音 / 英文首字母）" aria-label="恢复默认排序"
+            onClick={() => applications.resetOrder(navSection === "应用" ? "apps" : "favorites")}><Icon name="refresh" size={16} /></button>}
         {navSection === "应用" && <button className="icon-btn" title="管理应用" aria-label="管理应用" onClick={onManageApps}><Icon name="edit" size={18} /></button>}
         <button className="icon-btn" title="收起辅助轨" aria-label="收起辅助轨" onClick={closeAuxiliary}><Icon name="arrow-l" size={18} /></button>
       </div>
@@ -54,21 +58,19 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
           onClick={() => { setView(key); if (compactNav) setCompactExpanded(false); }}>
           <Icon name={ICON_OF[key]} size={19} />{VIEW_TITLES[key]}
         </button>)}
-        {navSection === "常用应用" && (apps.some(app => app.star) ? apps.filter(app => app.star).map(app =>
-          <button className="nav-item app-item" key={app.id} title={app.note || app.target} onClick={() => launch(app)}><AppBrandIcon app={app} size={19} /><span className="app-label">{app.name}</span><span className="app-star" aria-hidden="true"><Icon name="star" size={11}/></span></button>)
+        {navSection === "常用应用" && (apps.some(app => app.star) ? <SortableApps items={favoriteApps(apps)} favorites
+          onLaunch={launch} onReorder={(id, overId) => applications.reorder(id, overId, "favorites")} />
           : <p className="auxiliary-empty">在「应用」的管理窗口中点 ★ 加入常用</p>)}
         {navSection === "应用" && appCategories(apps).map((category, index) => {
           const open = catOpen[category] !== false;
-          const items = apps.filter(app => app.category === category);
+          const items = categoryApps(apps, category);
           return <div className="nav-category" key={category}>
             <button className="nav-cat" aria-expanded={open} aria-controls={`app-category-${index}`}
               onClick={() => setCatOpen(previous => ({ ...previous, [category]: !open }))}>
               <span className="nav-cat-label"><Icon name={categoryIcon(category)} size={18}/>{category}</span><span className="nav-cat-n">{items.length}</span><Icon name={open ? "arrow-l" : "arrow-r"} size={13} />
             </button>
-            {open && <div className="nav-third-level" id={`app-category-${index}`}>{items.map(app =>
-              <button className="nav-item sub app-item" key={app.id} title={app.note || app.target} onClick={() => launch(app)}>
-                <AppBrandIcon app={app} size={18} /><span className="app-label">{app.name}</span>
-              </button>)}</div>}
+            {open && <div className="nav-third-level" id={`app-category-${index}`}><SortableApps items={items}
+              onLaunch={launch} onReorder={(id, overId) => applications.reorder(id, overId, { category })} /></div>}
           </div>;
         })}
         {navSection === "应用" && !apps.length && <p className="auxiliary-empty">点上方铅笔添加应用</p>}
