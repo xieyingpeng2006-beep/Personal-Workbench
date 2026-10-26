@@ -124,7 +124,7 @@ export function BackgroundSurface({target,active,pure=false}:{target:Target;acti
     return()=>{alive=false;image.onload=null;image.onerror=null;image.removeAttribute("src");};
   },[url,kind]);
   if(!url || failed===url)return null;
-  return <div className={`custom-background custom-background-${target}${pure?" custom-background-pure":""}`} aria-hidden="true" data-motion={motion?"playing":"paused"}>
+  return <div className={`custom-background custom-background-${target}${pure?" custom-background-pure":""}`} aria-hidden="true" data-kind={kind} data-motion={motion?"playing":"paused"}>
     {kind==="video"?<BackgroundVideo key={url} url={url} motion={motion} muted={!sound[target]} onError={fail}
       onMutedFallback={()=>{setSound(target,false);reportPlayback(target,"浏览器暂未允许背景声音，画面继续静音播放；可重新开启背景声音。");}}/>
       :kind==="gif"?<img key={`${url}:${motion}`} src={motion?url:poster?.url===url?poster.data:undefined} onError={fail} alt="" />

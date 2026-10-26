@@ -15,3 +15,14 @@ export function parseLrc(lrc: string): { time: number; text: string }[] {
   }
   return out.sort((a, b) => a.time - b.time);
 }
+/** Sorted lyric timestamps; retain the first line during intro and the last duplicate at a cue. */
+export function activeLyricIndex(lines: readonly { time: number }[], time: number): number {
+  if (!lines.length) return -1;
+  let low = 0, high = lines.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (lines[mid].time <= time) low = mid + 1;
+    else high = mid;
+  }
+  return Math.max(0, low - 1);
+}

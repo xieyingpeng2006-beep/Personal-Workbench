@@ -39,17 +39,20 @@ export function useAppDialogs(state: AppState, setView: (view: ViewKey) => void)
     if (!q) return [];
     const hit = (...fields: (string | number)[]) => fields.some((f) => String(f ?? "").toLowerCase().includes(q));
     const out: { type: string; icon: string; title: string; sub: string; action: () => void }[] = [];
-    state.todo.forEach((x) => {
+    for (const x of state.todo) {
+      if (out.length === 40) break;
       if (hit(x.标题, x.备注, x.优先级)) out.push({ type: "待办", icon: "check", title: x.标题, sub: `${x.状态} · ${x.优先级} · ${x.截止日期 || "无截止"}`, action: () => { setView("todo"); setSearchOpen(false); } });
-    });
-    state.schedule.forEach((x) => {
+    }
+    for (const x of state.schedule) {
+      if (out.length === 40) break;
       if (hit(x.标题, x.备注, x.地点)) out.push({ type: "日程", icon: "cal", title: x.标题, sub: `${x.日期} ${x.开始时间 || ""}${x.地点 ? " · " + x.地点 : ""}`, action: () => { setView("schedule"); setSearchOpen(false); } });
-    });
-    state.txn.forEach((x) => {
+    }
+    for (const x of state.txn) {
+      if (out.length === 40) break;
       if (hit(x.备注, x.分类, x.账户, x.金额)) out.push({ type: "资金", icon: "wallet", title: x.备注 || x.分类, sub: `${x.类型} ${money(x.金额)} · ${x.分类} · ${x.日期}`, action: () => { setView("finance"); setSearchOpen(false); } });
-    });
-    return out.slice(0, 40);
-  }, [searchQuery, state, setView]);
+    }
+    return out;
+  }, [searchQuery, state.todo, state.schedule, state.txn, setView]);
 
   return { modal, openModal, closeModal, appsManage, setAppsManage, searchOpen, setSearchOpen, searchQuery, setSearchQuery, searchResults, searchInputRef, helpOpen, setHelpOpen };
 }

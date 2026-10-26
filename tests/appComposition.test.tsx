@@ -5,12 +5,12 @@ import { useAppDialogs } from "../src/hooks/useAppDialogs";
 import { invoke } from "@tauri-apps/api/core";
 import { readFileSync } from "node:fs";
 
-const mocks = vi.hoisted(() => ({ createRecord: vi.fn(), updateRecord: vi.fn(), showToast: vi.fn(), toast: null as { msg: string } | null }));
+const mocks = vi.hoisted(() => ({ createRecord: vi.fn(), updateRecord: vi.fn(), showToast: vi.fn(), pageRender: vi.fn(), toast: null as { msg: string } | null }));
 const state: AppState = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async (command: string) => command === "music_account_status" ? {status:"unconfigured"} : false) }));
 vi.mock("@tauri-apps/plugin-notification", () => ({ isPermissionGranted: vi.fn(async () => false), requestPermission: vi.fn(async () => "denied"), sendNotification: vi.fn() }));
 vi.mock("../src/hooks/useAppState", () => ({ useAppState: () => ({ state, toast: mocks.toast, showToast: mocks.showToast, createRecord: mocks.createRecord, updateRecord: mocks.updateRecord }) }));
-vi.mock("../src/components/views/TodayView", () => ({ TodayView: () => <div>今日内容</div> }));
+vi.mock("../src/components/views/TodayView", () => ({ TodayView: () => { mocks.pageRender(); return <div>今日内容</div>; } }));
 vi.mock("../src/components/views/TodoView", () => ({ TodoView: () => <div>待办内容</div> }));
 vi.mock("../src/components/views/FinanceView", () => ({ FinanceView: () => <div>资金内容</div> }));
 vi.mock("../src/components/views/ScheduleView", () => ({ ScheduleView: () => null }));
@@ -35,6 +35,19 @@ beforeEach(() => {
   mocks.toast = null;
 });
 afterEach(async () => { cleanup(); (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
+
+it("keeps the current page out of global search, modal and toast renders", async () => {
+  const { default: App } = await import("../src/App");
+  const view = render(<App />); await act(async () => {});
+  const before = mocks.pageRender.mock.calls.length;
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  fireEvent.change(screen.getByPlaceholderText("搜索日程 / 待办 / 资金…"), { target: { value: "查询" } });
+  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.click(screen.getByTitle("快速添加待办"));
+  mocks.toast = { msg: "性能回归" }; view.rerender(<App />);
+  expect(screen.getByText("性能回归")).toBeTruthy();
+  expect(mocks.pageRender.mock.calls.length).toBe(before);
+});
 
 it.each([false, true])("keeps the singleton audio and player panel mounted across views and closing (dark=%s)", async (dark) => {
   localStorage.setItem("wb_dark", dark ? "1" : "0");

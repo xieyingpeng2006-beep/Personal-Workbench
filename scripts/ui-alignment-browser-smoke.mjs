@@ -113,7 +113,8 @@ try {
       report.layouts.push(layout);
       if (!before) {
         assert(layout.record.top >= layout.stage.top && layout.record.bottom <= layout.stage.bottom, JSON.stringify(layout));
-        assert(layout.tracks.height >= 90, JSON.stringify(layout));
+        // The approved centered stage leaves one full row in compact windows (56px).
+        assert(layout.tracks.height >= layout.row.height, JSON.stringify(layout));
         assert(layout.library.bottom < layout.bar.top && !layout.overflow, JSON.stringify(layout));
         assert(layout.title.left > layout.record.right, JSON.stringify(layout));
         report.contrast.push({ theme, view: `local-${width}`, ratio: await assertReadableGlass(page, '.mp-library-actions strong,.mp-library-fold,.mp-library-columns') });
@@ -124,6 +125,8 @@ try {
     }
   }
   if (!before) {
+    // Folder expansion/pagination use the normal desktop viewport; compact layout is checked above.
+    await page.setViewportSize({ width: 1280, height: 840 });
     const toggle = page.getByRole('button', { name: /已导入 8 个文件夹/ });
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     await toggle.click();

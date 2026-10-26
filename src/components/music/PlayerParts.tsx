@@ -7,6 +7,7 @@ import { Icon } from "../../lib/icons";
 import type { SourceId } from "../../lib/music/types";
 import { CoverImage } from "./CoverImage";
 import { requestAddToPlaylist } from "../../lib/music/playlists";
+import { activeLyricIndex } from "../../lib/music/lrc";
 
 export const MusicProgress = memo(function MusicProgress() {
   const cur = usePlayerValue(() => player.cur);
@@ -53,11 +54,7 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
   const lyricBox = useRef<HTMLDivElement | null>(null);
   const seekToLine = (t: number) => { if (t >= 0) player.seek(t); };
   const lines = useMemo(() => parseLrc(lyrics), [lyrics]);
-  const activeLine = usePlayerValue(() => {
-    let idx = lines.length ? 0 : -1;
-    for (let i = 0; i < lines.length; i++) if (lines[i].time <= player.cur + 0.2) idx = i;
-    return idx;
-  });
+  const activeLine = usePlayerValue(() => activeLyricIndex(lines, player.cur + 0.2));
 
   /* 歌词自动滚动（只滚容器自身）；用户手动滚动后暂停跟滚 2.5s，前奏不回弹 */
   const holdRef = useRef(0);
@@ -70,11 +67,21 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
     const box = lyricBox.current;
     if (!box || !lines.length) return;
     const rect = box.getBoundingClientRect(), middle = rect.top + box.clientTop + box.clientHeight / 2;
-    let closest = 0, distance = Infinity;
-    box.querySelectorAll<HTMLElement>("[data-line]").forEach(row => {
-      const r = row.getBoundingClientRect(), delta = Math.abs(r.top + r.height / 2 - middle);
-      if (delta < distance) { distance = delta; closest = Number(row.dataset.line); }
-    });
+    // Row centres are ordered even when lyrics wrap. Read only the two nearest
+    // candidates instead of forcing a layout read for every lyric on each move.
+    const rows = box.children;
+    const centre = (index: number) => {
+      const r = rows[index].getBoundingClientRect();
+      return r.top + r.height / 2;
+    };
+    let low = 0, high = rows.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (centre(mid) < middle) low = mid + 1;
+      else high = mid;
+    }
+    let closest = Math.min(low, rows.length - 1);
+    if (low > 0 && (low === rows.length || middle - centre(low - 1) <= centre(low) - middle)) closest = low - 1;
     setPreview(closest);
   };
   useEffect(() => {

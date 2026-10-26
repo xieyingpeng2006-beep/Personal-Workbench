@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StrictMode, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { GlobalLiquidGlass } from "../src/components/ui/GlobalLiquidGlass";
+import { LiquidGlassFilter } from "../src/components/ui/LiquidGlassFilter";
 import { installGlobalGlass } from "../src/lib/globalGlass";
 import type { GlassGeometry } from "../src/components/ui/LiquidGlassFilter";
 import * as material from "../src/lib/liquidGlass";
@@ -40,6 +41,44 @@ afterEach(() => {
   document.documentElement.removeAttribute("data-theme"); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 const install = () => { dispose = installGlobalGlass(value => { published = value; }, "test"); return Intersection.all.at(-1)!; };
+
+it("selects moving-background refraction independently, reuses maps, and restores RGB after reset", async () => {
+  const app = surface(), bar = surface(); bar.className = "mp-bar";
+  const player = document.createElement("div"); player.className = "mp-mask"; player.append(bar); document.body.append(player);
+  const appBackground = document.createElement("div"); appBackground.className = "custom-background custom-background-app"; appBackground.dataset.kind = "video";
+  document.body.append(appBackground);
+  const io = install(); io.show(app); io.show(bar); await settle();
+  const mode = (el: HTMLElement) => published.find(g => el.style.getPropertyValue("--liquid-filter").includes(g.id))!.singleRefraction;
+  expect(mode(app)).toBe(true); expect(mode(bar)).toBe(false); expect(published).toHaveLength(2);
+  expect(material.createLensMap).toHaveBeenCalledTimes(1);
+  const playerBackground = document.createElement("div"); playerBackground.className = "custom-background custom-background-player"; playerBackground.dataset.kind = "gif";
+  player.append(playerBackground); await settle();
+  expect(mode(bar)).toBe(true); expect(published).toHaveLength(1);
+  const frameCount = vi.mocked(requestAnimationFrame).mock.calls.length;
+  appBackground.dataset.motion = "paused"; await settle();
+  expect(mode(app)).toBe(true); expect(requestAnimationFrame).toHaveBeenCalledTimes(frameCount);
+  appBackground.dataset.kind = "image"; await settle();
+  expect(mode(app)).toBe(false); expect(mode(bar)).toBe(true);
+  playerBackground.remove(); await settle(); expect(mode(bar)).toBe(false); expect(published).toHaveLength(1);
+  appBackground.remove(); await settle(); expect(mode(app)).toBe(false);
+  expect(material.createLensMap).toHaveBeenCalledTimes(1);
+  document.body.classList.add("reduce-transparency"); await settle(); expect(published).toHaveLength(0);
+});
+
+it("retains lens texture, neutral correction and alpha while removing two color passes only in the dynamic mode", () => {
+  const props = { id: "lens", width: 80, height: 34, map: "fixture.png" };
+  const view = render(<svg><LiquidGlassFilter {...props} /></svg>);
+  expect(view.container.querySelectorAll('feDisplacementMap[in="SourceGraphic"]')).toHaveLength(3);
+  view.rerender(<svg><LiquidGlassFilter {...props} singleRefraction /></svg>);
+  expect(view.container.querySelectorAll('feDisplacementMap[in="SourceGraphic"]')).toHaveLength(1);
+  expect(view.container.querySelector('feDisplacementMap[in="SourceGraphic"]')?.getAttribute("scale")).toBe(String(material.glassScales(3, 1, 34).green));
+  expect(view.container.querySelector("feColorMatrix")).toBeNull();
+  expect(view.container.querySelector("feTurbulence")).not.toBeNull();
+  expect(view.container.querySelector("feComponentTransfer")).not.toBeNull();
+  expect(view.container.querySelector('feComposite[in2="SourceGraphic"][operator="in"]')).not.toBeNull();
+  view.rerender(<svg><LiquidGlassFilter {...props} /></svg>);
+  expect(view.container.querySelectorAll("feColorMatrix")).toHaveLength(3);
+});
 
 it("shares a full-DPR lens across equal surfaces and releases unmounted or offscreen geometry", async () => {
   const first = surface(), second = surface(); const io = install();

@@ -151,7 +151,13 @@ export function LocalLibrary({ active, showToast }: { active: boolean; showToast
     try { await libraryInvoke("library_cancel_scan", { requestId: job.current }); }
     catch (cause) { showError(String(cause)); }
   };
-  const filtered = useMemo(() => sortByTitle(snapshot.tracks.filter(track => `${track.title} ${track.artists.join(" ")} ${track.album ?? ""}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())), track => track.title, descending), [snapshot.tracks, query, descending]);
+  const searchIndex = useMemo(() => snapshot.tracks.map(track => ({ track,
+    text: `${track.title} ${track.artists.join(" ")} ${track.album ?? ""}`.toLocaleLowerCase() })), [snapshot.tracks]);
+  const sortedIndex = useMemo(() => sortByTitle(searchIndex, item => item.track.title, descending), [searchIndex, descending]);
+  const filtered = useMemo(() => {
+    const needle = query.toLocaleLowerCase();
+    return sortedIndex.filter(item => item.text.includes(needle)).map(item => item.track);
+  }, [sortedIndex, query]);
   const pages = Math.max(1, Math.ceil(filtered.length / 100));
   const currentPage = Math.min(page, pages - 1);
   useEffect(() => { if (trackList.current) trackList.current.scrollTop = 0; }, [currentPage, query, descending]);

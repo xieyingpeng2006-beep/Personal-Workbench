@@ -1,5 +1,5 @@
 import { BackgroundSurface } from "./components/Backgrounds";
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Icon } from "./lib/icons";
@@ -8,14 +8,14 @@ import { parseTasks, toggleLine, TaskPlan } from "./lib/taskplan";
 import { VIEW_TITLES } from "./lib/constants";
 import { getLockConfig } from "./lib/lock";
 import { useAppState } from "./hooks/useAppState";
-import { TodayView } from "./components/views/TodayView";
-import { ScheduleView } from "./components/views/ScheduleView";
-import { TodoView } from "./components/views/TodoView";
-import { FinanceView } from "./components/views/FinanceView";
-import { PlanView } from "./components/views/PlanView";
-import { ReviewView } from "./components/views/ReviewView";
-import { AgentView } from "./components/views/AgentView";
-import { SettingsView } from "./components/views/SettingsView";
+import { TodayView as TodayContent } from "./components/views/TodayView";
+import { ScheduleView as ScheduleContent } from "./components/views/ScheduleView";
+import { TodoView as TodoContent } from "./components/views/TodoView";
+import { FinanceView as FinanceContent } from "./components/views/FinanceView";
+import { PlanView as PlanContent } from "./components/views/PlanView";
+import { ReviewView as ReviewContent } from "./components/views/ReviewView";
+import { AgentView as AgentContent } from "./components/views/AgentView";
+import { SettingsView as SettingsContent } from "./components/views/SettingsView";
 import { LockScreen } from "./components/LockScreen";
 import { MusicPlayer } from "./components/MusicPlayer";
 import { useNavigation } from "./hooks/useNavigation";
@@ -32,6 +32,17 @@ import "./styles/ui.css";
 import "./styles/personalization.css";
 import "./styles/alignment.css";
 import "./styles/musicPolish.css";
+
+// Dialog/search/toast/navigation state must not re-render unchanged page trees.
+// Defined outside App so memoization never remounts a page or its local state.
+// A day token invalidates memoized date-dependent displays after midnight;
+// components still read the current clock during their own state updates.
+const TodayView = memo((props: React.ComponentProps<typeof TodayContent> & { renderDay: string }) => <TodayContent {...props} />);
+const ScheduleView = memo((props: React.ComponentProps<typeof ScheduleContent> & { renderDay: string }) => <ScheduleContent {...props} />);
+const TodoView = memo((props: React.ComponentProps<typeof TodoContent> & { renderDay: string }) => <TodoContent {...props} />);
+const FinanceView = memo((props: React.ComponentProps<typeof FinanceContent> & { renderDay: string }) => <FinanceContent {...props} />);
+const AgentView = memo((props: React.ComponentProps<typeof AgentContent> & { renderDay: string }) => <AgentContent {...props} />);
+const PlanView = memo(PlanContent), ReviewView = memo(ReviewContent), SettingsView = memo(SettingsContent);
 
 export default function App() {
   const {
@@ -76,6 +87,8 @@ export default function App() {
       setPlanNote(String(e));
     }
   }, []);
+
+  const reloadPlan = useCallback(() => { if (planPath) void loadPlan(planPath); }, [planPath, loadPlan]);
 
   useEffect(() => {
     (async () => {
@@ -135,30 +148,30 @@ export default function App() {
           </div>
         </div>
 
-        {view === "today" && <TodayView state={state} toggleTodo={toggleTodo} openModal={openModal} />}
+        {view === "today" && <TodayView renderDay={today} state={state} toggleTodo={toggleTodo} openModal={openModal} />}
 
         {view === "schedule" && (
-          <ScheduleView state={state} calCursor={calCursor} calSelected={calSelected}
+          <ScheduleView renderDay={today} state={state} calCursor={calCursor} calSelected={calSelected}
             setCalCursor={setCalCursor} setCalSelected={setCalSelected}
             openModal={openModal} removeRecord={removeRecord} moveEvent={moveEvent} showToast={showToast} />
         )}
 
         {view === "todo" && (
-          <TodoView state={state} todoFilter={todoFilter} setTodoFilter={setTodoFilter} openModal={openModal} removeRecord={removeRecord} toggleTodo={toggleTodo} setTodoStatus={setTodoStatus} toggleFocus={toggleFocus} />
+          <TodoView renderDay={today} state={state} todoFilter={todoFilter} setTodoFilter={setTodoFilter} openModal={openModal} removeRecord={removeRecord} toggleTodo={toggleTodo} setTodoStatus={setTodoStatus} toggleFocus={toggleFocus} />
         )}
 
         {view === "finance" && (
-          <FinanceView state={state} qType={qType} setQType={setQType} txnCat={txnCat} setTxnCat={setTxnCat} createRecord={createRecord} removeRecord={removeRecord} createAccount={createAccount} updateAccount={updateAccount} removeAccount={removeAccount} />
+          <FinanceView renderDay={today} state={state} qType={qType} setQType={setQType} txnCat={txnCat} setTxnCat={setTxnCat} createRecord={createRecord} removeRecord={removeRecord} createAccount={createAccount} updateAccount={updateAccount} removeAccount={removeAccount} />
         )}
 
         {view === "plan" && (
-          <PlanView plan={plan} planPath={planPath} planNote={planNote} togglePlanTask={togglePlanTask} onReload={() => planPath && loadPlan(planPath)} />
+          <PlanView plan={plan} planPath={planPath} planNote={planNote} togglePlanTask={togglePlanTask} onReload={reloadPlan} />
         )}
 
         {view === "review" && <ReviewView state={state} showToast={showToast} />}
 
         {view === "agent" && (
-          <AgentView state={state} createRecord={createRecord} updateRecord={updateRecord} removeRecord={removeRecord} setBudget={setBudget} showToast={showToast} showPet />
+          <AgentView renderDay={today} state={state} createRecord={createRecord} updateRecord={updateRecord} removeRecord={removeRecord} setBudget={setBudget} showToast={showToast} showPet />
         )}
 
         {view === "settings" && (
@@ -168,7 +181,7 @@ export default function App() {
 
       {agentOpen && view !== "agent" && (
         <aside className="agent-drawer">
-          <AgentView state={state} createRecord={createRecord} updateRecord={updateRecord} removeRecord={removeRecord} setBudget={setBudget} showToast={showToast} />
+          <AgentView renderDay={today} state={state} createRecord={createRecord} updateRecord={updateRecord} removeRecord={removeRecord} setBudget={setBudget} showToast={showToast} />
         </aside>
       )}
 

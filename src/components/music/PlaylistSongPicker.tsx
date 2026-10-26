@@ -16,7 +16,12 @@ export function PlaylistSongPicker({ id, onClose, onAdded }: { id: string; onClo
       .finally(() => { if (mounted.current) setLoading(false); });
     return () => { mounted.current = false; };
   }, []);
-  const filtered = useMemo(() => tracks.filter(t => `${t.title} ${t.artists.join(" ")} ${t.album ?? ""}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())), [tracks, query]);
+  const searchIndex = useMemo(() => tracks.map(track => ({ track,
+    text: `${track.title} ${track.artists.join(" ")} ${track.album ?? ""}`.toLocaleLowerCase() })), [tracks]);
+  const filtered = useMemo(() => {
+    const needle = query.toLocaleLowerCase();
+    return searchIndex.filter(item => item.text.includes(needle)).map(item => item.track);
+  }, [searchIndex, query]);
   const save = async () => {
     if (guard.current || !checked.size) return;
     guard.current = true; setBusy(true); setError("");

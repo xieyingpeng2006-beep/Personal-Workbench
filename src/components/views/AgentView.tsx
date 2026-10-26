@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { RequestScope } from "../../lib/requests";
@@ -18,6 +18,18 @@ interface ChatAttachment {
   dataUrl?: string;
   text?: string;
 }
+type ChatMessage = { role: "user" | "assistant"; content: string; images?: string[]; img?: string };
+const ChatHistory = memo(function ChatHistory({ chat }: { chat: ChatMessage[] }) {
+  return <>{chat.map((m, i) => (
+    <div className={"chat-bubble " + m.role} key={i}>
+      {m.img && <img src={m.img} className="chat-state-img" alt="" />}
+      {m.images && m.images.length > 0 && <div className="chat-images">
+        {m.images.map((src, j) => <img src={src} key={j} className="chat-img" alt="附件图片" />)}
+      </div>}
+      <div className="chat-content">{m.content}</div>
+    </div>
+  ))}</>;
+});
 interface SpeechRecognitionLike {
   lang: string;
   interimResults: boolean;
@@ -41,7 +53,7 @@ export function AgentView(props: {
   showPet?: boolean;
 }) {
   const { state, createRecord, updateRecord, removeRecord, setBudget, showToast, showPet } = props;
-  const [chat, setChat] = useState<{ role: "user" | "assistant"; content: string; images?: string[]; img?: string }[]>([]);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [loading, setLoading] = useState(false);
@@ -84,12 +96,13 @@ export function AgentView(props: {
     if (wBubbleTimer.current) clearTimeout(wBubbleTimer.current);
     wBubbleTimer.current = window.setTimeout(() => setWBubble(null), ms);
   }, []);
-  const mtW = state.txn.filter((x) => (x.日期 || "").slice(0, 7) === monthStr());
-  const expW = mtW.filter((x) => x.类型 === "支出").reduce((s, x) => s + (+x.金额 || 0), 0);
+  const bubbleDay = todayStr(), bubbleMonth = monthStr();
+  const expW = useMemo(() => state.txn.filter((x) => (x.日期 || "").slice(0, 7) === bubbleMonth && x.类型 === "支出")
+    .reduce((s, x) => s + (+x.金额 || 0), 0), [state.txn, bubbleMonth]);
   const budgetW = +state.settings.budget || 0;
   const pctW = budgetW ? Math.min(100, Math.round((expW / budgetW) * 100)) : 0;
-  const odW = state.todo.filter((x) => x.状态 !== "已完成" && x.状态 !== "已取消" && x.截止日期 && x.截止日期 < todayStr()).length;
-  const tdW = state.todo.filter((x) => x.状态 !== "已取消" && x.截止日期 === todayStr() && x.状态 !== "已完成").length;
+  const odW = useMemo(() => state.todo.filter((x) => x.状态 !== "已完成" && x.状态 !== "已取消" && x.截止日期 && x.截止日期 < bubbleDay).length, [state.todo, bubbleDay]);
+  const tdW = useMemo(() => state.todo.filter((x) => x.状态 !== "已取消" && x.截止日期 === bubbleDay && x.状态 !== "已完成").length, [state.todo, bubbleDay]);
   const petBubbles = [
     "主人，欢迎回来～今天想从哪里开始？",
     budgetW ? `本月已支出 ${money(expW)}，预算用了 ${pctW}% 哦` : `本月已支出 ${money(expW)} 哦`,
@@ -619,17 +632,7 @@ export function AgentView(props: {
             </div>
           </div>
         )}
-        {chat.map((m, i) => (
-          <div className={"chat-bubble " + m.role} key={i}>
-            {m.img && <img src={m.img} className="chat-state-img" alt="" />}
-            {m.images && m.images.length > 0 && (
-              <div className="chat-images">
-                {m.images.map((src, j) => <img src={src} key={j} className="chat-img" alt="附件图片" />)}
-              </div>
-            )}
-            <div className="chat-content">{m.content}</div>
-          </div>
-        ))}
+        <ChatHistory chat={chat} />
         {pending && (
           <div className="confirm-card">
             <div className="confirm-head">🤖 我将执行以下操作：</div>

@@ -1,7 +1,22 @@
-import { useState } from "react";
-import { AppState, TxnKind, TxnInput, AccountInput, todayStr, monthStr, money, EXP_CATS, INC_CATS, ACCOUNTS } from "../../lib/types";
+import { memo, useMemo, useState } from "react";
+import { AppState, Txn, TxnKind, TxnInput, AccountInput, todayStr, monthStr, money, EXP_CATS, INC_CATS, ACCOUNTS } from "../../lib/types";
 import { Icon } from "../../lib/icons";
 import { Tag, Empty, Donut } from "../ui";
+
+const FinanceDonut = memo(Donut);
+const TransactionRows = memo(function TransactionRows({ list, removeRecord }: { list: Txn[]; removeRecord: (k: "txn", id: string) => void }) {
+  return <>{list.map((x) => {
+    const isExp = x.类型 === "支出";
+    return <div className="item" key={x.id}>
+      <div className="item-main">
+        <div className="item-title">{x.备注 || x.分类}</div>
+        <div className="item-sub"><Tag cls={isExp ? "tag-expense" : "tag-income"}>{x.类型}</Tag><Tag cls="tag-soft">{x.分类}</Tag><Tag cls="tag-soft">{x.账户}</Tag>{x.日期}</div>
+      </div>
+      <div style={{ fontWeight: 700, color: isExp ? "var(--expense)" : "var(--income)", whiteSpace: "nowrap" }}>{isExp ? "-" : "+"}{money(x.金额)}</div>
+      <button className="icon-btn danger" onClick={() => removeRecord("txn", x.id)}><Icon name="trash" size={20} /></button>
+    </div>;
+  })}</>;
+});
 
 export function FinanceView(props: {
   state: AppState; qType: TxnKind; setQType: (t: TxnKind) => void; txnCat: string; setTxnCat: (c: string) => void;
@@ -21,19 +36,25 @@ export function FinanceView(props: {
   const cats = qType === "收入" ? INC_CATS : EXP_CATS;
   const accountNames = state.accounts.length ? state.accounts.map((a) => a.name) : ACCOUNTS;
 
-  const mTxns = state.txn.filter((x) => (x.日期 || "").slice(0, 7) === monthStr());
-  const inc = mTxns.filter((x) => x.类型 === "收入").reduce((s, x) => s + (+x.金额 || 0), 0);
-  const exp = mTxns.filter((x) => x.类型 === "支出").reduce((s, x) => s + (+x.金额 || 0), 0);
+  const month = monthStr();
+  const { mTxns, inc, exp, catMap, catKeys } = useMemo(() => {
+    const mTxns = state.txn.filter((x) => (x.日期 || "").slice(0, 7) === month);
+    const inc = mTxns.filter((x) => x.类型 === "收入").reduce((s, x) => s + (+x.金额 || 0), 0);
+    const exp = mTxns.filter((x) => x.类型 === "支出").reduce((s, x) => s + (+x.金额 || 0), 0);
+    const catMap: Record<string, number> = {};
+    mTxns.forEach((x) => { if (x.类型 === "支出") catMap[x.分类] = (catMap[x.分类] || 0) + (+x.金额 || 0); });
+    const catKeys = Object.keys(catMap).sort((a, b) => catMap[b] - catMap[a]);
+    return { mTxns, inc, exp, catMap, catKeys };
+  }, [state.txn, month]);
   const budget = +state.settings.budget || 0;
   const pct = budget > 0 ? Math.min(100, Math.round((exp / budget) * 100)) : 0;
 
-  const catMap: Record<string, number> = {};
-  mTxns.forEach((x) => { if (x.类型 === "支出") catMap[x.分类] = (catMap[x.分类] || 0) + (+x.金额 || 0); });
-  const catKeys = Object.keys(catMap).sort((a, b) => catMap[b] - catMap[a]);
-
-  let list = mTxns.slice();
-  if (txnCat !== "全部") list = list.filter((x) => x.分类 === txnCat);
-  list.sort((a, b) => b.日期.localeCompare(a.日期));
+  const list = useMemo(() => {
+    let list = mTxns.slice();
+    if (txnCat !== "全部") list = list.filter((x) => x.分类 === txnCat);
+    list.sort((a, b) => b.日期.localeCompare(a.日期));
+    return list;
+  }, [mTxns, txnCat]);
 
   const [saving, setSaving] = useState(false);
   const submit = async () => {
@@ -118,7 +139,7 @@ export function FinanceView(props: {
       <div className="section-grid">
         <div className="card">
           <div className="card-h"><h2><Icon name="wallet" size={20} />分类占比</h2></div>
-          {catKeys.length === 0 ? <Empty icon="wallet" text="本月还没有支出记录" /> : <Donut cats={catKeys} catMap={catMap} total={exp} />}
+          {catKeys.length === 0 ? <Empty icon="wallet" text="本月还没有支出记录" /> : <FinanceDonut cats={catKeys} catMap={catMap} total={exp} />}
         </div>
         <div className="card">
           <div className="card-h"><h2><Icon name="wallet" size={20} />月度预算</h2></div>
@@ -137,19 +158,7 @@ export function FinanceView(props: {
         </div>
         {list.length === 0 ? <Empty icon="wallet" text="本月还没有流水" /> : (
           <div className="list">
-            {list.map((x) => {
-              const isExp = x.类型 === "支出";
-              return (
-                <div className="item" key={x.id}>
-                  <div className="item-main">
-                    <div className="item-title">{x.备注 || x.分类}</div>
-                    <div className="item-sub"><Tag cls={isExp ? "tag-expense" : "tag-income"}>{x.类型}</Tag><Tag cls="tag-soft">{x.分类}</Tag><Tag cls="tag-soft">{x.账户}</Tag>{x.日期}</div>
-                  </div>
-                  <div style={{ fontWeight: 700, color: isExp ? "var(--expense)" : "var(--income)", whiteSpace: "nowrap" }}>{isExp ? "-" : "+"}{money(x.金额)}</div>
-                  <button className="icon-btn danger" onClick={() => removeRecord("txn", x.id)}><Icon name="trash" size={20} /></button>
-                </div>
-              );
-            })}
+            <TransactionRows list={list} removeRecord={removeRecord} />
           </div>
         )}
       </div>

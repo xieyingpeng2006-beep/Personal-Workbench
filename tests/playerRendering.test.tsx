@@ -24,6 +24,22 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+it("changing the current online song only redraws the old and new highlighted rows", async () => {
+  const { player } = await import("../src/lib/player");
+  const { OnlineSongList } = await import("../src/components/music/OnlineSongList");
+  const reads = Array.from({ length: 100 }, () => 0);
+  const songs = reads.map((_, i) => ({ id: String(i), source: "netease", get name() { reads[i]++; return `song-${i}`; }, artist: "artist", album: "album", pic: "", durationMs: 120000 }));
+  player.queue = songs; player.index = 0;
+  render(<OnlineSongList songs={songs} label="歌曲" />);
+  await act(async () => {}); reads.fill(0);
+  act(() => { player.index = 1; player.emit(); });
+  expect(reads[0]).toBeGreaterThan(0); expect(reads[1]).toBeGreaterThan(0);
+  expect(reads.slice(2).every(count => count === 0)).toBe(true);
+  expect(document.querySelector('tr[aria-current="true"]')?.textContent).toContain("song-1");
+  const add = screen.getByRole("button", { name: "添加 song-5 到在线播放队列" });
+  expect(add).toBeTruthy();
+});
+
 it("source tabs display only their own queue and clearing an inactive local queue keeps online playback", async () => {
   const { player } = await import("../src/lib/player");
   const { MusicPlayer } = await import("../src/components/MusicPlayer");

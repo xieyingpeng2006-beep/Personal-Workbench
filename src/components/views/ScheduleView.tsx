@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { groupBy } from "../../lib/viewIndex";
 import { AppState, ScheduleEvent, todayStr, fmtDate, parseDate, fmtCn, addDays } from "../../lib/types";
 import { Icon } from "../../lib/icons";
 import type { OpenModal } from "../../lib/constants";
@@ -14,12 +15,17 @@ function WeekView(props: {
 }) {
   const { weekDays, state, today, setCalSelected, openModal, moveEvent } = props;
   const [dragId, setDragId] = useState<string | null>(null);
+  const eventsByDate = useMemo(() => {
+    const groups = groupBy(state.schedule, item => item.日期);
+    for (const group of groups.values()) group.sort((a, b) => a.开始时间.localeCompare(b.开始时间));
+    return groups;
+  }, [state.schedule]);
   return (
     <div className="week-view">
       {weekDays.map((ds) => {
         const d = parseDate(ds);
         const isToday = ds === today;
-        const events = state.schedule.filter((x) => x.日期 === ds).sort((a, b) => a.开始时间.localeCompare(b.开始时间));
+        const events = eventsByDate.get(ds) ?? [];
         return (
           <div className={"week-col" + (isToday ? " today" : "")} key={ds} onClick={() => setCalSelected(ds)}
             onDragOver={(e) => e.preventDefault()}
@@ -48,12 +54,12 @@ function WeekView(props: {
 }
 
 /* ---------- 日历格子 ---------- */
-function DayCell(props: {
-  ds: string; dayNum: number; other: boolean; today: string; sel: string;
+const DayCell = memo(function DayCell(props: {
+  ds: string; dayNum: number; other: boolean; today: string; selected: boolean;
   anns: Anniversary[]; cnt: number;
   onPick: (ds: string) => void;
 }) {
-  const { ds, dayNum, other, today, sel, anns, cnt, onPick } = props;
+  const { ds, dayNum, other, today, selected, anns, cnt, onPick } = props;
   const label = dayLabel(ds, anns);
   const off = OFFICIAL_DAYS[ds];
   const annsHit = anniversariesOn(anns, ds);
@@ -61,7 +67,7 @@ function DayCell(props: {
   const kind = label ? label.kind : annsHit.length ? "anniversary" : "none";
   return (
     <span
-      className={"cal-day" + (other ? " other" : "") + (ds === today ? " today" : "") + (ds === sel ? " sel" : "") + (cnt > 0 ? " has-event" : "")}
+      className={"cal-day" + (other ? " other" : "") + (ds === today ? " today" : "") + (selected ? " sel" : "") + (cnt > 0 ? " has-event" : "")}
       onClick={() => onPick(ds)}
     >
       <span className="cal-num">
@@ -72,7 +78,7 @@ function DayCell(props: {
       {cnt > 0 && <span className="cal-badge">{cnt}</span>}
     </span>
   );
-}
+});
 
 /* ---------- 日程视图 ---------- */
 export function ScheduleView(props: {
@@ -93,6 +99,7 @@ export function ScheduleView(props: {
   const [annDays, setAnnDays] = useState(3);
 
   const today = todayStr();
+  const eventsByDate = useMemo(() => groupBy(state.schedule, item => item.日期), [state.schedule]);
   const pad = (n: number) => (n < 10 ? "0" : "") + n;
   const y = calCursor.getFullYear(), m = calCursor.getMonth();
 
@@ -116,10 +123,10 @@ export function ScheduleView(props: {
   }, [state.schedule, calSelected, today]);
 
   /* 纪念日提醒 */
-  const remindSoon = anns
+  const remindSoon = useMemo(() => anns
     .map((a) => ({ a, days: daysToAnniversary(a, today) }))
     .filter((x) => x.days <= x.a.remindDays)
-    .sort((p, q) => p.days - q.days);
+    .sort((p, q) => p.days - q.days), [anns, today]);
   useEffect(() => {
     if (remindSoon.length === 0) return;
     const key = "wb_ann_remind_" + today;
@@ -130,11 +137,11 @@ export function ScheduleView(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remindSoon.length, today]);
 
-  const pickDay = (ds: string) => {
+  const pickDay = useCallback((ds: string) => {
     const d = parseDate(ds);
     setCalCursor(new Date(d.getFullYear(), d.getMonth(), d.getDate()));
     setCalSelected(ds);
-  };
+  }, [setCalCursor, setCalSelected]);
 
   const addAnn = () => {
     if (!annName.trim() || !annDate) { showToast("请填写纪念日名称和日期"); return; }
@@ -158,8 +165,8 @@ export function ScheduleView(props: {
     for (let i = dow - 1; i >= 0; i--) out.push(<span className="cal-day other" key={"p" + i}>{dimPrev - i}</span>);
     for (let i = 1; i <= dim; i++) {
       const ds = `${yy}-${pad(mm + 1)}-${pad(i)}`;
-      const cnt = state.schedule.filter((x) => x.日期 === ds).length;
-      out.push(<DayCell key={ds} ds={ds} dayNum={i} other={false} today={today} sel={calSelected} anns={anns} cnt={cnt} onPick={pickDay} />);
+      const cnt = eventsByDate.get(ds)?.length ?? 0;
+      out.push(<DayCell key={ds} ds={ds} dayNum={i} other={false} today={today} selected={ds === calSelected} anns={anns} cnt={cnt} onPick={pickDay} />);
     }
     const filled = dow + dim;
     const rem = (7 - (filled % 7)) % 7;
@@ -182,8 +189,8 @@ export function ScheduleView(props: {
     }
   }, [mode, y, m]);
 
-  const list = state.schedule.filter((x) => x.日期 === calSelected).sort((a, b) => a.开始时间.localeCompare(b.开始时间));
-  const dayTodos = state.todo.filter((x) => x.截止日期 === calSelected && x.状态 !== "已取消");
+  const list = useMemo(() => [...(eventsByDate.get(calSelected) ?? [])].sort((a, b) => a.开始时间.localeCompare(b.开始时间)), [eventsByDate, calSelected]);
+  const dayTodos = useMemo(() => state.todo.filter((x) => x.截止日期 === calSelected && x.状态 !== "已取消"), [state.todo, calSelected]);
   const jDays = new Date(jy, jm, 0).getDate();
 
   return (

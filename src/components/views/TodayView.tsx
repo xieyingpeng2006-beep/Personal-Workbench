@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { AppState, todayStr, monthStr } from "../../lib/types";
 import { Icon } from "../../lib/icons";
 import type { OpenModal } from "../../lib/constants";
@@ -6,10 +7,13 @@ import { Checkbox, Tag, prioTag, Empty, FinanceSummary } from "../ui";
 export function TodayView(props: { state: AppState; toggleTodo: (id: string) => void; openModal: OpenModal }) {
   const { state, toggleTodo, openModal } = props;
   const today = todayStr();
-  const overdue = state.todo.filter((x) => x.状态 !== "已完成" && x.状态 !== "已取消" && x.截止日期 && x.截止日期 < today);
-  const todayTodos = state.todo.filter((x) => x.状态 !== "已取消" && x.截止日期 === today);
-  const todayEvents = state.schedule.filter((x) => x.日期 === today).sort((a, b) => a.开始时间.localeCompare(b.开始时间));
-  const mTxns = state.txn.filter((x) => (x.日期 || "").slice(0, 7) === monthStr());
+  const overdue = useMemo(() => state.todo.filter((x) => x.状态 !== "已完成" && x.状态 !== "已取消" && x.截止日期 && x.截止日期 < today), [state.todo, today]);
+  const todayTodos = useMemo(() => state.todo.filter((x) => x.状态 !== "已取消" && x.截止日期 === today), [state.todo, today]);
+  const pendingTodos = useMemo(() => todayTodos.filter((x) => x.状态 !== "已完成"), [todayTodos]);
+  const focused = useMemo(() => state.todo.filter((x) => x.focus && x.状态 !== "已完成" && x.状态 !== "已取消"), [state.todo]);
+  const todayEvents = useMemo(() => state.schedule.filter((x) => x.日期 === today).sort((a, b) => a.开始时间.localeCompare(b.开始时间)), [state.schedule, today]);
+  const month = monthStr();
+  const mTxns = useMemo(() => state.txn.filter((x) => (x.日期 || "").slice(0, 7) === month), [state.txn, month]);
   const monthIncome = mTxns.filter((x) => x.类型 === "收入").reduce((s, x) => s + (+x.金额 || 0), 0);
   const monthExpense = mTxns.filter((x) => x.类型 === "支出").reduce((s, x) => s + (+x.金额 || 0), 0);
   const budget = +state.settings.budget || 0;
@@ -19,17 +23,17 @@ export function TodayView(props: { state: AppState; toggleTodo: (id: string) => 
     <section className="view">
       <div className="today-banner">
         <h2>今天，先从一件小事开始</h2>
-        <div className="sub">{overdue.length} 项逾期 · {todayTodos.filter((x) => x.状态 !== "已完成").length} 项今日待办 · {todayEvents.length} 个日程</div>
-        <div className="big-num">{overdue.length + todayTodos.filter((x) => x.状态 !== "已完成").length + todayEvents.length} 件事</div>
+        <div className="sub">{overdue.length} 项逾期 · {pendingTodos.length} 项今日待办 · {todayEvents.length} 个日程</div>
+        <div className="big-num">{overdue.length + pendingTodos.length + todayEvents.length} 件事</div>
       </div>
 
       <div className="card">
         <div className="card-h"><h2><Icon name="star" size={20} />今日聚焦</h2><span className="muted" style={{ fontSize: 12 }}>每天只挑最重要的事</span></div>
-        {state.todo.filter((x) => x.focus && x.状态 !== "已完成" && x.状态 !== "已取消").length === 0 ? (
+        {focused.length === 0 ? (
           <Empty icon="star" text="还没有聚焦事项，在待办里点星标即可设为聚焦" />
         ) : (
           <div className="list">
-            {state.todo.filter((x) => x.focus && x.状态 !== "已完成" && x.状态 !== "已取消").map((x) => (
+            {focused.map((x) => (
               <div className="item" key={x.id}>
                 <Checkbox done={false} onClick={() => toggleTodo(x.id)} />
                 <div className="item-main">
@@ -45,7 +49,7 @@ export function TodayView(props: { state: AppState; toggleTodo: (id: string) => 
 
       <div className="card">
         <div className="card-h"><h2><Icon name="clock" size={20} />今天要处理</h2></div>
-        {overdue.length === 0 && todayTodos.filter((x) => x.状态 !== "已完成").length === 0 ? (
+        {overdue.length === 0 && pendingTodos.length === 0 ? (
           <Empty icon="check" text="没有逾期或待处理的事项，真棒！" />
         ) : (
           <div className="list">
@@ -59,7 +63,7 @@ export function TodayView(props: { state: AppState; toggleTodo: (id: string) => 
                 <button className="btn btn-sm btn-primary" onClick={() => toggleTodo(x.id)}>一键处理</button>
               </div>
             ))}
-            {todayTodos.filter((x) => x.状态 !== "已完成").map((x) => (
+            {pendingTodos.map((x) => (
               <div className="item" key={x.id}>
                 <Checkbox done={false} onClick={() => toggleTodo(x.id)} />
                 <div className="item-main">

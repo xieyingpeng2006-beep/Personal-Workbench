@@ -3,6 +3,8 @@ import type { GlassGeometry } from "../components/ui/LiquidGlassFilter";
 
 const selector = ".sidebar-shell>.island-surface,.mp-mask>.mp-bar,.player-dock";
 const excluded = "[data-liquid-glass-off]";
+const backgrounds = ".custom-background";
+const dynamicBackground = '[data-kind="video"],[data-kind="gif"]';
 type Target = { visible: boolean; key: string | null };
 
 /** One observer pair for the whole app, including portals. Only navigation islands and playback capsules opt in. React continues to own all children.
@@ -55,6 +57,8 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
     if (disposed) return;
     for (const el of targets.keys()) if (!el.isConnected || el.closest(excluded)) remove(el);
     const reduced = document.body.classList.contains("reduce-transparency");
+    // Match each surface to its own background. Pausing a video keeps its material stable.
+    const appDynamic = !!document.querySelector(".custom-background-app")?.matches(dynamicBackground);
     // Read all geometry before changing styles. Keep expensive map generation spread across frames.
     const work = [...pending].map(el => {
       const target = targets.get(el);
@@ -72,14 +76,17 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
       const { el, target, width, height, radius } = item;
       if (width <= 0 || height <= 0) { target.key = null; clear(el); pending.delete(el); continue; }
       const dpr = window.devicePixelRatio || 1, r = Math.min(radius, width / 2, height / 2);
-      const key = `${width}:${height}:${r}:${dpr}`;
+      const geometryKey = `${width}:${height}:${r}:${dpr}`;
+      const player = el.closest(".mp-mask");
+      const singleRefraction = player ? !!player.querySelector(".custom-background-player")?.matches(dynamicBackground) : appDynamic;
+      const key = `${geometryKey}:${singleRefraction ? "single" : "rgb"}`;
       if (!pool.has(key)) {
         if (created >= 3) continue;
         try {
-          let map = maps.get(key);
+          let map = maps.get(geometryKey);
           if (!map) { map = createLensMap(width, height, r, dpr); created++; }
-          retainMap(key, map);
-          pool.set(key, { id: `${prefix}-${++serial}`, width, height, map });
+          retainMap(geometryKey, map);
+          pool.set(key, { id: `${prefix}-${++serial}`, width, height, map, singleRefraction });
           dirty = true;
         } catch (error) {
           target.key = null; el.dataset.liquidGlass = "fallback"; pending.delete(el);
@@ -104,14 +111,15 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
     for (const record of records) {
       if (record.type === "childList") {
         record.addedNodes.forEach(discover);
+        if ([...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element && (node.matches(backgrounds) || node.querySelector(backgrounds)))) refresh();
         // A music time label replaces text nodes frequently; that does not change material geometry.
         if ([...record.removedNodes].some(node => node instanceof Element && (node.matches(selector) || node.querySelector(selector)))) schedule();
-      } else if (record.target === document.body || record.target === document.documentElement) refresh();
+      } else if (record.target === document.body || record.target === document.documentElement || record.target instanceof Element && record.target.matches(backgrounds)) refresh();
       else if (record.target instanceof HTMLElement && targets.has(record.target)) enqueue(record.target);
     }
   });
   discover(document.body);
-  mutations.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden"] });
+  mutations.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden", "data-kind"] });
   mutations.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   window.addEventListener("resize", refresh);
   return () => {

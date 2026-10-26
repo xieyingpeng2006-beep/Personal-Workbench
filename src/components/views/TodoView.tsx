@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { groupBy } from "../../lib/viewIndex";
 import { AppState, TodoItem, TodoStatus, todayStr } from "../../lib/types";
 import { Icon } from "../../lib/icons";
 import type { OpenModal } from "../../lib/constants";
@@ -10,6 +11,11 @@ function Kanban(props: {
 }) {
   const { todos, setTodoStatus, openModal, today } = props;
   const [dragId, setDragId] = useState<string | null>(null);
+  const byStatus = useMemo(() => {
+    const groups = groupBy(todos, item => item.状态);
+    for (const group of groups.values()) group.sort(byPriority);
+    return groups;
+  }, [todos]);
   const cols: { status: TodoStatus; label: string }[] = [
     { status: "待办", label: "待办" },
     { status: "进行中", label: "进行中" },
@@ -18,7 +24,7 @@ function Kanban(props: {
   return (
     <div className="kanban">
       {cols.map((c) => {
-        const items = todos.filter((x) => x.状态 === c.status).sort(byPriority);
+        const items = byStatus.get(c.status) ?? [];
         return (
           <div className="kanban-col" key={c.status}
             onDragOver={(e) => e.preventDefault()}
@@ -53,12 +59,16 @@ export function TodoView(props: {
   const { state, todoFilter, setTodoFilter, openModal, removeRecord, toggleTodo, setTodoStatus, toggleFocus } = props;
   const [mode, setMode] = useState<"list" | "kanban">("list");
   const today = todayStr();
-  let list = state.todo.filter((x) => !x.parent_id);
-  if (todoFilter === "todo") list = list.filter((x) => x.状态 === "待办" || x.状态 === "进行中");
-  else if (todoFilter === "done") list = list.filter((x) => x.状态 === "已完成");
-  else if (todoFilter === "overdue") list = list.filter((x) => x.状态 !== "已完成" && x.状态 !== "已取消" && x.截止日期 && x.截止日期 < today);
-  list.sort(byPriority);
-  const subs = (parentId: string) => state.todo.filter((x) => x.parent_id === parentId);
+  const childrenByParent = useMemo(() => groupBy(state.todo, item => item.parent_id), [state.todo]);
+  const eventsByDate = useMemo(() => groupBy(state.schedule, item => item.日期), [state.schedule]);
+  const list = useMemo(() => {
+    let list = state.todo.filter((x) => !x.parent_id);
+    if (todoFilter === "todo") list = list.filter((x) => x.状态 === "待办" || x.状态 === "进行中");
+    else if (todoFilter === "done") list = list.filter((x) => x.状态 === "已完成");
+    else if (todoFilter === "overdue") list = list.filter((x) => x.状态 !== "已完成" && x.状态 !== "已取消" && x.截止日期 && x.截止日期 < today);
+    list.sort(byPriority);
+    return list;
+  }, [state.todo, todoFilter, today]);
   return (
     <div className="card">
       <div className="card-h">
@@ -82,8 +92,8 @@ export function TodoView(props: {
             {list.length === 0 ? <Empty icon="check" image="/whale/empty.png" text="今天还没有任务哦，要一起摸鱼吗？" /> : list.map((x) => {
               const done = x.状态 === "已完成";
               const ov = !done && x.截止日期 && x.截止日期 < today;
-              const children = subs(x.id);
-              const dayEvents = x.截止日期 ? state.schedule.filter((e) => e.日期 === x.截止日期).length : 0;
+              const children = childrenByParent.get(x.id) ?? [];
+              const dayEvents = x.截止日期 ? eventsByDate.get(x.截止日期)?.length ?? 0 : 0;
               return (
                 <div key={x.id}>
                   <div className={"item" + (done ? " done" : "") + (ov ? " overdue-item" : "")}>
