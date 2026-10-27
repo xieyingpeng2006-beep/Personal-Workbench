@@ -3,10 +3,11 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { RequestScope } from "../../lib/requests";
 import { AgentStream, type ToolCallRaw, type ToolDoneResp } from "../../lib/agentStream";
-import { AppState, Priority, TxnKind, todayStr, addDays, monthStr, fmtCn, money, RecordInput } from "../../lib/types";
+import { AppState, todayStr, addDays, monthStr, fmtCn, money, RecordInput } from "../../lib/types";
 import { Icon } from "../../lib/icons";
-import { newId } from "../../lib/constants";
-import { recordAgentAction, listAgentActions, markActionUndone, AgentAction, recordUsage, getUsageStats, saveMemory, listMemory } from "../../lib/db";
+import type { ToolExecution } from "../../lib/agentMutations";
+import { executeAgentQuery } from "../../lib/agentQueries";
+import { listAgentActions, AgentAction, recordUsage, getUsageStats, listMemory } from "../../lib/db";
 import { TOOL_DEFS, L2_TOOLS, toolPreview, UndoPayload } from "../../lib/tools";
 import { Tag } from "../ui";
 import { PetOverlay, PetMenuPanel, petAnim, WHISPERS, ActionItem } from "../PetOverlay";
@@ -46,13 +47,13 @@ interface SpeechEventLike {
 export function AgentView(props: {
   state: AppState;
   createRecord: (kind: "schedule" | "todo" | "txn", obj: RecordInput) => Promise<string>;
-  updateRecord: (kind: "schedule" | "todo" | "txn", id: string, patch: object) => Promise<void>;
   removeRecord: (kind: "schedule" | "todo" | "txn", id: string) => Promise<void>;
-  setBudget: (v: number) => Promise<void>;
   showToast: (msg: string, undo?: () => void) => void;
+  runAgentAction: (name: string, args: Record<string, unknown>) => Promise<ToolExecution>;
+  undoAgentAction: (payload: UndoPayload, actionId: string) => Promise<void>;
   showPet?: boolean;
 }) {
-  const { state, createRecord, updateRecord, removeRecord, setBudget, showToast, showPet } = props;
+  const { state, createRecord, removeRecord, showToast, showPet, runAgentAction, undoAgentAction } = props;
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -171,100 +172,12 @@ export function AgentView(props: {
     return { role: "user", content: `当前状态快照——今天 ${fmtCn(today)}；今日日程：${todays}；逾期待办：${overdue}；本月收入 ${money(inc)}，支出 ${money(exp)}，预算 ${money(state.settings.budget)}。${mems.length ? "用户记忆：" + mems.join("；") + "。" : ""}` };
   };
 
-  const executeTool = async (name: string, args: Record<string, unknown>): Promise<{ result: string; undo_payload: UndoPayload | null }> => {
-    const s = (v: unknown) => String(v ?? "");
-    switch (name) {
-      case "query_todo": {
-        const list = state.todo.filter((x) => args.status && args.status !== "全部" ? x.状态 === args.status : true);
-        const text = list.map((x) => `- ${x.标题}（${x.优先级}/${x.状态}${x.截止日期 ? "，截止" + x.截止日期 : ""}）`).join("\n");
-        return { result: text || "无待办", undo_payload: null };
-      }
-      case "query_schedule": {
-        const today = todayStr();
-        const list = state.schedule
-          .filter((x) => (args.date ? x.日期 === args.date : x.日期 >= today))
-          .sort((a, b) => a.日期.localeCompare(b.日期));
-        const text = list.slice(0, 20).map((x) => `- ${x.日期} ${x.开始时间 || ""} ${x.标题}${x.地点 ? " @" + x.地点 : ""}`).join("\n");
-        return { result: text || "无日程", undo_payload: null };
-      }
-      case "get_budget_status": {
-        const mt = state.txn.filter((x) => (x.日期 || "").slice(0, 7) === monthStr());
-        const inc = mt.filter((x) => x.类型 === "收入").reduce((a, x) => a + (+x.金额 || 0), 0);
-        const exp = mt.filter((x) => x.类型 === "支出").reduce((a, x) => a + (+x.金额 || 0), 0);
-        const budget = +state.settings.budget || 0;
-        const pct = budget ? Math.round((exp / budget) * 100) : 0;
-        return { result: `本月收入 ${money(inc)}，支出 ${money(exp)}，预算 ${money(budget)}（已用 ${pct}%，剩余 ${money(budget - exp)}）`, undo_payload: null };
-      }
-      case "create_todo": {
-        const id = await createRecord("todo", { 标题: s(args.标题), 优先级: (args.优先级 as Priority) || "P2", 截止日期: s(args.截止日期), 状态: "待办", 备注: "", parent_id: "", focus: false });
-        return { result: "已创建待办", undo_payload: { kind: "todo", op: "create", id } };
-      }
-      case "complete_todo": {
-        const t = state.todo.find((x) => x.标题 === args.标题 && x.状态 !== "已完成");
-        if (!t) return { result: `未找到「${args.标题}」或已完成`, undo_payload: null };
-        await updateRecord("todo", t.id, { 状态: "已完成" });
-        return { result: `已完成「${t.标题}」`, undo_payload: { kind: "todo", op: "update", id: t.id, before: { 状态: t.状态 } } };
-      }
-      case "create_schedule": {
-        const id = await createRecord("schedule", { 标题: s(args.标题), 日期: s(args.日期) || todayStr(), 开始时间: s(args.开始时间), 结束时间: "", 全天: false, 地点: s(args.地点), 备注: "", remind: false });
-        return { result: "已创建日程", undo_payload: { kind: "schedule", op: "create", id } };
-      }
-      case "add_txn": {
-        const id = await createRecord("txn", { 类型: (args.类型 as TxnKind) || "支出", 金额: Number(args.金额) || 0, 分类: s(args.分类) || "其他", 账户: "现金", 日期: todayStr(), 备注: s(args.备注) });
-        return { result: "已记账", undo_payload: { kind: "txn", op: "create", id } };
-      }
-      case "set_budget": {
-        const v = Number(args.金额) || 0;
-        const prev = +state.settings.budget || 0;
-        await setBudget(v);
-        return { result: `已设置本月预算 ¥${v}`, undo_payload: { kind: "settings", op: "update", id: "budget", before: { budget: prev } } };
-      }
-      case "delete_todo": {
-        const t = state.todo.find((x) => x.标题 === args.标题);
-        if (!t) return { result: `未找到「${args.标题}」`, undo_payload: null };
-        const snapshot = { 标题: t.标题, 优先级: t.优先级, 截止日期: t.截止日期, 状态: t.状态, 备注: t.备注, parent_id: t.parent_id, focus: t.focus };
-        await removeRecord("todo", t.id);
-        return { result: `已删除待办「${t.标题}」`, undo_payload: { kind: "todo", op: "restore", id: t.id, before: snapshot } };
-      }
-      case "find_free_slot": {
-        const day = s(args.日期) || todayStr();
-        const busy = state.schedule.filter((x) => x.日期 === day && !x.全天 && x.开始时间 && x.结束时间)
-          .map((x) => ({ s: x.开始时间, e: x.结束时间 }))
-          .sort((a, b) => a.s.localeCompare(b.s));
-        const slots = ["09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00"];
-        const free = slots.filter((st) => !busy.some((b) => st >= b.s && st < b.e));
-        return { result: `${day} 可用的候选时段：${free.join("、") || "全天已排满"}`, undo_payload: null };
-      }
-      case "search_memory": {
-        const kw = s(args.关键词).trim();
-        const all = await listMemory();
-        const hits = kw ? all.filter((m) => m.content.includes(kw)) : all.slice(0, 5);
-        return { result: hits.length ? hits.map((m) => `- ${m.content}`).join("\n") : "无相关记忆", undo_payload: null };
-      }
-      case "save_memory": {
-        const content = s(args.内容).trim();
-        if (!content) return { result: "内容为空", undo_payload: null };
-        await saveMemory(content);
-        memoriesRef.current = [content, ...memoriesRef.current].slice(0, 50);
-        return { result: "已记住", undo_payload: null };
-      }
-      default:
-        return { result: "未知工具：" + name, undo_payload: null };
-    }
+  const executeTool = async (name: string, args: Record<string, unknown>): Promise<ToolExecution> => {
+    if (L2_TOOLS.has(name)) return runAgentAction(name, args);
+    const result = await executeAgentQuery(state, name, args);
+    if (name === "save_memory") memoriesRef.current = (await listMemory()).map(item => item.content);
+    return result;
   };
-
-  const applyUndo = async (p: UndoPayload) => {
-    if (p.kind === "settings") {
-      await setBudget(Number(p.before?.budget) || 0);
-    } else if (p.op === "create") {
-      await removeRecord(p.kind as "schedule" | "todo" | "txn", p.id);
-    } else if (p.op === "update") {
-      await updateRecord(p.kind as "schedule" | "todo" | "txn", p.id, p.before || {});
-    } else if (p.op === "restore") {
-      await createRecord(p.kind as "schedule" | "todo" | "txn", p.before as never);
-    }
-  };
-
   /* 本地规则模式：确定性解析，不依赖 LLM（无 Key 兜底） */
   const ruleMode = async (q: string): Promise<string | null> => {
     const t = q.trim();
@@ -470,27 +383,18 @@ export function AgentView(props: {
     const epoch = actionEpoch.current;
     const current = () => mountedRef.current && actionEpoch.current === epoch;
     setLoading(true);
+    const undos: { payload: UndoPayload; actionId: string }[] = [];
+    const results: string[] = [];
+    const calls = pending.toolCalls;
     try {
-      const undos: { payload: UndoPayload; actionId: string }[] = [];
-      const results: string[] = [];
-      for (const tc of pending.toolCalls) {
+      for (const tc of calls) {
         if (!current()) return;
         const args = JSON.parse(tc.function.arguments || "{}");
-        const { result, undo_payload } = await executeTool(tc.function.name, args);
+        const { result, undo_payload, actionId } = await executeTool(tc.function.name, args);
         if (!current()) return;
         historyRef.current.push({ role: "tool", tool_call_id: tc.id, content: result });
         results.push(result);
-        if (undo_payload) {
-          const actionId = newId();
-          await recordAgentAction({
-            id: actionId, tool: tc.function.name, level: "L2",
-            args_json: tc.function.arguments || "{}",
-            preview: toolPreview(tc.function.name, args),
-            undo_payload: JSON.stringify(undo_payload),
-            status: "executed", created_at: Date.now(), executed_at: Date.now(), undone_at: null,
-          });
-          undos.push({ payload: undo_payload, actionId });
-        }
+        if (undo_payload && actionId) undos.push({ payload: undo_payload, actionId });
       }
       if (!current()) return;
       setPending(null);
@@ -500,8 +404,7 @@ export function AgentView(props: {
           void (async () => {
             try {
               for (const u of undos.slice().reverse()) {
-                await applyUndo(u.payload);
-                await markActionUndone(u.actionId);
+                await undoAgentAction(u.payload, u.actionId);
               }
               loadAudit();
             } catch (error) { showToast("撤销失败：" + String(error)); }
@@ -511,7 +414,20 @@ export function AgentView(props: {
         showToast("已执行：" + results.join("；"));
       }
       runStream();
-    } catch (error) { if (current()) { setPending(null); setLoading(false); showToast("执行失败：" + String(error)); } }
+    } catch (error) {
+      if (current()) {
+        // Complete every tool-call response; never leave a half-finished batch in chat history.
+        for (const tc of calls.slice(results.length)) {
+          historyRef.current.push({ role: "tool", tool_call_id: tc.id, content: "未执行成功；本批已停止。" });
+        }
+        const message = results.length
+          ? `已完成 ${results.length} 项：${results.join("；")}。后续操作失败并停止：${String(error)}。已完成操作可在操作记录中撤销。`
+          : "执行失败，未提交业务变更：" + String(error);
+        setPending(null); setLoading(false); loadAudit();
+        setChat(messages => [...messages, { role: "assistant", content: message }]);
+        showToast(message);
+      }
+    }
     finally { confirming.current = false; }
   };
 
@@ -531,8 +447,7 @@ export function AgentView(props: {
   const rollbackAction = async (a: AgentAction) => {
     if (!a.undo_payload) return;
     try {
-      await applyUndo(JSON.parse(a.undo_payload) as UndoPayload);
-      await markActionUndone(a.id);
+      await undoAgentAction(JSON.parse(a.undo_payload) as UndoPayload, a.id);
       showToast("已回滚：" + a.preview);
       loadAudit();
     } catch (e) {

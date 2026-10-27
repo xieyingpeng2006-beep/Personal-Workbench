@@ -1,24 +1,13 @@
-# 2026-10-26 审计复现
+# 2026-10-26 审计与修复回归
 
-源码基线：259e719。完整结论见 `docs/PROJECT_AUDIT_20261026.md`。
+原始基线 `259e719` 的 17 项复现中，15 项失败、2 项对照通过；原始材料保存在提交 `2194791`。历史审计见 `docs/PROJECT_AUDIT_20261026.md`，修复与当前验证见 `docs/PROJECT_AUDIT_FIXES_20261026.md`。
 
-此目录有意独立于常规测试。测试断言正确行为，因此当前基线会失败；不要把“失败”改成对错误行为的通过断言。
-
-从仓库根目录执行：
+正确行为断言已经移入 `tests/audit*.test.ts(x)`，随普通 `npm test` 执行，覆盖实际生产模块的持久化失败、备份恢复、父子任务、播放器、任务文件、导入格式、跨日和 Agent 操作。专项执行：
 
 ```powershell
 npx vitest run --config audit/vitest.config.ts
 ```
 
-当前结果：17 项中 15 项失败、2 项对照通过。失败覆盖 A01–A11；A12 单独用 Windows 参数探针验证。合成 IPC、Audio 和存储不触碰个人数据。
+`launcher_probe.rs` 仅保留作为旧 `cmd /C start` 参数问题的历史证据。它不调用当前启动器，不是修复后的验证入口。当前启动器直接调用 Windows ShellExecute，原生 `.lnk` 参数/工作目录验证在 `scripts/audit-native-smoke.mjs`，必须配合专用隔离应用标识运行。
 
-Windows 参数探针使用 echo/ver，不运行应用、不访问网络：
-
-```powershell
-rustc audit/launcher_probe.rs -o "$env:TEMP\workbench-audit-launcher-probe.exe"
-& "$env:TEMP\workbench-audit-launcher-probe.exe"
-```
-
-若除了 URL 输出还出现 Windows 版本，说明 `&ver` 被当作第二条命令。该探针模拟参数传递边界，不调用真实 `launch_app`。
-
-修复后应把正确行为测试纳入 `tests/` 并移除对应审计用例。A03 的“删除后子任务提升/级联删除”需先确定产品语义；A10 的恢复 API 改造后也应同步更新测试的恢复结果断言。
+全部测试使用合成数据；不会把个人账号或数据库作为测试夹具。

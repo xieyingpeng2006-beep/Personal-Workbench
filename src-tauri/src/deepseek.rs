@@ -25,14 +25,6 @@ pub struct ChatResponse {
     pub usage: Usage,
 }
 
-#[derive(Serialize)]
-pub struct ToolResponse {
-    pub content: Option<String>,
-    pub reasoning: String,
-    pub tool_calls: Vec<serde_json::Value>,
-    pub usage: Usage,
-}
-
 fn key_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app
         .path()
@@ -181,63 +173,6 @@ pub async fn chat(
     Ok(ChatResponse {
         content,
         reasoning,
-        usage: Usage {
-            token_in,
-            token_out,
-        },
-    })
-}
-
-/// 带工具调用的对话（S1 工具档：fast + tools + thinking disabled）。
-/// messages 为 OpenAI 格式的完整历史（含 tool_calls / tool 结果），tools 为函数定义数组。
-#[tauri::command]
-pub async fn chat_with_tools(
-    app: tauri::AppHandle,
-    messages: Vec<serde_json::Value>,
-    tools: Vec<serde_json::Value>,
-) -> Result<ToolResponse, String> {
-    let key = read_key(&app)?;
-    let resp = build_client()?
-        .post(format!("{}/chat/completions", BASE_URL))
-        .header("Authorization", format!("Bearer {}", key))
-        .json(&serde_json::json!({
-            "model": MODEL,
-            "messages": messages,
-            "tools": tools,
-            "tool_choice": "auto",
-            "thinking": { "type": "disabled" },
-            "stream": false,
-            "max_tokens": 2048
-        }))
-        .send()
-        .await
-        .map_err(|e| format!("网络错误: {}", e))?;
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| format!("读取错误响应失败: {e}"))?;
-        return Err(format!("HTTP {}: {}", status.as_u16(), body));
-    }
-    let data: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let content = data["choices"][0]["message"]["content"]
-        .as_str()
-        .map(|s| s.to_string());
-    let reasoning = data["choices"][0]["message"]["reasoning_content"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
-    let tool_calls = data["choices"][0]["message"]["tool_calls"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let token_in = data["usage"]["prompt_tokens"].as_i64().unwrap_or(0);
-    let token_out = data["usage"]["completion_tokens"].as_i64().unwrap_or(0);
-    Ok(ToolResponse {
-        content,
-        reasoning,
-        tool_calls,
         usage: Usage {
             token_in,
             token_out,

@@ -8,7 +8,7 @@ export function PlanView(props: {
 }) {
   const { plan, planPath, planNote, togglePlanTask, onReload } = props;
   if (!plan || plan.tasks.length === 0) {
-    return <div className="card"><div className="empty"><Icon name="plan" size={30} />{planNote || "尚未加载任务文件，或文件中没有勾选任务"}</div></div>;
+    return <div className="card"><div className="empty"><Icon name="plan" size={30} />{planNote || "尚未加载任务文件，或文件中没有勾选任务"}<button className="btn btn-soft" onClick={onReload}>重新读取</button></div></div>;
   }
   const total = plan.tasks.length;
   const done = plan.tasks.filter((t) => t.checked).length;
@@ -21,6 +21,7 @@ export function PlanView(props: {
         <button className="btn btn-soft" onClick={onReload}><Icon name="refresh" size={16} />重新读取</button>
         <div className="tp-path">{planPath}</div>
       </div>
+      {planNote && <p role="status">{planNote}</p>}
       <div className="tp-overview">
         <div className="stat"><div className="stat-label">任务总数</div><div className="stat-value">{total}</div></div>
         <div className="stat"><div className="stat-label">已完成</div><div className="stat-value income">{done}</div></div>

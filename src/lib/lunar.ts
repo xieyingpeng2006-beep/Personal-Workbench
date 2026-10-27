@@ -105,7 +105,7 @@ export function loadAnniversaries(): Anniversary[] {
 }
 
 export function saveAnniversaries(list: Anniversary[]): void {
-  try { localStorage.setItem(ANN_KEY, JSON.stringify(list)); } catch { /* ignore */ }
+  localStorage.setItem(ANN_KEY, JSON.stringify(list));
 }
 
 /** 某日期的纪念日命中（含周年重复）：返回 [纪念日, 距今天数] */

@@ -28,26 +28,27 @@ async function seed(context, dark) {
       onCommitFiberUnmount() {}, onCommitFiberRoot() { window.__commits++; },
     };
     let sequence = 0, background;
-    const makeBackground = () => background ||= new Promise(resolve => {
-      const canvas = document.createElement('canvas'); canvas.width = 1280; canvas.height = 720;
-      const ctx = canvas.getContext('2d'), stream = canvas.captureStream(30), chunks = [];
-      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9' });
-      let offset = 0;
-      const draw = () => {
-        const gradient = ctx.createLinearGradient(0, 0, 1280, 720);
-        gradient.addColorStop(0, '#164659'); gradient.addColorStop(.5, '#7bb6ca'); gradient.addColorStop(1, '#dae9d1');
-        ctx.fillStyle = gradient; ctx.fillRect(0, 0, 1280, 720);
-        ctx.fillStyle = '#ffffff30'; for (let i = -1; i < 9; i++) ctx.fillRect(i * 180 + offset, 0, 65, 720);
-        offset = (offset + 6) % 180;
-      };
-      draw(); recorder.ondataavailable = e => chunks.push(e.data);
-      recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: 'video/webm' }); stream.getTracks().forEach(track => track.stop());
-        resolve({ entry: { path: 'fixture.webm', kind: 'video', width: 1280, height: 720, bytes: blob.size, modified: 1 }, url: URL.createObjectURL(blob), error: null });
-      };
-      recorder.start(); const timer = setInterval(draw, 33);
-      setTimeout(() => { clearInterval(timer); recorder.stop(); }, 1000);
-    });
+    // A checked-in moving clip avoids headless MediaRecorder producing header-only WebM.
+    const makeBackground = () => background ||= (async () => {
+      const response = await fetch('/whale/anim/ws_work.webm');
+      if (!response.ok) throw Error(`Background fixture HTTP ${response.status}`);
+      const blob = await response.blob(), url = URL.createObjectURL(blob);
+      const probe = document.createElement('video');
+      let timer;
+      try {
+        await new Promise((resolve, reject) => {
+          probe.onloadedmetadata = resolve;
+          probe.onerror = () => reject(Error('Background fixture cannot decode'));
+          timer = setTimeout(() => reject(Error('Background fixture metadata timeout')), 10000);
+          probe.preload = 'metadata'; probe.src = url;
+        });
+        window.__backgroundFixture = { bytes: blob.size, width: probe.videoWidth, height: probe.videoHeight };
+        return { entry: { path: 'fixture.webm', kind: 'video', ...window.__backgroundFixture, modified: 1 }, url, error: null };
+      } finally {
+        clearTimeout(timer); probe.onloadedmetadata = null; probe.onerror = null;
+        probe.removeAttribute('src'); probe.load();
+      }
+    })();
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       transformCallback: () => ++sequence, unregisterCallback() {},
@@ -68,7 +69,16 @@ async function seed(context, dark) {
 }
 const names = locator => locator.locator('.app-label').allTextContents();
 async function waitBackground(page) {
-  if (dynamic) await page.waitForFunction(() => { const video = document.querySelector('.custom-background-app video'); return video?.readyState === 4 && !video.paused; });
+  if (!dynamic) return;
+  try { await page.waitForFunction(() => { const video = document.querySelector('.custom-background-app video'); return video?.readyState === 4 && !video.paused && video.currentTime > 0; }); }
+  catch (error) {
+    console.error('Background readiness', await page.evaluate(() => {
+      const video = document.querySelector('.custom-background-app video');
+      return { hidden: document.hidden, focused: document.hasFocus(), reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        fixture: window.__backgroundFixture, container: document.querySelector('.custom-background-app')?.outerHTML.slice(0, 700), readyState: video?.readyState, paused: video?.paused, error: video?.error?.message, notices: document.body.innerText.slice(-1200) };
+    }));
+    throw error;
+  }
 }
 async function drag(page, from, to, cancel = false) {
   const a = await from.boundingBox(), b = await to.boundingBox();

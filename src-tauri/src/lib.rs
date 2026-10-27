@@ -115,7 +115,6 @@ pub fn run() {
             deepseek::get_balance,
             deepseek::chat,
             launcher::launch_app,
-            deepseek::chat_with_tools,
             deepseek::chat_stream,
             music::music_search,
             music::qqmusic_search_artists,

@@ -44,10 +44,31 @@ it("A06: Play should retry after cancelling an in-flight URL request", async () 
   const pending = new Promise<string>(resolve => { complete = resolve; });
   vi.mocked(invoke).mockImplementation(name => name === "music_play_url" ? pending : Promise.resolve(""));
   const { player } = await import("../src/lib/player");
-  const starting = player.playSong(song("a"));
+  const starting = player.setQueue([song("a")], 0);
   await flush(); player.toggle();
   complete("cancelled-url"); await starting;
   const before = vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url").length;
   player.toggle(); await flush();
   expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "music_play_url").length).toBe(before + 1);
+});
+
+it("A05: a merge during resolution keeps the new identity and coalesces playback", async () => {
+  vi.mocked(invoke).mockResolvedValue("");
+  const { musicService } = await import("../src/lib/music/service");
+  const { fromSong } = await import("../src/lib/music/bridge");
+  const { player } = await import("../src/lib/player");
+  const original = { ...song("loser", "local"), localUrl: "blob:loser" };
+  let finish!: (value: Awaited<ReturnType<typeof musicService.resolvePlayback>>) => void;
+  const resolve = vi.spyOn(musicService, "resolvePlayback").mockReturnValueOnce(new Promise(done => { finish = done; }));
+  const starting = player.setQueue([original, { ...song("next", "local"), localUrl: "blob:next" }], 0);
+  player.remapLocalTracks({ loser: "keeper" });
+  const repeated = player.playSong(player.song!);
+  expect(resolve).toHaveBeenCalledOnce();
+  finish({ requestedRef: fromSong(original).ref, resolvedTrack: fromSong(original), url: "blob:loser" });
+  await Promise.all([starting, repeated]);
+  expect(player.displaySong?.id).toBe("keeper");
+  const audio = player.audio as unknown as AudioStub;
+  audio.currentTime = audio.duration; audio.ended = true; audio.paused = true;
+  audio.dispatchEvent(new Event("ended")); await flush();
+  expect(player.song?.id).toBe("next");
 });

@@ -6,7 +6,8 @@ import { SettingsView } from "../src/components/views/SettingsView";
 import { ReviewView } from "../src/components/views/ReviewView";
 import { TodoView } from "../src/components/views/TodoView";
 import { loadApps, saveApps } from "../src/lib/apps";
-import { importCsvBill, importIcs, importJsonLd } from "../src/lib/import";
+import { importCsvBill, importIcs } from "../src/lib/import";
+import { decodeBackup } from "../src/lib/backup";
 import { exportIcal } from "../src/lib/export";
 import { saveAnniversaries } from "../src/lib/lunar";
 import type { AppState, ScheduleInput, TxnInput } from "../src/lib/types";
@@ -61,10 +62,9 @@ it("control: canonical positive CSV and timed iCal round trips work", async () =
 it("A01a: a complete JSON backup should include account balances", async () => {
   expect(JSON.parse(await backup()).accounts).toEqual(state.accounts);
 });
-it("A01b: the available JSON import path should restore an exported backup", async () => {
-  const text = await backup(), collect = vi.fn(() => "id");
-  importJsonLd(text, collect, () => {});
-  expect(collect).toHaveBeenCalled();
+it("A01b: the backup import path restores an exported backup", async () => {
+  const decoded = decodeBackup(await backup(), state);
+  expect(decoded.state).toEqual(state);
 });
 it("A03: deleting a parent should not leave retained children invisible", async () => {
   const hook = renderHook(() => useAppState());
@@ -77,6 +77,12 @@ it("A03: deleting a parent should not leave retained children invisible", async 
 });
 it("A04: an intentionally empty application list should remain empty", () => {
   saveApps([]); expect(loadApps()).toEqual([]);
+});
+it("A04: damaged application data is retained before a new preference write", () => {
+  const raw = '[{"name":42}]'; localStorage.setItem("wb_apps", raw);
+  expect(loadApps().length).toBeGreaterThan(0);
+  saveApps([]); expect(localStorage.getItem("wb_apps_recovery")).toBe(raw);
+  expect(loadApps()).toEqual([]);
 });
 it("A07a: CSV dates should normalize to the YYYY-MM-DD storage format", () => {
   const rows: TxnInput[] = [];

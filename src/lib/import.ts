@@ -1,5 +1,7 @@
 import type { TxnInput, ScheduleInput } from "./types";
-import { todayStr } from "./types";
+import { todayStr, fmtDate } from "./types";
+import { normalizeDate, finiteAmount, validTime } from "./validation";
+import { parseIcal } from "./ical";
 
 /* 简单 CSV 解析（支持引号包裹字段 + 换行） */
 function parseCsv(text: string): string[][] {
@@ -23,6 +25,7 @@ function parseCsv(text: string): string[][] {
       row = [];
     } else field += c;
   }
+  if (inQuote) throw Error("CSV 引号未闭合，请检查文件格式");
   row.push(field);
   if (row.some((x) => x !== "")) rows.push(row);
   return rows;
@@ -56,11 +59,13 @@ export function importCsvBill(
   for (let i = 1; i < rows.length; i++) {
     const r = rows[i];
     if (!r || r.length === 0) continue;
-    let amount = parseFloat(String(r[colAmount] ?? "").replace(/[¥￥,\s]/g, ""));
-    if (!amount || Number.isNaN(amount)) continue;
+    let amount = Number(String(r[colAmount] ?? "").replace(/[¥￥,\s]/g, ""));
+    if (!Number.isFinite(amount)) throw Error(`第 ${i + 1} 行金额无效`);
+    if (!amount) { skipped++; continue; }
     let kind: "支出" | "收入" | null = null;
     if (colType >= 0) {
       const t = String(r[colType] ?? "").trim();
+      if (/退款|冲正|撤销/.test(t)) { skipped++; continue; }
       if (t.includes("收入") || t === "收") kind = "收入";
       else if (t.includes("支出") || t === "支") kind = "支出";
     } else {
@@ -69,8 +74,9 @@ export function importCsvBill(
       amount = Math.abs(amount);
     }
     if (!kind) { skipped++; continue; }
+    amount = Math.abs(amount);
     const rawDate = colDate >= 0 ? String(r[colDate] ?? "").trim() : "";
-    const date = (rawDate.match(/\d{4}[-/]\d{1,2}[-/]\d{1,2}/)?.[0] || new Date().toISOString().slice(0, 10)).replace(/\//g, "-");
+    const date = normalizeDate(rawDate ? rawDate.match(/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/)?.[0] || rawDate : todayStr());
     const note = colNote >= 0 ? String(r[colNote] ?? "").trim() : "";
     createRecord("txn", { 类型: kind, 金额: amount, 分类: (note || (kind === "收入" ? "其他" : "其他")).slice(0, 10), 账户: "导入", 日期: date.slice(0, 10), 备注: note });
     imported++;
@@ -79,51 +85,15 @@ export function importCsvBill(
 }
 
 /* ---------- iCal 导入 ---------- */
-function icsDateToParts(v: string): { date: string; time: string; allDay: boolean } {
-  const clean = v.replace(/Z$/i, "");
-  const date = `${clean.slice(0, 4)}-${clean.slice(4, 6)}-${clean.slice(6, 8)}`;
-  if (clean.length >= 15 && clean[8] === "T") {
-    return { date, time: `${clean.slice(9, 11)}:${clean.slice(11, 13)}`, allDay: false };
-  }
-  return { date, time: "", allDay: true };
-}
-
 export function importIcs(
   text: string,
   createRecord: (k: "schedule", obj: ScheduleInput) => string,
   onResult: (imported: number) => void,
 ): void {
-  const blocks = text.split("BEGIN:VEVENT").slice(1);
-  let imported = 0;
-  for (const block of blocks) {
-    const end = block.toUpperCase().indexOf("END:VEVENT");
-    if (end < 0) continue;
-    const seg = block.slice(0, end);
-    const props: Record<string, string> = {};
-    for (const line of seg.replace(/\r\n/g, "\n").split("\n")) {
-      const idx = line.indexOf(":");
-      if (idx < 0) continue;
-      props[line.slice(0, idx).split(";")[0].toUpperCase()] = line.slice(idx + 1).trim();
-    }
-    const title = props["SUMMARY"];
-    if (!title) continue;
-    const start = icsDateToParts(props["DTSTART"] || "");
-    const endP = props["DTEND"] ? icsDateToParts(props["DTEND"]) : null;
-    createRecord("schedule", {
-      标题: title,
-      日期: start.date,
-      开始时间: start.time,
-      结束时间: endP && !endP.allDay ? endP.time : "",
-      全天: start.allDay,
-      地点: props["LOCATION"] || "",
-      备注: props["DESCRIPTION"] || "",
-      remind: false,
-    });
-    imported++;
-  }
-  onResult(imported);
+  const records = parseIcal(text);
+  records.forEach(record => createRecord("schedule", record));
+  onResult(records.length);
 }
-
 /* ---------- JSON-LD 导入（schema.org Event/Payment） ---------- */
 export function importJsonLd(
   text: string,
@@ -131,19 +101,26 @@ export function importJsonLd(
   onResult: (imported: number) => void,
 ): void {
   let doc: { events?: { name?: string; startDate?: string; location?: { name?: string } }[]; payments?: { "@type"?: string; name?: string; amount?: { value?: string | number }; paymentDate?: string }[] };
-  try { doc = JSON.parse(text); } catch { onResult(0); return; }
+  try { doc = JSON.parse(text.replace(/^\uFEFF/, "")); } catch { throw Error("JSON 文件格式无效"); }
+  if (!doc || typeof doc !== "object" || (doc.events !== undefined && !Array.isArray(doc.events)) || (doc.payments !== undefined && !Array.isArray(doc.payments))) throw Error("JSON-LD 数据格式无效");
   let imported = 0;
   for (const e of doc.events || []) {
     if (!e.name) continue;
-    const [datePart, timePart] = (e.startDate || "").split("T");
-    createRecord("schedule", { 标题: e.name, 日期: datePart || todayStr(), 开始时间: (timePart || "").slice(0, 5), 结束时间: "", 全天: false, 地点: e.location?.name || "", 备注: "", remind: false });
+    const [datePart, timePart = ""] = (e.startDate || "").split("T");
+    let date = normalizeDate(datePart || todayStr()), time = timePart.slice(0, 5);
+    if (time && !validTime(time)) throw Error("日程时间无效");
+    if (timePart && /(?:Z|[+-]\d{2}:\d{2})$/.test(timePart)) {
+      const local = new Date(e.startDate!);
+      if (!Number.isFinite(local.getTime())) throw Error("日程时区或时间无效");
+      date = fmtDate(local); time = `${String(local.getHours()).padStart(2, "0")}:${String(local.getMinutes()).padStart(2, "0")}`;
+    }
+    createRecord("schedule", { 标题: e.name, 日期: date, 开始时间: time, 结束时间: "", 全天: !time, 地点: e.location?.name || "", 备注: "", remind: false });
     imported++;
   }
   for (const p of doc.payments || []) {
     const kind = p["@type"] === "ReceiveAction" ? "收入" : "支出";
-    const amt = Number(p.amount?.value) || 0;
-    if (!amt) continue;
-    createRecord("txn", { 类型: kind, 金额: amt, 分类: (p.name || "其他").slice(0, 10), 账户: "导入", 日期: (p.paymentDate || "").slice(0, 10) || todayStr(), 备注: p.name || "" });
+    const amt = finiteAmount(p.amount?.value);
+    createRecord("txn", { 类型: kind, 金额: amt, 分类: (p.name || "其他").slice(0, 10), 账户: "导入", 日期: normalizeDate((p.paymentDate || "").split("T")[0] || todayStr()), 备注: p.name || "" });
     imported++;
   }
   onResult(imported);

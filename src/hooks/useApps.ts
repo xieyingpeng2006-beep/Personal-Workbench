@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AppEntry, AppSortScope, loadApps, reorderApps, saveApps } from "../lib/apps";
+import { AppEntry, AppSortScope, DEFAULT_APPS, loadApps, reorderApps, saveApps } from "../lib/apps";
+import { newId } from "../lib/constants";
 
 export function useApps(showToast: (message: string) => void) {
   const [apps, setApps] = useState<AppEntry[]>(loadApps);
@@ -13,7 +14,7 @@ export function useApps(showToast: (message: string) => void) {
     setApps(next);
     return true;
   }, [showToast]);
-  const add = useCallback((app: Omit<AppEntry, "id">) => change((list) => [...list, { ...app, id: "app" + Date.now().toString(36) }]), [change]);
+  const add = useCallback((app: Omit<AppEntry, "id">) => change((list) => [...list, { ...app, id: newId() }]), [change]);
   const update = useCallback((app: AppEntry) => change((list) => list.map((item) => item.id === app.id
     ? { ...app, appOrder: item.category === app.category ? app.appOrder : undefined } : item)), [change]);
   const remove = useCallback((id: string) => change((list) => list.filter((item) => item.id !== id)), [change]);
@@ -31,7 +32,8 @@ export function useApps(showToast: (message: string) => void) {
     return next.map((app, order) => affected.has(app.category) ? { ...app, appOrder: order } : app);
   }), [change]);
   const launch = useCallback((app: AppEntry) => {
-    void invoke("launch_app", { target: app.target, localName: app.name }).catch((error) => showToast("启动失败：" + String(error)));
+    const builtin = DEFAULT_APPS.some(item => item.id === app.id && item.target === app.target && item.name === app.name);
+    void invoke("launch_app", { target: app.target, localName: builtin ? app.name : null }).catch((error) => showToast("启动失败：" + String(error)));
   }, [showToast]);
   return { apps, add, update, remove, toggleStar, move, reorder, resetOrder, launch };
 }

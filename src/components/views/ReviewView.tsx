@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AppState, todayStr, addDays, money } from "../../lib/types";
 import { Icon } from "../../lib/icons";
@@ -22,8 +22,23 @@ export function ReviewView(props: { state: AppState; showToast: (m: string) => v
   const [reports, setReports] = useState<Report[]>([]);
   const [generating, setGenerating] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
+  const deleting = useRef(new Set<string>());
+  const removedIds = useRef(new Set<string>());
+  const loadEpoch = useRef(0);
+  const [deleteIds, setDeleteIds] = useState<string[]>([]);
+  const remove = async (id: string) => {
+    if (deleting.current.has(id)) return;
+    deleting.current.add(id); setDeleteIds([...deleting.current]);
+    try { await deleteReport(id); removedIds.current.add(id); setReports(current => current.filter(report => report.id !== id)); }
+    catch (error) { showToast("删除失败：" + String(error)); }
+    finally { deleting.current.delete(id); setDeleteIds([...deleting.current]); }
+  };
 
-  const load = () => listReports().then(setReports).catch(() => {});
+  const load = async () => {
+    const epoch = ++loadEpoch.current;
+    try { const rows = await listReports(); if (epoch === loadEpoch.current) setReports(rows.filter(report => !removedIds.current.has(report.id))); }
+    catch (error) { if (epoch === loadEpoch.current) showToast("读取报告失败：" + String(error)); }
+  };
   useEffect(() => { load(); }, []);
 
   const generate = async (type: "week" | "month") => {
@@ -71,7 +86,7 @@ export function ReviewView(props: { state: AppState; showToast: (m: string) => v
                   <span>{new Date(r.created_at).toLocaleString("zh-CN")}</span>
                 </div>
               </div>
-              <button className="icon-btn danger" onClick={() => { deleteReport(r.id); load(); }}><Icon name="trash" size={18} /></button>
+              <button className="icon-btn danger" aria-label={`删除${r.title}`} disabled={deleteIds.includes(r.id)} onClick={() => void remove(r.id)}><Icon name="trash" size={18} /></button>
             </div>
           ))}
         </div>

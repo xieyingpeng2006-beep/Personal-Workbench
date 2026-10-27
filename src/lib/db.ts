@@ -164,8 +164,12 @@ export async function upsertTodo(e: TodoItem, writer: Writer = requireDb()): Pro
     [e.id, e.标题, e.优先级, e.截止日期, e.状态, e.备注, e.parent_id, e.focus ? 1 : 0, JSON.stringify(e.attachments ?? [])],
   );
 }
-export async function deleteTodo(id: string, writer: Writer = requireDb()): Promise<void> {
-  await writer.execute("DELETE FROM todo_item WHERE id = $1", [id]);
+export async function deleteTodo(id: string, writer?: Writer): Promise<void> {
+  const remove = async (target: Writer) => {
+    await target.execute("UPDATE todo_item SET parent_id='' WHERE parent_id=$1", [id]);
+    await target.execute("DELETE FROM todo_item WHERE id = $1", [id]);
+  };
+  if (writer) await remove(writer); else await transaction(remove);
 }
 
 /* ---------- 账户 CRUD ---------- */
@@ -240,9 +244,8 @@ export interface AgentAction {
   undone_at: number | null;
 }
 
-export async function recordAgentAction(a: AgentAction): Promise<void> {
-  if (!db) return;
-  await db.execute(
+export async function recordAgentAction(a: AgentAction, writer: Writer = requireDb()): Promise<void> {
+  await writer.execute(
     `INSERT INTO agent_action (id, tool, level, args_json, preview, undo_payload, status, created_at, executed_at, undone_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
     [a.id, a.tool, a.level, a.args_json, a.preview, a.undo_payload, a.status, a.created_at, a.executed_at, a.undone_at],
@@ -267,13 +270,13 @@ export async function listAgentActions(): Promise<AgentAction[]> {
 }
 
 export async function markActionUndone(id: string): Promise<void> {
-  if (!db) return;
+  const db = requireDb();
   await db.execute("UPDATE agent_action SET status='undone', undone_at=$2 WHERE id=$1", [id, Date.now()]);
 }
 
 /* ---------- LLM 用量账本 ---------- */
 export async function recordUsage(u: { token_in: number; token_out: number; latency_ms: number; ok: boolean }): Promise<void> {
-  if (!db) return;
+  const db = requireDb();
   await db.execute(
     `INSERT INTO llm_usage (id, model, profile, token_in, token_out, latency_ms, ok, created_at)
      VALUES ($1, 'deepseek-flash', 'fast', $2, $3, $4, $5, $6)`,
@@ -290,7 +293,7 @@ export async function getUsageStats(): Promise<{ calls: number; token_in: number
 
 /* ---------- 语义记忆 ---------- */
 export async function saveMemory(content: string): Promise<void> {
-  if (!db) return;
+  const db = requireDb();
   await db.execute("INSERT INTO memory (id, content, created_at) VALUES ($1,$2,$3)", ["m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), content, Date.now()]);
 }
 
@@ -310,7 +313,7 @@ export interface Report {
 }
 
 export async function saveReport(r: Omit<Report, "id">): Promise<void> {
-  if (!db) return;
+  const db = requireDb();
   await db.execute("INSERT INTO report (id, type, title, content, created_at) VALUES ($1,$2,$3,$4,$5)",
     ["r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), r.type, r.title, r.content, r.created_at]);
 }
@@ -322,6 +325,29 @@ export async function listReports(): Promise<Report[]> {
 }
 
 export async function deleteReport(id: string): Promise<void> {
-  if (!db) return;
+  const db = requireDb();
   await db.execute("DELETE FROM report WHERE id=$1", [id]);
+}
+
+/** Commit only changed rows and their audit metadata on the same SQL connection. */
+export async function commitStateChange(previous: AppState, next: AppState, action?: AgentAction, undoneId?: string): Promise<void> {
+  await transaction(async writer => {
+    for (const kind of ["schedule", "todo", "txn"] as const) {
+      const before = new Map(previous[kind].map(item => [item.id, item]));
+      const after = new Set(next[kind].map(item => item.id));
+      for (const item of previous[kind]) if (!after.has(item.id)) {
+        if (kind === "schedule") await deleteSchedule(item.id, writer);
+        else if (kind === "todo") await deleteTodo(item.id, writer);
+        else await deleteTxn(item.id, writer);
+      }
+      for (const item of next[kind]) if (JSON.stringify(before.get(item.id)) !== JSON.stringify(item)) {
+        if (kind === "schedule") await upsertSchedule(item as ScheduleEvent, writer);
+        else if (kind === "todo") await upsertTodo(item as TodoItem, writer);
+        else await upsertTxn(item as Txn, writer);
+      }
+    }
+    if (previous.settings !== next.settings) await writeSettings(next.settings, writer);
+    if (action) await recordAgentAction(action, writer);
+    if (undoneId) await writer.execute("UPDATE agent_action SET status='undone', undone_at=$2 WHERE id=$1", [undoneId, Date.now()]);
+  });
 }

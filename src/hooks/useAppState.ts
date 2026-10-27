@@ -5,8 +5,13 @@ import {
   RecordInput, AccountInput, todayStr, addDays,
 } from "../lib/types";
 import { LS_KEY, newId } from "../lib/constants";
+import { planAgentMutation } from "../lib/agentMutations";
+import { removeRecordState, restoreUndo } from "../lib/recordChanges";
+import { toolPreview, type UndoPayload } from "../lib/tools";
+import { decodeBackup, encodeBackup } from "../lib/backup";
+import { previewLegacyRepair } from "../lib/legacyRepair";
 import {
-  initDb, loadAllFromDb, bulkWrite, saveSettingsToDb, hasStoredState, appendRecords, clearAllDb,
+  initDb, loadAllFromDb, bulkWrite, saveSettingsToDb, hasStoredState, appendRecords, clearAllDb, commitStateChange,
   upsertSchedule, deleteSchedule, upsertTodo, deleteTodo, upsertTxn, deleteTxn, upsertAccount, deleteAccount,
 } from "../lib/db";
 
@@ -169,15 +174,36 @@ export function useAppState() {
     const removed = s[kind].find((x) => x.id === id);
     if (!removed) throw new Error("记录不存在");
     await persistDelete(kind, id);
-    commit({ ...s, [kind]: s[kind].filter((x) => x.id !== id) } as AppState);
+    const children = kind === "todo" ? s.todo.filter(item => item.parent_id === id).map(item => item.id) : [];
+    commit(removeRecordState(s, kind, id));
     showToast("已删除，可撤销", () => {
       void mutate(async () => {
-        await persistUpsert(kind, removed);
         const current = stateRef.current;
-        commit({ ...current, [kind]: [removed, ...current[kind]] } as AppState);
+        const next = restoreUndo(current, { kind, op: "restore", id, before: { ...removed }, children });
+        await commitStateChange(current, next);
+        commit(next);
       });
     });
   }), [commit, mutate, showToast]);
+
+  const runAgentAction = useCallback((name: string, args: Record<string, unknown>) => mutate(async () => {
+    const previous = stateRef.current;
+    const planned = planAgentMutation(previous, name, args);
+    if (!planned.undo_payload) return { result: planned.result, undo_payload: null };
+    const actionId = newId();
+    await commitStateChange(previous, planned.next, {
+      id: actionId, tool: name, level: "L2", args_json: JSON.stringify(args), preview: toolPreview(name, args),
+      undo_payload: JSON.stringify(planned.undo_payload), status: "executed", created_at: Date.now(), executed_at: Date.now(), undone_at: null,
+    });
+    commit(planned.next);
+    return { result: planned.result, undo_payload: planned.undo_payload, actionId };
+  }), [commit, mutate]);
+
+  const undoAgentAction = useCallback((payload: UndoPayload, actionId: string) => mutate(async () => {
+    const previous = stateRef.current, next = restoreUndo(previous, payload);
+    await commitStateChange(previous, next, undefined, actionId);
+    commit(next);
+  }), [commit, mutate]);
 
   const toggleTodo = useCallback((id: string) => mutate(async () => {
     const s = stateRef.current;
@@ -257,11 +283,27 @@ export function useAppState() {
     return task;
   }, [commit, mutate]);
 
+  const restoreBackup = useCallback((candidate: AppState) => mutate(async () => {
+    const next = decodeBackup(encodeBackup(candidate), stateRef.current).state;
+    await bulkWrite(next);
+    commit(next);
+    showToast("业务备份已恢复");
+  }), [commit, mutate, showToast]);
+
+  const repairLegacyData = useCallback((expected: AppState) => mutate(async () => {
+    if (stateRef.current !== expected) throw Error("数据已变化，请重新检查后再修复");
+    const preview = previewLegacyRepair(expected);
+    if (!preview.changes.length) return;
+    await commitStateChange(expected, preview.next);
+    commit(preview.next);
+    showToast(`已修复 ${preview.changes.length} 处旧数据格式`);
+  }), [commit, mutate, showToast]);
+
   return {
-    state, toast, setToast, showToast,
+    state, toast, setToast, showToast, repairLegacyData,
     createRecord, updateRecord, removeRecord,
     toggleTodo, setTodoStatus, moveEvent, toggleFocus,
     createAccount, updateAccount, removeAccount,
-    setBudget, toggleReduce, importRecords, clearData,
+    setBudget, toggleReduce, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup,
   };
 }

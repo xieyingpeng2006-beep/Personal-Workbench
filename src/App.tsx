@@ -1,10 +1,11 @@
 import { BackgroundSurface } from "./components/Backgrounds";
 import { memo, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { invoke } from "@tauri-apps/api/core";
+import { useTaskPlan } from "./hooks/useTaskPlan";
+import { useToday } from "./hooks/useToday";
 import { Icon } from "./lib/icons";
-import { todayStr, fmtCn } from "./lib/types";
-import { parseTasks, toggleLine, TaskPlan } from "./lib/taskplan";
+import { fmtCn } from "./lib/types";
+
 import { VIEW_TITLES } from "./lib/constants";
 import { getLockConfig } from "./lib/lock";
 import { useAppState } from "./hooks/useAppState";
@@ -50,7 +51,7 @@ export default function App() {
     createRecord, updateRecord, removeRecord,
     toggleTodo, setTodoStatus, moveEvent, toggleFocus,
     createAccount, updateAccount, removeAccount,
-    setBudget, toggleReduce, importRecords, clearData,
+    setBudget, toggleReduce, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup, repairLegacyData,
   } = useAppState();
   useSystemControls(showToast);
 
@@ -73,56 +74,8 @@ export default function App() {
     document.documentElement.setAttribute("data-theme", darkMode ? "dark" : "light");
     localStorage.setItem("wb_dark", darkMode ? "1" : "0");
   }, [darkMode]);
-  const [plan, setPlan] = useState<TaskPlan | null>(null);
-  const [planPath, setPlanPath] = useState<string>(state.settings.taskFile || "");
-  const [planNote, setPlanNote] = useState<string>("");
-  const loadPlan = useCallback(async (path: string) => {
-    try {
-      const content = await invoke<string>("read_file", { path });
-      const parsed = parseTasks(content);
-      setPlan({ path, lines: parsed.lines, tasks: parsed.tasks, groups: parsed.groups });
-      setPlanPath(path);
-      setPlanNote("");
-    } catch (e) {
-      setPlanNote(String(e));
-    }
-  }, []);
-
-  const reloadPlan = useCallback(() => { if (planPath) void loadPlan(planPath); }, [planPath, loadPlan]);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        let p = state.settings.taskFile;
-        if (!p) p = await invoke<string>("default_task_file");
-        if (p) await loadPlan(p);
-        else setPlanNote("未找到默认任务文件");
-      } catch (e) {
-        setPlanNote(String(e));
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const togglePlanTask = useCallback(
-    async (lineNo: number) => {
-      if (!plan) return;
-      const nextLines = toggleLine(plan.lines, lineNo);
-      if (!nextLines) return;
-      const content = nextLines.join("\n");
-      try {
-        await invoke<void>("write_file", { path: plan.path, content });
-        const parsed = parseTasks(content);
-        setPlan({ path: plan.path, lines: parsed.lines, tasks: parsed.tasks, groups: parsed.groups });
-        showToast("已更新任务进度");
-      } catch (e) {
-        showToast("保存失败：" + String(e));
-      }
-    },
-    [plan, showToast],
-  );
-
-  const today = todayStr();
+  const { plan, planPath, planNote, togglePlanTask, reloadPlan } = useTaskPlan(state.settings.taskFile, showToast);
+  const today = useToday();
 
   if (locked) return <LockScreen onUnlock={() => setLocked(false)} />;
 
@@ -171,17 +124,17 @@ export default function App() {
         {view === "review" && <ReviewView state={state} showToast={showToast} />}
 
         {view === "agent" && (
-          <AgentView renderDay={today} state={state} createRecord={createRecord} updateRecord={updateRecord} removeRecord={removeRecord} setBudget={setBudget} showToast={showToast} showPet />
+          <AgentView runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} showPet />
         )}
 
         {view === "settings" && (
-          <SettingsView state={state} setBudget={setBudget} toggleReduce={toggleReduce} showToast={showToast} importRecords={importRecords} clearData={clearData} darkMode={darkMode} setDarkMode={setDarkMode} />
+          <SettingsView repairLegacyData={repairLegacyData} restoreBackup={restoreBackup} state={state} setBudget={setBudget} toggleReduce={toggleReduce} showToast={showToast} importRecords={importRecords} clearData={clearData} darkMode={darkMode} setDarkMode={setDarkMode} />
         )}
       </main>
 
       {agentOpen && view !== "agent" && (
         <aside className="agent-drawer">
-          <AgentView renderDay={today} state={state} createRecord={createRecord} updateRecord={updateRecord} removeRecord={removeRecord} setBudget={setBudget} showToast={showToast} />
+          <AgentView runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} />
         </aside>
       )}
 

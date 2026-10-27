@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
-import { bulkWrite, clearAllDb, initDb } from "../src/lib/db";
+import { bulkWrite, clearAllDb, initDb, commitStateChange, deleteTodo } from "../src/lib/db";
 import type { AppState } from "../src/lib/types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -44,4 +44,25 @@ it("clears all business tables atomically and records intentional emptiness", as
   const args = vi.mocked(invoke).mock.calls[0][1] as { statements: { query: string }[] };
   expect(args.statements).toHaveLength(5);
   expect(args.statements[4].query).toContain("initialized");
+});
+
+it("business mutation and Agent audit share one transaction; undo shares its status write", async () => {
+  const next = { ...state, settings: { ...state.settings, budget: 500 } };
+  const action = { id: "action", tool: "set_budget", level: "L2", args_json: "{}", preview: "budget", undo_payload: "{}", status: "executed", created_at: 1, executed_at: 1, undone_at: null };
+  await commitStateChange(state, next, action);
+  expect(execute).not.toHaveBeenCalled(); expect(invoke).toHaveBeenCalledOnce();
+  const statements = (vi.mocked(invoke).mock.calls[0][1] as { statements: { query: string; values: unknown[] }[] }).statements;
+  expect(statements.some(s => s.values.includes("500"))).toBe(true);
+  expect(statements.some(s => s.query.includes("INSERT INTO agent_action"))).toBe(true);
+  vi.mocked(invoke).mockClear();
+  await commitStateChange(next, state, undefined, "action");
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(JSON.stringify(vi.mocked(invoke).mock.calls)).toContain("undone_at");
+});
+
+it("parent deletion promotes children on the same connection before deleting", async () => {
+  await deleteTodo("parent");
+  expect(invoke).toHaveBeenCalledOnce(); expect(execute).not.toHaveBeenCalled();
+  const statements = (vi.mocked(invoke).mock.calls[0][1] as { statements: { query: string; values: unknown[] }[] }).statements;
+  expect(statements.map(s => s.query)).toEqual(["UPDATE todo_item SET parent_id='' WHERE parent_id=$1", "DELETE FROM todo_item WHERE id = $1"]);
 });

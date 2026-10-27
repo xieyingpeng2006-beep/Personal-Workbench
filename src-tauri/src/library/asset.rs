@@ -224,6 +224,20 @@ pub async fn serve(
         None
     };
     let (start, count) = bounds.map_or((0, len), |(start, end)| (start, end - start + 1));
+    // WebView media uses Range. A full-body request must not allocate an entire
+    // multi-gigabyte track; preserve HTTP semantics by rejecting, never truncating 200.
+    const MAX_FULL_BODY: u64 = 32 * 1024 * 1024;
+    if request.method() != "HEAD" && count > MAX_FULL_BODY {
+        let mut response = empty(StatusCode::PAYLOAD_TOO_LARGE, origin);
+        response
+            .headers_mut()
+            .insert("Accept-Ranges", "bytes".parse().expect("static header"));
+        return response;
+    }
+    static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let Ok(_permit) = READS.acquire().await else {
+        return empty(StatusCode::SERVICE_UNAVAILABLE, origin);
+    };
     let mut response = Response::builder()
         .status(if bounds.is_some() {
             StatusCode::PARTIAL_CONTENT
@@ -284,6 +298,43 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn large_media_requires_ranges_and_head_never_reads_the_body() {
+        tauri::async_runtime::block_on(async {
+            let folder = Folder::new();
+            let path = folder.0.join("large.mp4");
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_len(64 * 1024 * 1024)
+                .unwrap();
+            let path = std::fs::canonicalize(path).unwrap();
+            let grants = AssetGrants::default();
+            grants.allow("main", "large", path.clone()).unwrap();
+            assert_eq!(
+                serve(request(&path, "GET", None), &grants, "main", "", |_| true)
+                    .await
+                    .status(),
+                413
+            );
+            let head = serve(request(&path, "HEAD", None), &grants, "main", "", |_| true).await;
+            assert_eq!(head.status(), 200);
+            assert!(head.body().is_empty());
+            assert_eq!(
+                head.headers()["Content-Length"],
+                (64 * 1024 * 1024).to_string()
+            );
+            let partial = serve(
+                request(&path, "GET", Some("bytes=0-")),
+                &grants,
+                "main",
+                "",
+                |_| true,
+            )
+            .await;
+            assert_eq!(partial.status(), 206);
+            assert_eq!(partial.body().len(), 1024 * 1024);
+        });
+    }
     #[test]
     fn background_slots_replace_revoke_and_remain_independent_of_music_grants() {
         tauri::async_runtime::block_on(async {

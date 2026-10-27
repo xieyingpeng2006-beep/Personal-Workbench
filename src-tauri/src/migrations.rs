@@ -311,6 +311,12 @@ DROP TABLE lx_source_versions;
 DROP TABLE lx_sources;
 "#;
 
+// Promote legacy orphan/self-linked tasks without deleting any user content.
+const MIGRATION_V18: &str = r#"
+UPDATE todo_item SET parent_id=''
+WHERE parent_id<>'' AND (parent_id=id OR parent_id NOT IN (SELECT id FROM todo_item));
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -409,6 +415,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             sql: MIGRATION_V17,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 18,
+            description: "repair_orphan_todo_relationships",
+            sql: MIGRATION_V18,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ]
 }
 
@@ -416,6 +428,23 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
 mod tests {
     use super::*;
     use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
+
+    #[test]
+    fn orphan_repair_preserves_content_and_valid_relationships() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            sqlx::raw_sql("INSERT INTO todo_item(id,title,parent_id,attachments) VALUES ('child','kept','old','[]'),('orphan','kept','missing','[1]'),('self','kept','self','[]');").execute(&pool).await.unwrap();
+            sqlx::raw_sql(MIGRATION_V18).execute(&pool).await.unwrap();
+            let rows: Vec<(String, String, String)> =
+                sqlx::query_as("SELECT id,parent_id,attachments FROM todo_item ORDER BY id")
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            assert!(rows.contains(&("child".into(), "old".into(), "[]".into())));
+            assert!(rows.contains(&("orphan".into(), "".into(), "[1]".into())));
+            assert!(rows.contains(&("self".into(), "".into(), "[]".into())));
+        });
+    }
 
     async fn version_eight() -> SqlitePool {
         let pool = SqlitePoolOptions::new()

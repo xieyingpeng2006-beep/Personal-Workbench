@@ -20,6 +20,8 @@ export function parseTasks(md: string): { lines: string[]; tasks: PlanTask[]; gr
   const tasks: PlanTask[] = [];
   let curSection = "";
   lines.forEach((line, i) => {
+    // Keep the raw CRLF in lines for compare-and-write, but parse visible text.
+    line = line.replace(/\r$/, "");
     const h = line.match(/^(#{1,6})\s+(.*)$/);
     if (h) {
       curSection = h[2].trim();

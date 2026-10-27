@@ -1,7 +1,8 @@
+import { encodeIcal } from "./ical";
 import type { AppState, ScheduleEvent, Txn } from "./types";
 
 function download(filename: string, content: string, mime: string): void {
-  const blob = new Blob(["\ufeff" + content], { type: mime }); // BOM 便于 Excel 识别 UTF-8
+  const blob = new Blob([(mime === "text/csv" ? "\ufeff" : "") + content], { type: mime }); // BOM 便于 Excel 识别 UTF-8
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = filename;
@@ -19,22 +20,8 @@ export function exportCsv(txns: Txn[], filename: string): void {
 }
 
 /* 日程 → iCal */
-function icalTime(d: string, t: string): string {
-  const [y, m, day] = d.split("-");
-  const [hh, mm] = (t || "00:00").split(":");
-  return `${y}${m}${day}T${hh}${mm}00`;
-}
 export function exportIcal(events: ScheduleEvent[], filename: string): void {
-  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//个人工作台//CN", "CALSCALE:GREGORIAN"];
-  for (const e of events) {
-    lines.push("BEGIN:VEVENT", `SUMMARY:${e.标题}`, `DTSTART:${icalTime(e.日期, e.开始时间)}`);
-    if (e.结束时间) lines.push(`DTEND:${icalTime(e.日期, e.结束时间)}`);
-    if (e.地点) lines.push(`LOCATION:${e.地点}`);
-    if (e.备注) lines.push(`DESCRIPTION:${e.备注}`);
-    lines.push("END:VEVENT");
-  }
-  lines.push("END:VCALENDAR");
-  download(filename, lines.join("\r\n"), "text/calendar");
+  download(filename, encodeIcal(events), "text/calendar");
 }
 
 /* 全量 → Markdown */
@@ -55,7 +42,7 @@ export function exportJsonLd(state: AppState, filename: string): void {
   const events = state.schedule.map((e) => ({
     "@type": "Event",
     name: e.标题,
-    startDate: `${e.日期}T${e.开始时间 || "00:00"}:00`,
+    startDate: e.全天 ? e.日期 : `${e.日期}T${e.开始时间 || "00:00"}:00`,
     endDate: e.结束时间 ? `${e.日期}T${e.结束时间}:00` : undefined,
     location: e.地点 ? { "@type": "Place", name: e.地点 } : undefined,
   }));

@@ -18,7 +18,6 @@ export class PlayerEngine {
   private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], qqmusic: [], local: [] };
   private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, qqmusic: -1, local: -1 };
   private playbackSource: SourceId = "netease";
-  private restoredQueue = false;
   get queue() { return this.queues[this.playbackSource]; }
   set queue(songs: Song[]) {
     if (!songs.length) { this.queues[this.playbackSource] = []; return; }
@@ -83,7 +82,7 @@ export class PlayerEngine {
     const session = takeQueueSession();
     if (session) {
       this.queues = session.queues; this.indexes = session.indexes;
-      this.playbackSource = session.source; this.restoredQueue = true;
+      this.playbackSource = session.source;
     }
     this.unsubscribeAccount = musicService.onAccountChanged(source => this.invalidateUrls(source));
     this.audio.volume = this.volume;
@@ -318,7 +317,6 @@ export class PlayerEngine {
 
   playSong(s: Song, restart = false): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    this.restoredQueue = false;
     const key = songKey(s);
     if (!restart && this.recovery && this.loadedKey === key) return this.recovery.task ?? Promise.resolve();
     if (this.loading && this.pending?.key === key) return this.pending.task;
@@ -380,8 +378,16 @@ export class PlayerEngine {
     if (this.disposed || !Object.keys(ids).length) return;
     const remap = (song: Song): Song => song.source === "local" && ids[song.id] ? { ...song, id: ids[song.id] } : song;
     this.queues.local = this.queues.local.map(remap);
+    const oldKey = this.activeSong ? songKey(this.activeSong) : null;
     if (this.activeSong) this.activeSong = remap(this.activeSong);
-    if (this.resolvedSong) this.resolvedSong = { ...this.resolvedSong, song: remap(this.resolvedSong.song) };
+    const nextKey = this.activeSong ? songKey(this.activeSong) : null;
+    if (this.pending?.key === oldKey && nextKey) this.pending.key = nextKey;
+    if (this.resolvedSong) this.resolvedSong = { ...this.resolvedSong, key: nextKey ?? this.resolvedSong.key, song: remap(this.resolvedSong.song) };
+    if (oldKey !== nextKey && this.loadedKey === oldKey && nextKey) {
+      this.loadedKey = nextKey;
+      this.unbindMedia?.();
+      this.bindMedia(nextKey);
+    }
     this.lyricRequests.cancel();
     this.emit();
   }
@@ -439,9 +445,12 @@ export class PlayerEngine {
       if (s.source !== "local" && this.mediaStop) { await this.mediaStop; if (!current()) return; }
       const { url, resolvedTrack, notice, release, suspend } = await musicService.resolvePlayback(fromSong(s), ctx);
       if (!current()) { release?.(); return; }
+      key = songKey(this.activeSong ?? s);
       this.releaseMedia = release;
       this.suspendMedia = suspend;
-      const display = this.withLocalMetadata(toSong(resolvedTrack));
+      const resolved = toSong(resolvedTrack);
+      if (resolved.source === "local" && this.activeSong?.source === "local") resolved.id = this.activeSong.id;
+      const display = this.withLocalMetadata(resolved);
       if (display.source === "local") display.pic = this.coverUrl;
       this.resolvedSong = { key, song: display };
       if (display.source !== "local") { this.coverUrl = display.pic; }
@@ -573,7 +582,8 @@ export class PlayerEngine {
     }
     if (this.loading) { this.cancelPending(); return; }
     if (!this.audio.src || !this.loadedKey) {
-      if (this.restoredQueue && this.song) { this.restoredQueue = false; void this.playAt(this.index); }
+      const selected = this.song ?? this.activeSong;
+      if (selected) void this.playSong(selected);
       return;
     }
     if (!this.audio.paused) {

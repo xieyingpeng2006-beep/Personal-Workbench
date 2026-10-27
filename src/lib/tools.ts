@@ -188,6 +188,7 @@ export interface UndoPayload {
   op: "create" | "update" | "restore";
   id: string;
   before?: Record<string, unknown>;
+  children?: string[];
 }
 
 // 生成人类可读的变更预览（用于确认卡片）

@@ -146,13 +146,15 @@ export function ScheduleView(props: {
   const addAnn = () => {
     if (!annName.trim() || !annDate) { showToast("请填写纪念日名称和日期"); return; }
     const list = [...anns, { id: "a" + Date.now().toString(36), name: annName.trim(), date: annDate.slice(5), remindDays: Math.max(0, annDays || 0) }];
-    setAnns(list); saveAnniversaries(list);
+    try { saveAnniversaries(list); } catch { showToast("纪念日保存失败，请检查存储空间后重试"); return; }
+    setAnns(list);
     setAnnName(""); setAnnDate("");
     showToast("纪念日已添加");
   };
   const delAnn = (id: string) => {
     const list = anns.filter((x) => x.id !== id);
-    setAnns(list); saveAnniversaries(list);
+    try { saveAnniversaries(list); } catch { showToast("纪念日删除失败，原数据已保留"); return; }
+    setAnns(list);
   };
 
   /* 单月格子（含周表头 + 前导/尾部空白） */

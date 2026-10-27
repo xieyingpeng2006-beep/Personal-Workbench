@@ -25,6 +25,17 @@ export interface AppEntry {
 
 const APPS_KEY = "wb_apps";
 
+function readAppArray(raw: string): AppEntry[] {
+  const value: unknown = JSON.parse(raw);
+  if (!Array.isArray(value)) throw Error("应用列表格式无效");
+  const ids = new Set<string>();
+  for (const app of value) {
+    if (!app || [app.id, app.name, app.category, app.target].some(field => typeof field !== "string" || !field.trim()) || ids.has(app.id)) throw Error("应用条目格式无效");
+    ids.add(app.id);
+  }
+  return value;
+}
+
 export const DEFAULT_APPS: AppEntry[] = [
   { id: "d1", name: "爱奇艺", category: "影视", target: "https://www.iqiyi.com" },
   { id: "d2", name: "优酷", category: "影视", target: "https://www.youku.com" },
@@ -43,18 +54,23 @@ export function loadApps(): AppEntry[] {
   try {
     const raw = localStorage.getItem(APPS_KEY);
     if (raw) {
-      const arr = JSON.parse(raw);
-      if (Array.isArray(arr) && arr.length) {
-        return arr.filter((a) => a && a.name && a.target).map((a) => ({ ...a, note: a.note || "", star: !!a.star, iconData: validAppIcon(a.iconData) ? a.iconData : undefined,
+      const arr = readAppArray(raw);
+      return arr.map((a) => ({ ...a, note: typeof a.note === "string" ? a.note : "", star: !!a.star, iconData: validAppIcon(a.iconData) ? a.iconData : undefined,
           autoIconData: validAppIcon(a.autoIconData) ? a.autoIconData : undefined, autoIconTarget: typeof a.autoIconTarget === "string" ? a.autoIconTarget : undefined }));
-      }
     }
   } catch { /* ignore */ }
   return [...DEFAULT_APPS];
 }
 
 export function saveApps(list: AppEntry[]): void {
-  localStorage.setItem(APPS_KEY, JSON.stringify(list));
+  const next = JSON.stringify(list);
+  readAppArray(next);
+  const previous = localStorage.getItem(APPS_KEY);
+  if (previous !== null) {
+    try { readAppArray(previous); }
+    catch { localStorage.setItem("wb_apps_recovery", previous); }
+  }
+  localStorage.setItem(APPS_KEY, next);
 }
 
 /** 分类列表（按首次出现顺序） */

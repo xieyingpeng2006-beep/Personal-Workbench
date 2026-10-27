@@ -9,6 +9,8 @@ import { importCsvBill, importIcs, importJsonLd } from "../../lib/import";
 import { Tag } from "../ui";
 import { LockSettings } from "../LockScreen";
 import { clearAndReload } from "../../lib/dataActions";
+import { decodeBackup, encodeBackup } from "../../lib/backup";
+import { previewLegacyRepair } from "../../lib/legacyRepair";
 
 type ImportedRecord = { kind: "schedule" | "todo" | "txn"; input: RecordInput };
 type ImportRecords = (records: ImportedRecord[]) => Promise<void>;
@@ -95,10 +97,18 @@ function DeepSeekSettings() {
   );
 }
 
-export function SettingsView(props: { state: AppState; setBudget: (v: number) => void; toggleReduce: () => void; showToast: (m: string) => void; importRecords: ImportRecords; clearData: () => Promise<void>; darkMode: boolean; setDarkMode: (v: boolean) => void }) {
+export function SettingsView(props: { state: AppState; setBudget: (v: number) => void; toggleReduce: () => void; showToast: (m: string) => void; importRecords: ImportRecords; clearData: () => Promise<void>; restoreBackup: (state: AppState) => Promise<void>; repairLegacyData: (expected: AppState) => Promise<void>; darkMode: boolean; setDarkMode: (v: boolean) => void }) {
   const { state, setBudget, toggleReduce, showToast, importRecords, clearData, darkMode, setDarkMode } = props;
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const [repair, setRepair] = useState<(ReturnType<typeof previewLegacyRepair> & { original: AppState }) | null>(null);
+  const applyRepair = async () => {
+    if (!repair || busyRef.current) return;
+    busyRef.current = true; setBusy(true);
+    try { await props.repairLegacyData(repair.original); setRepair(null); }
+    catch (error) { showToast("修复失败，原数据已保留：" + String(error)); }
+    finally { busyRef.current = false; setBusy(false); }
+  };
   const importFile = async (file: File, format: "csv" | "ics" | "jsonld") => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true);
@@ -115,14 +125,27 @@ export function SettingsView(props: { state: AppState; setBudget: (v: number) =>
     } finally { busyRef.current = false; setBusy(false); }
   };
   const exportJson = () => {
-    const data = { version: 1, exportedAt: new Date().toISOString(), schedule: state.schedule, todo: state.todo, txn: state.txn, settings: state.settings };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const blob = new Blob([encodeBackup(state)], { type: "application/json" });
+    if (blob.size > 32 * 1024 * 1024) { showToast("备份超过 32 MiB，请减少附件后重试"); return; }
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "个人工作台备份-" + todayStr() + ".json";
     a.click();
     URL.revokeObjectURL(a.href);
     showToast("已导出备份");
+  };
+  const restore = async (file: File) => {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true);
+    try {
+      if (file.size > 32 * 1024 * 1024) throw Error("备份超过 32 MiB，请拆分附件后重试");
+      const parsed = decodeBackup(await file.text(), state);
+      const next = parsed.state;
+      const summary = `日程 ${next.schedule.length} 条、待办 ${next.todo.length} 条、流水 ${next.txn.length} 条、账户 ${next.accounts.length} 个`;
+      if (!confirm(`恢复“${file.name}”？\n${summary}\n${parsed.warning}\n将覆盖这些业务数据、预算、减少透明设置与任务文件路径。音乐和登录凭证不受影响。`)) return;
+      await props.restoreBackup(next);
+    } catch (error) { showToast("恢复失败，原数据已保留：" + String(error)); }
+    finally { busyRef.current = false; setBusy(false); }
   };
   return (
     <>
@@ -131,13 +154,32 @@ export function SettingsView(props: { state: AppState; setBudget: (v: number) =>
         <div className="card-h"><h2><Icon name="gear" size={20} />数据与备份</h2></div>
         <div className="settings-list">
           <div className="setting-row">
-            <div><div className="t">导出 JSON 备份</div><div className="d">完整数据快照（可换机导入恢复）</div></div>
-            <button className="btn btn-ghost btn-sm" onClick={exportJson}><Icon name="download" size={16} />导出</button>
+            <div><div className="t">业务 JSON 备份</div><div className="d">日程、待办及附件、流水、账户与工作台设置；不含音乐、登录凭证、纪念日、应用列表和复盘报告</div></div>
+            <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={exportJson}><Icon name="download" size={16} />导出</button>
+              <button className="btn btn-soft btn-sm" disabled={busy} onClick={() => document.getElementById("backupImportFile")?.click()}>恢复备份</button>
+            </div>
+            <input id="backupImportFile" type="file" accept=".json" style={{ display: "none" }} onChange={event => { const file = event.target.files?.[0]; if (file) void restore(file); event.target.value = ""; }} />
           </div>
           <div className="setting-row">
             <div><div className="t">导出 CSV（记账流水）</div><div className="d">Excel / 表格软件可直接打开</div></div>
             <button className="btn btn-soft btn-sm" onClick={() => { exportCsv(state.txn, "记账流水-" + todayStr() + ".csv"); showToast("已导出 CSV"); }}>导出</button>
           </div>
+          <div className="setting-row">
+            <div><div className="t">检查旧导入数据</div><div className="d">预览日期格式和已导入流水的正负号修复；不能判断的内容保留供核对</div></div>
+            <button className="btn btn-soft btn-sm" disabled={busy} onClick={() => setRepair({ ...previewLegacyRepair(state), original: state })}>检查</button>
+          </div>
+          {repair && <div className="setting-row" style={{ display: "block" }}>
+            <p role="status">可修复 {repair.changes.length} 处，需核对 {repair.issues.length} 处。建议先导出业务备份。</p>
+            <div style={{ maxHeight: 240, overflowY: "auto" }}>
+              {repair.changes.map((text, i) => <div key={`fix-${i}`}>{text}</div>)}
+              {repair.issues.map((text, i) => <div key={`issue-${i}`}>{text}</div>)}
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+              <button className="btn btn-primary btn-sm" disabled={busy || !repair.changes.length} onClick={() => void applyRepair()}>应用以上修复</button>
+              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setRepair(null)}>关闭预览</button>
+            </div>
+          </div>}
           <div className="setting-row">
             <div><div className="t">导出 iCal（日程）</div><div className="d">可导入系统日历 / 手机日历</div></div>
             <button className="btn btn-soft btn-sm" onClick={() => { exportIcal(state.schedule, "日程-" + todayStr() + ".ics"); showToast("已导出 iCal"); }}>导出</button>
