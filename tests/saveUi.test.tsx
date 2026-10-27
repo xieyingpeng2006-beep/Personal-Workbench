@@ -5,7 +5,7 @@ import { SettingsView } from "../src/components/views/SettingsView";
 import type { AppState } from "../src/lib/types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(false) }));
-vi.mock("../src/lib/db", () => ({ getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }) }));
+vi.mock("../src/lib/db", () => ({ getUsageDashboard: vi.fn().mockResolvedValue({ total: { calls: 0, token_in: 0, token_out: 0 }, week: { calls: 0, token_in: 0, token_out: 0 }, month: { calls: 0, token_in: 0, token_out: 0 }, days: [] }), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }) }));
 vi.mock("../src/components/LockScreen", () => ({ LockSettings: () => null }));
 
 const state: AppState = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AppState, RecordInput, todayStr } from "../../lib/types";
 import { Icon } from "../../lib/icons";
-import { getUsageStats } from "../../lib/db";
+import { AgentUsage } from "../AgentUsage";
 import { exportCsv, exportIcal, exportMarkdown, exportJsonLd } from "../../lib/export";
 import { importCsvBill, importIcs, importJsonLd } from "../../lib/import";
 import { Tag } from "../ui";
@@ -35,23 +35,6 @@ async function handleImport(file: File, format: "csv" | "ics" | "jsonld", import
   }
 }
 
-function UsageStatsCard() {
-  const [stats, setStats] = useState({ calls: 0, token_in: 0, token_out: 0 });
-  useEffect(() => { getUsageStats().then(setStats).catch(() => {}); }, []);
-  const est = stats.token_in * 0.000001 + stats.token_out * 0.000002;
-  return (
-    <div>
-      <div className="stat-grid" style={{ gridTemplateColumns: "repeat(4,1fr)" }}>
-        <div className="stat"><div className="stat-label">调用次数</div><div className="stat-value">{stats.calls}</div></div>
-        <div className="stat"><div className="stat-label">输入 tokens</div><div className="stat-value">{stats.token_in.toLocaleString()}</div></div>
-        <div className="stat"><div className="stat-label">输出 tokens</div><div className="stat-value">{stats.token_out.toLocaleString()}</div></div>
-        <div className="stat"><div className="stat-label">估算费用</div><div className="stat-value">≈ ¥{est.toFixed(2)}</div></div>
-      </div>
-      <div className="d" style={{ fontSize: 12, color: "var(--text-3)", marginTop: 8 }}>估算仅供参考，实际以 DeepSeek 官网实时价格为准。</div>
-    </div>
-  );
-}
-
 function DeepSeekSettings() {
   const [key, setKey] = useState("");
   const [hasKey, setHasKey] = useState(false);
@@ -78,7 +61,7 @@ function DeepSeekSettings() {
       <div className="setting-row">
         <div>
           <div className="t">DeepSeek API Key <Tag cls={hasKey ? "tag-income" : "tag-soft"}>{hasKey ? "已配置" : "未配置"}</Tag></div>
-          <div className="d">Key 仅存于本机 Rust 侧，前端与日志不落 Key；模型 deepseek-flash</div>
+          <div className="d">Key 仅存于本机 Rust 侧，前端与日志不落 Key；模型与思考强度可在 Agent 中选择</div>
         </div>
         {hasKey ? (
           <div style={{ display: "flex", gap: 8 }}>
@@ -242,7 +225,7 @@ export function SettingsView(props: { state: AppState; setBudget: (v: number) =>
       </div>
       <div className="card">
         <div className="card-h"><h2><Icon name="wallet" size={20} />用量统计</h2></div>
-        <UsageStatsCard />
+        <AgentUsage revision={0} defaultOpen />
       </div>
       <div className="card">
         <div className="card-h"><h2><Icon name="gear" size={20} />关于</h2></div>

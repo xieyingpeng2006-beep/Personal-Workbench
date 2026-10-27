@@ -116,6 +116,7 @@ pub fn run() {
             deepseek::chat,
             launcher::launch_app,
             deepseek::chat_stream,
+            deepseek::deepseek_models,
             music::music_search,
             music::qqmusic_search_artists,
             music::qqmusic_get_artist_detail,

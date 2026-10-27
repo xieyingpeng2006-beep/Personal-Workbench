@@ -6,6 +6,92 @@ use tauri::{Emitter, Manager};
 const BASE_URL: &str = "https://api.deepseek.com";
 const MODEL: &str = "deepseek-flash";
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChatOptions {
+    model: String,
+    effort: String,
+}
+impl Default for ChatOptions {
+    fn default() -> Self {
+        Self {
+            model: MODEL.into(),
+            effort: "none".into(),
+        }
+    }
+}
+impl ChatOptions {
+    fn validate(&self) -> Result<(), String> {
+        if !self.model.starts_with("deepseek-")
+            || self.model.len() <= 9
+            || self.model.len() > 89
+            || !self
+                .model
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
+        {
+            return Err("无效的 DeepSeek 模型名称".into());
+        }
+        if !["none", "low", "high", "max"].contains(&self.effort.as_str()) {
+            return Err("不支持的思考强度".into());
+        }
+        Ok(())
+    }
+    fn body(&self, messages: Vec<serde_json::Value>) -> Result<serde_json::Value, String> {
+        self.validate()?;
+        // The official stable alias follows new Flash releases without pinning a dated model.
+        // Keep server output budgets: 8K without thinking, 64K/128K when thinking.
+        Ok(
+            serde_json::json!({ "model": self.model, "messages": messages,
+            "thinking": { "type": if self.effort == "none" { "disabled" } else { "enabled" } },
+            "reasoning_effort": self.effort }),
+        )
+    }
+}
+
+async fn record_usage(
+    app: &tauri::AppHandle,
+    options: &ChatOptions,
+    usage: Option<(i64, i64)>,
+    elapsed: std::time::Duration,
+) -> Option<String> {
+    let Some(usage) = usage else {
+        return Some("服务未返回本次用量，统计未包含本次消耗".into());
+    };
+    let result = async {
+        let pool = crate::persistence::database_pool(&app.state::<tauri_plugin_sql::DbInstances>()).await?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis() as i64;
+        sqlx::query("INSERT INTO llm_usage (id, model, profile, token_in, token_out, latency_ms, ok, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)")
+            .bind(uuid::Uuid::new_v4().to_string()).bind(&options.model).bind(&options.effort)
+            .bind(usage.0.max(0)).bind(usage.1.max(0)).bind(elapsed.as_millis() as i64).bind(now)
+            .execute(&pool).await.map_err(|e| e.to_string())?;
+        let _ = app.emit("llm-usage-updated", ());
+        Ok::<(), String>(())
+    }.await;
+    result
+        .err()
+        .map(|_| "本次回答已完成，但用量保存失败；统计未包含本次消耗".into())
+}
+
+#[tauri::command]
+pub async fn deepseek_models(app: tauri::AppHandle) -> Result<Vec<serde_json::Value>, String> {
+    let response = build_client()?
+        .get(format!("{BASE_URL}/models"))
+        .bearer_auth(read_key(&app)?)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|_| "模型目录连接失败")?;
+    if !response.status().is_success() {
+        return Err(format!("模型目录 HTTP {}", response.status().as_u16()));
+    }
+    let data: serde_json::Value = response.json().await.map_err(|_| "模型目录解析失败")?;
+    data["data"]
+        .as_array()
+        .cloned()
+        .ok_or_else(|| "模型目录格式无效".into())
+}
+
 #[derive(Deserialize)]
 pub struct ChatMessage {
     pub role: String,
@@ -23,6 +109,7 @@ pub struct ChatResponse {
     pub content: String,
     pub reasoning: String,
     pub usage: Usage,
+    pub usage_warning: Option<String>,
 }
 
 fn key_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -76,6 +163,7 @@ pub fn delete_api_key(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn test_connection(app: tauri::AppHandle) -> Result<String, String> {
+    let started = std::time::Instant::now();
     let key = read_key(&app)?;
     let resp = build_client()?
         .post(format!("{}/chat/completions", BASE_URL))
@@ -84,6 +172,7 @@ pub async fn test_connection(app: tauri::AppHandle) -> Result<String, String> {
             "model": MODEL,
             "messages": [{"role": "user", "content": "ping"}],
             "max_tokens": 8,
+            "thinking": {"type": "disabled"},
             "stream": false
         }))
         .send()
@@ -91,7 +180,10 @@ pub async fn test_connection(app: tauri::AppHandle) -> Result<String, String> {
         .map_err(|e| format!("网络错误: {}", e))?;
     let status = resp.status();
     if status.is_success() {
-        Ok("连接成功".to_string())
+        let data: serde_json::Value = resp.json().await.map_err(|_| "连接响应解析失败")?;
+        let usage = crate::sse::parse_usage(&data["usage"]);
+        let warning = record_usage(&app, &ChatOptions::default(), usage, started.elapsed()).await;
+        Ok(warning.map_or_else(|| "连接成功".to_string(), |w| format!("连接成功；{w}")))
     } else {
         let body = resp
             .text()
@@ -133,7 +225,10 @@ async fn get_balance_impl(app: tauri::AppHandle) -> Result<String, String> {
 pub async fn chat(
     app: tauri::AppHandle,
     messages: Vec<ChatMessage>,
+    options: Option<ChatOptions>,
 ) -> Result<ChatResponse, String> {
+    let started = std::time::Instant::now();
+    let options = options.unwrap_or_default();
     let key = read_key(&app)?;
     let msgs: Vec<serde_json::Value> = messages
         .iter()
@@ -142,12 +237,8 @@ pub async fn chat(
     let resp = build_client()?
         .post(format!("{}/chat/completions", BASE_URL))
         .header("Authorization", format!("Bearer {}", key))
-        .json(&serde_json::json!({
-            "model": MODEL,
-            "messages": msgs,
-            "stream": false,
-            "max_tokens": 2048
-        }))
+        .timeout(std::time::Duration::from_secs(600))
+        .json(&options.body(msgs)?)
         .send()
         .await
         .map_err(|e| format!("网络错误: {}", e))?;
@@ -170,9 +261,17 @@ pub async fn chat(
         .to_string();
     let token_in = data["usage"]["prompt_tokens"].as_i64().unwrap_or(0);
     let token_out = data["usage"]["completion_tokens"].as_i64().unwrap_or(0);
+    let usage_warning = record_usage(
+        &app,
+        &options,
+        crate::sse::parse_usage(&data["usage"]),
+        started.elapsed(),
+    )
+    .await;
     Ok(ChatResponse {
         content,
         reasoning,
+        usage_warning,
         usage: Usage {
             token_in,
             token_out,
@@ -188,12 +287,20 @@ pub async fn chat_stream(
     request_id: String,
     messages: Vec<serde_json::Value>,
     tools: Vec<serde_json::Value>,
+    options: Option<ChatOptions>,
 ) -> Result<(), String> {
     let result = requests
         .run(
             window.label(),
             Some(request_id.clone()),
-            stream(&app, &window, &request_id, messages, tools),
+            stream(
+                &app,
+                &window,
+                &request_id,
+                messages,
+                tools,
+                options.unwrap_or_default(),
+            ),
         )
         .await;
     if let Err(error) = &result {
@@ -209,12 +316,23 @@ async fn stream(
     request_id: &str,
     messages: Vec<serde_json::Value>,
     tools: Vec<serde_json::Value>,
+    options: ChatOptions,
 ) -> Result<(), String> {
+    let started = std::time::Instant::now();
     let key = read_key(app)?;
-    let mut response = build_client()?.post(format!("{BASE_URL}/chat/completions"))
+    let mut body = options.body(messages)?;
+    body["tools"] = tools.into();
+    body["tool_choice"] = "auto".into();
+    body["stream"] = true.into();
+    body["stream_options"] = serde_json::json!({ "include_usage": true });
+    let mut response = build_client()?
+        .post(format!("{BASE_URL}/chat/completions"))
         .bearer_auth(key)
-        .json(&serde_json::json!({ "model": MODEL, "messages": messages, "tools": tools, "tool_choice": "auto", "thinking": { "type": "disabled" }, "stream": true, "stream_options": { "include_usage": true }, "max_tokens": 2048 }))
-        .send().await.map_err(|e| format!("网络错误: {e}"))?;
+        .timeout(std::time::Duration::from_secs(600))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("网络错误: {e}"))?;
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
     }
@@ -246,7 +364,14 @@ async fn stream(
             return Err("流式响应提前结束，未收到完成标记".into());
         }
     }
-    window.emit("agent-done", serde_json::json!({ "requestId": request_id, "content": completion.content, "tool_calls": completion.tools.into_values().collect::<Vec<_>>(), "usage": { "token_in": completion.usage.0, "token_out": completion.usage.1 } }))
+    let usage_warning = record_usage(
+        app,
+        &options,
+        completion.usage_received.then_some(completion.usage),
+        started.elapsed(),
+    )
+    .await;
+    window.emit("agent-done", serde_json::json!({ "requestId": request_id, "content": completion.content, "reasoning_content": completion.reasoning, "finish_reason": completion.finish_reason, "model": options.model, "effort": options.effort, "usage_warning": usage_warning, "tool_calls": completion.tools.into_values().collect::<Vec<_>>(), "usage": { "token_in": completion.usage.0, "token_out": completion.usage.1 } }))
         .map_err(|e| format!("发送完成事件失败: {e}"))
 }
 
@@ -260,4 +385,54 @@ pub async fn get_balance(
     requests
         .run(window.label(), request_id, get_balance_impl(app))
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn automatic_flash_uses_stable_alias_and_explicit_non_thinking() {
+        let body = ChatOptions::default().body(vec![]).unwrap();
+        assert_eq!(body["model"], "deepseek-flash");
+        assert_eq!(body["thinking"]["type"], "disabled");
+        assert_eq!(body["reasoning_effort"], "none");
+        assert!(body.get("max_tokens").is_none());
+    }
+    #[test]
+    fn selected_model_and_all_official_efforts_reach_the_wire() {
+        for effort in ["low", "high", "max"] {
+            let messages = vec![
+                serde_json::json!({"role":"assistant", "reasoning_content":"context", "content":"", "tool_calls":[]}),
+            ];
+            let body = ChatOptions {
+                model: "deepseek-v4-pro".into(),
+                effort: effort.into(),
+            }
+            .body(messages)
+            .unwrap();
+            assert_eq!(body["model"], "deepseek-v4-pro");
+            assert_eq!(body["thinking"]["type"], "enabled");
+            assert_eq!(body["reasoning_effort"], effort);
+            assert_eq!(body["messages"][0]["reasoning_content"], "context");
+        }
+    }
+    #[test]
+    fn rejects_invalid_options_instead_of_silently_changing_models() {
+        assert!(ChatOptions {
+            model: "https://other/model".into(),
+            effort: "none".into()
+        }
+        .body(vec![])
+        .is_err());
+        assert!(ChatOptions {
+            model: MODEL.into(),
+            effort: "medium".into()
+        }
+        .body(vec![])
+        .is_err());
+        assert!(serde_json::from_value::<ChatOptions>(
+            serde_json::json!({"model":MODEL,"endpoint":"other"})
+        )
+        .is_err());
+    }
 }

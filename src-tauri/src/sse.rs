@@ -52,8 +52,11 @@ impl Decoder {
 #[derive(Default)]
 pub struct Completion {
     pub content: String,
+    pub reasoning: String,
+    pub finish_reason: Option<String>,
     pub tools: std::collections::BTreeMap<i64, serde_json::Value>,
     pub usage: (i64, i64),
+    pub usage_received: bool,
     pub done: bool,
 }
 impl Completion {
@@ -70,13 +73,20 @@ impl Completion {
         if json.get("error").is_some() {
             return Err("服务端返回流式错误".into());
         }
-        if let Some(usage) = json.get("usage") {
-            self.usage = (
-                usage["prompt_tokens"].as_i64().unwrap_or(0),
-                usage["completion_tokens"].as_i64().unwrap_or(0),
-            );
+        if let Some(usage) = parse_usage(&json["usage"]) {
+            self.usage = usage;
+            self.usage_received = true;
         }
         let delta = &json["choices"][0]["delta"];
+        if let Some(reason) = json["choices"][0]["finish_reason"].as_str() {
+            self.finish_reason = Some(reason.into());
+        }
+        if let Some(reasoning) = delta["reasoning_content"].as_str() {
+            self.reasoning.push_str(reasoning);
+            if self.reasoning.len() > 8 * 1024 * 1024 {
+                return Err("思考响应超出安全长度".into());
+            }
+        }
         if let Some(calls) = delta["tool_calls"].as_array() {
             for call in calls {
                 let index = call["index"]
@@ -103,9 +113,36 @@ impl Completion {
     }
 }
 
+pub fn parse_usage(value: &serde_json::Value) -> Option<(i64, i64)> {
+    Some((
+        value["prompt_tokens"].as_i64().filter(|v| *v >= 0)?,
+        value["completion_tokens"].as_i64().filter(|v| *v >= 0)?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn thinking_context_and_usage_survive_null_usage_chunks() {
+        let mut completion = Completion::default();
+        completion
+            .accept(r#"{"choices":[{"delta":{"reasoning_content":"first"}}]}"#)
+            .unwrap();
+        completion.accept(r#"{"choices":[{"delta":{"reasoning_content":" second","content":"answer"},"finish_reason":"length"}],"usage":{"prompt_tokens":7,"completion_tokens":11}}"#).unwrap();
+        completion.accept(r#"{"choices":[],"usage":null}"#).unwrap();
+        completion.accept("[DONE]").unwrap();
+        assert_eq!(completion.reasoning, "first second");
+        assert_eq!(completion.content, "answer");
+        assert_eq!(completion.usage, (7, 11));
+        assert!(completion.usage_received);
+        assert_eq!(completion.finish_reason.as_deref(), Some("length"));
+        assert_eq!(
+            parse_usage(&serde_json::json!({"prompt_tokens":-1,"completion_tokens":9})),
+            None
+        );
+        assert_eq!(parse_usage(&serde_json::json!({"prompt_tokens":1})), None);
+    }
     #[test]
     fn decodes_chinese_split_at_every_byte_and_crlf_multiline_events() {
         let stream = ": ping\r\ndata: {\r\ndata: \"text\":\"鲸鱼\"}\r\n\r\ndata: [DONE]";

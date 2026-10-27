@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
+import { fillUsageDays, usageWindow, type UsageDashboard, type UsageDay, type UsageTotal } from "./agentUsage";
 import type { ScheduleEvent, TodoItem, Txn, Account, Settings, AppState, AttachmentMeta } from "./types";
 
 let db: Database | null = null;
@@ -275,20 +276,25 @@ export async function markActionUndone(id: string): Promise<void> {
 }
 
 /* ---------- LLM 用量账本 ---------- */
-export async function recordUsage(u: { token_in: number; token_out: number; latency_ms: number; ok: boolean }): Promise<void> {
-  const db = requireDb();
-  await db.execute(
-    `INSERT INTO llm_usage (id, model, profile, token_in, token_out, latency_ms, ok, created_at)
-     VALUES ($1, 'deepseek-flash', 'fast', $2, $3, $4, $5, $6)`,
-    ["u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), u.token_in, u.token_out, u.latency_ms, u.ok ? 1 : 0, Date.now()],
-  );
-}
-
-export async function getUsageStats(): Promise<{ calls: number; token_in: number; token_out: number }> {
-  if (!db) return { calls: 0, token_in: 0, token_out: 0 };
-  const rows = await db.select<Row[]>("SELECT COUNT(*) AS cnt, COALESCE(SUM(token_in),0) AS tin, COALESCE(SUM(token_out),0) AS tout FROM llm_usage");
-  const r = rows[0];
-  return { calls: Number(r?.cnt ?? 0), token_in: Number(r?.tin ?? 0), token_out: Number(r?.tout ?? 0) };
+/** One snapshot for the totals; the chart reads only 30 local calendar days. */
+export async function getUsageDashboard(now = new Date()): Promise<UsageDashboard> {
+  const database = requireDb();
+  const window = usageWindow(now);
+  const rows = await database.select<Row[]>(`SELECT COUNT(*) AS calls, COALESCE(SUM(token_in),0) AS token_in, COALESCE(SUM(token_out),0) AS token_out,
+    COALESCE(SUM(CASE WHEN created_at >= $1 AND created_at < $3 THEN token_in ELSE 0 END),0) AS week_in,
+    COALESCE(SUM(CASE WHEN created_at >= $1 AND created_at < $3 THEN token_out ELSE 0 END),0) AS week_out,
+    COALESCE(SUM(CASE WHEN created_at >= $1 AND created_at < $3 THEN 1 ELSE 0 END),0) AS week_calls,
+    COALESCE(SUM(CASE WHEN created_at >= $2 AND created_at < $3 THEN token_in ELSE 0 END),0) AS month_in,
+    COALESCE(SUM(CASE WHEN created_at >= $2 AND created_at < $3 THEN token_out ELSE 0 END),0) AS month_out,
+    COALESCE(SUM(CASE WHEN created_at >= $2 AND created_at < $3 THEN 1 ELSE 0 END),0) AS month_calls
+    FROM llm_usage WHERE created_at < $3`, [window.weekStart, window.monthStart, window.end]);
+  const r = rows[0] ?? {};
+  const total: UsageTotal = { calls: Number(r.calls ?? 0), token_in: Number(r.token_in ?? 0), token_out: Number(r.token_out ?? 0) };
+  const days = await database.select<UsageDay[]>(`SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', 'localtime') AS day,
+    COUNT(*) AS calls, SUM(token_in) AS token_in, SUM(token_out) AS token_out FROM llm_usage
+    WHERE created_at >= $1 AND created_at < $2 GROUP BY day ORDER BY day`, [window.monthStart, window.end]);
+  return { total, week: { calls: Number(r.week_calls ?? 0), token_in: Number(r.week_in ?? 0), token_out: Number(r.week_out ?? 0) },
+    month: { calls: Number(r.month_calls ?? 0), token_in: Number(r.month_in ?? 0), token_out: Number(r.month_out ?? 0) }, days: fillUsageDays(days, window.today) };
 }
 
 /* ---------- 语义记忆 ---------- */

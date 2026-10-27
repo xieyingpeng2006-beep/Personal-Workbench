@@ -7,7 +7,10 @@ import { AppState, todayStr, addDays, monthStr, fmtCn, money, RecordInput } from
 import { Icon } from "../../lib/icons";
 import type { ToolExecution } from "../../lib/agentMutations";
 import { executeAgentQuery } from "../../lib/agentQueries";
-import { listAgentActions, AgentAction, recordUsage, getUsageStats, listMemory } from "../../lib/db";
+import { listAgentActions, AgentAction, listMemory } from "../../lib/db";
+import { EFFORT_LABELS, supportsOptions, type AgentOptions, type ThinkingEffort } from "../../lib/agentModels";
+import { useAgentModels } from "../../hooks/useAgentModels";
+import { AgentUsage } from "../AgentUsage";
 import { TOOL_DEFS, L2_TOOLS, toolPreview, UndoPayload } from "../../lib/tools";
 import { Tag } from "../ui";
 import { PetOverlay, PetMenuPanel, petAnim, WHISPERS, ActionItem } from "../PetOverlay";
@@ -63,7 +66,11 @@ export function AgentView(props: {
   const [pending, setPending] = useState<{ previews: string[]; toolCalls: ToolCallRaw[] } | null>(null);
   const [audit, setAudit] = useState<AgentAction[]>([]);
   const [showAudit, setShowAudit] = useState(false);
-  const [usage, setUsage] = useState({ calls: 0, token_in: 0, token_out: 0 });
+  const [usageRevision, setUsageRevision] = useState(0);
+  const modelSettings = useAgentModels(hasKey, showToast);
+  const { options, models } = modelSettings;
+  const selectedModel = models.find(model => model.id === options.model);
+  const turnOptions = useRef<AgentOptions>(options);
   const [streamingText, setStreamingText] = useState("");
   const historyRef = useRef<Record<string, unknown>[]>([]);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -140,7 +147,7 @@ export function AgentView(props: {
     const ta = inputRef.current;
     if (!ta) return;
     ta.style.height = "auto";
-    ta.style.height = Math.min(ta.scrollHeight, 140) + "px";
+    ta.style.height = (input ? Math.min(ta.scrollHeight, 140) : 44) + "px";
   }, [input]);
 
   useEffect(() => {
@@ -218,13 +225,18 @@ export function AgentView(props: {
   };
 
   const loadAudit = async () => { try { setAudit(await listAgentActions()); } catch { /* ignore */ } };
-  const loadUsage = async () => { try { setUsage(await getUsageStats()); } catch { /* ignore */ } };
 
   const handleDone = async (result: ToolDoneResp, current: () => boolean) => {
     if (!current()) return;
-    void recordUsage({ token_in: result.usage?.token_in || 0, token_out: result.usage?.token_out || 0, latency_ms: 0, ok: true }).then(() => { if (mountedRef.current) void loadUsage(); }).catch((error) => console.error("记录用量失败", error));
+    setUsageRevision(v => v + 1);
+    if (result.usage_warning) showToast(result.usage_warning);
+    if (result.finish_reason === "length") {
+      historyRef.current = [];
+      setChat(messages => [...messages, { role: "assistant", content: `${result.content || "本次思考未生成完整回答。"}\n\n已达到单次输出上限，请缩小问题范围后重试；未执行本次未完成的工具调用。` }]);
+      setStreamingText(""); setLoading(false); return;
+    }
     if (result.tool_calls && result.tool_calls.length) {
-      historyRef.current.push({ role: "assistant", content: result.content || null, tool_calls: result.tool_calls });
+      historyRef.current.push({ role: "assistant", content: result.content || null, reasoning_content: result.reasoning_content ?? "", tool_calls: result.tool_calls });
       const l0 = result.tool_calls.filter((tc) => !L2_TOOLS.has(tc.function.name));
       const l2 = result.tool_calls.filter((tc) => L2_TOOLS.has(tc.function.name));
       for (const tc of l0) {
@@ -244,7 +256,7 @@ export function AgentView(props: {
       runStream();
     } else {
       const text = result.content || "";
-      historyRef.current.push({ role: "assistant", content: text });
+      historyRef.current.push({ role: "assistant", content: text, reasoning_content: result.reasoning_content ?? "" });
       setChat((m) => [...m, { role: "assistant", content: text }]);
       setStreamingText("");
       setLoading(false);
@@ -261,7 +273,7 @@ export function AgentView(props: {
       delta: (text) => setStreamingText((value) => value + text),
       done: (result, current) => handleDoneRef.current(result, current),
       error: (error) => {
-        void recordUsage({ token_in: 0, token_out: 0, latency_ms: 0, ok: false }).then(() => { if (mountedRef.current) void loadUsage(); }).catch((e) => console.error("记录用量失败", e));
+        setUsageRevision(v => v + 1);
         const msg = "请求失败：" + String(error);
         // Failed/cancelled generations must not leave unmatched tool_calls in history.
         historyRef.current = [];
@@ -271,7 +283,7 @@ export function AgentView(props: {
         setLoading(false);
         firePet("error");
       },
-    });
+    }, turnOptions.current);
   };
 
   const stopStream = () => {
@@ -345,9 +357,18 @@ export function AgentView(props: {
     setListening(true);
   };
 
+  const prepareTurn = () => {
+    if (!supportsOptions(selectedModel, options)) { showToast("当前模型或思考强度暂不可用，请重新选择或刷新模型目录"); return false; }
+    const hasImages = attachments.some(a => a.kind === "image") || historyRef.current.some(m => Array.isArray(m.content) && m.content.some(p => p.type === "image_url"));
+    if (hasImages && !selectedModel?.input_modalities.includes("image")) { showToast("当前会话包含图片，请选择支持图片的 Flash 模型"); return false; }
+    turnOptions.current = { ...options };
+    return true;
+  };
+
   const send = async () => {
     const q = input.trim();
     if ((!q && attachments.length === 0) || loading || pending) return;
+    if (hasKey && !prepareTurn()) return;
     let textPart = q;
     for (const a of attachments.filter((x) => x.kind === "text" && x.text)) {
       textPart += `\n\n[附件：${a.name}]\n${a.text}`;
@@ -440,7 +461,7 @@ export function AgentView(props: {
   };
 
   useEffect(() => {
-    loadAudit(); loadUsage();
+    loadAudit();
     listMemory().then((ms) => { memoriesRef.current = ms.map((m) => m.content); }).catch(() => {});
   }, []);
 
@@ -457,6 +478,7 @@ export function AgentView(props: {
 
   const genWeekly = async () => {
     if (loading || pending) return;
+    if (hasKey && !prepareTurn()) return;
     const today = todayStr();
     const weekStart = addDays(today, -6);
     const evs = state.schedule.filter((e) => e.日期 >= weekStart && e.日期 <= today);
@@ -487,11 +509,22 @@ export function AgentView(props: {
         <h2><Icon name="chat" size={20} />Agent</h2>
         <div className="agent-head-tools">
           <span className={"tag " + (hasKey ? "tag-income" : "tag-soft")}>{hasKey ? "已连接" : "规则模式"}</span>
-          {usage.calls > 0 && <span className="agent-usage">{usage.calls}次·{(usage.token_in + usage.token_out).toLocaleString()}t</span>}
           <button className="btn btn-sm btn-ghost" onClick={genWeekly}>周报</button>
           <button className="btn btn-sm btn-soft" onClick={() => { setShowAudit((v) => !v); if (!showAudit) loadAudit(); }}>历史{audit.length > 0 ? ` ${audit.length}` : ""}</button>
         </div>
       </div>
+      <div className="agent-model-controls">
+        <label>模型<select className="input" aria-label="Agent 模型" value={options.model} disabled={loading || !!pending} onChange={e => modelSettings.choose({ ...options, model: e.target.value })}>
+          {!selectedModel && <option value={options.model}>{options.model}（暂不可用）</option>}
+          {models.map(model => <option key={model.id} value={model.id}>{model.id === "deepseek-flash" ? "Flash · 自动更新" : model.name}</option>)}
+        </select></label>
+        <label>思考强度<select className="input" aria-label="思考强度" value={options.effort} disabled={loading || !!pending} onChange={e => modelSettings.choose({ ...options, effort: e.target.value as ThinkingEffort })}>
+          {(Object.entries(EFFORT_LABELS) as [ThinkingEffort, string][]).map(([value, label]) => <option value={value} key={value} disabled={value !== "none" && !selectedModel?.effort.supported_levels.includes(value)}>{label}</option>)}
+        </select></label>
+        <button className="btn btn-sm btn-ghost" disabled={!hasKey || modelSettings.refreshing || loading || !!pending} onClick={() => void modelSettings.refresh()} title="刷新官方模型目录">{modelSettings.refreshing ? "刷新中" : "刷新"}</button>
+        <p className="agent-model-note">{modelSettings.error || (options.model === "deepseek-flash" ? "Flash 随官方自动升级 · 更高思考强度可能增加耗时与用量" : `${selectedModel?.name ?? options.model} · 更高思考强度可能增加耗时与用量`)}</p>
+      </div>
+      <AgentUsage revision={usageRevision} />
       {showAudit && (
         <div className="audit-panel">
           {audit.length === 0 ? (

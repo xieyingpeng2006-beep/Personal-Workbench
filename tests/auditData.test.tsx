@@ -20,7 +20,7 @@ vi.mock("../src/lib/db", () => ({
   saveSettingsToDb: vi.fn(), appendRecords: vi.fn(), clearAllDb: vi.fn(),
   upsertSchedule: vi.fn(), deleteSchedule: vi.fn(), upsertTodo: vi.fn(), deleteTodo: vi.fn(),
   upsertTxn: vi.fn(), deleteTxn: vi.fn(), upsertAccount: vi.fn(), deleteAccount: vi.fn(),
-  getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }),
+  getUsageDashboard: vi.fn().mockResolvedValue({ total: { calls: 0, token_in: 0, token_out: 0 }, week: { calls: 0, token_in: 0, token_out: 0 }, month: { calls: 0, token_in: 0, token_out: 0 }, days: [] }), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }),
   listReports: vi.fn(), saveReport: vi.fn(), deleteReport: vi.fn(),
 }));
 const state: AppState = {

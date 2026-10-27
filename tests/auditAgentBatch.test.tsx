@@ -10,7 +10,7 @@ vi.mock("../src/lib/agentStream", () => ({ AgentStream: class {
 } }));
 vi.mock("../src/lib/db", () => ({
   listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]),
-  getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }), recordUsage: vi.fn().mockResolvedValue(undefined),
+  getUsageDashboard: vi.fn().mockResolvedValue({ total: { calls: 0, token_in: 0, token_out: 0 }, week: { calls: 0, token_in: 0, token_out: 0 }, month: { calls: 0, token_in: 0, token_out: 0 }, days: [] }), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }), recordUsage: vi.fn().mockResolvedValue(undefined),
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 it("a partial Agent batch stops, reports committed operations, and completes tool history without retrying", async () => {

@@ -575,6 +575,35 @@ body.reduce-transparency .confirm-card{background:#fff8e6}
 .agent-head{flex-wrap:nowrap;gap:8px}
 .agent-head-tools{display:flex;align-items:center;gap:6px;flex:none}
 .agent-usage{font-size:11px;color:var(--text-3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.agent-model-controls{display:flex;align-items:end;flex-wrap:wrap;gap:8px;padding:10px 0;flex:none}
+.agent-model-controls label{display:flex;flex-direction:column;gap:4px;flex:1;min-width:95px;font-size:11px;color:var(--text-2)}
+.agent-model-controls select{width:100%;min-width:0;font-size:12px;padding:7px 9px;height:34px}
+.agent-model-note{flex-basis:100%;margin:0;font-size:11px;line-height:1.5;color:var(--text-2)}
+.agent-drawer .agent-model-controls{padding:10px 16px}
+.agent-usage-panel{flex:none;border-block:1px solid var(--line-soft);font-variant-numeric:tabular-nums}
+.agent-usage-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:9px 0;font-size:12px;color:var(--text-2)}
+.agent-usage-detail{padding-bottom:10px;max-height:340px;overflow-y:auto}
+.agent-drawer .agent-usage-panel{padding-inline:16px}
+.agent-usage-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:2px 0 10px}
+.agent-usage-total{display:flex;flex-direction:column;gap:4px;padding:9px 8px;border:1px solid var(--line-soft);border-radius:6px;background:var(--surface-2,var(--accent-soft));min-width:0}
+.agent-usage-total>span,.agent-usage-total>small{font-size:10px;color:var(--text-2)}
+.agent-usage-total>strong{font-size:clamp(12px,1.2vw,17px);color:var(--text);overflow-wrap:anywhere}
+.agent-usage-chart-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:10px;color:var(--text-2)}
+.agent-usage-chart-head i{display:inline-block;width:7px;height:7px;margin:0 3px 0 5px}
+.agent-usage-ranges{display:flex;gap:3px}
+.agent-usage-ranges button{border-radius:5px;padding:4px 8px;color:var(--text-2);font-size:11px}
+.agent-usage-ranges button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent);font-weight:700}
+.agent-usage-chart{display:grid;gap:3px;min-width:0}
+.agent-usage-column{min-width:0;outline-offset:2px}
+.agent-usage-column:focus-visible{outline:2px solid var(--accent)}
+.agent-usage-bars{height:84px;display:flex;flex-direction:column;justify-content:end;border-bottom:1px solid var(--line);background:linear-gradient(to top,transparent 49%,var(--line-soft) 50%,transparent 51%)}
+.agent-usage-bars>span{display:block;width:100%;transition:height .18s ease}
+.usage-input{background:#397fb0}.usage-output{background:#25a897}
+[data-theme="dark"] .usage-input{background:#75b6e3}[data-theme="dark"] .usage-output{background:#68d6c5}
+.agent-usage-column>small{display:block;text-align:center;font-size:8px;color:var(--text-2);margin-top:4px}
+.agent-usage-note,.agent-usage-empty{font-size:10px;line-height:1.5;color:var(--text-2);margin:8px 0 0}
+.agent-usage-error{font-size:11px;color:var(--text-2);padding-bottom:5px}
+@media(prefers-reduced-motion:reduce){.agent-usage-bars>span{transition:none}}
 .chat-input{resize:none;overflow-y:auto;min-height:44px;max-height:140px;padding:11px 14px;line-height:1.5;font-family:inherit}
 
 /* ===== Agent 欢迎态（Word2 · 截图2样式；Word5 · 立绘+气泡） ===== */
@@ -619,6 +648,14 @@ body.reduce-transparency .confirm-card{background:#fff8e6}
 .agent-drawer .agent-chat .card-h{padding:14px 16px;margin-bottom:0;border-bottom:1px solid var(--line-soft);flex:none}
 .agent-drawer .chat-list{max-height:none;flex:1;padding:14px 16px}
 .agent-drawer .chat-input-row{padding:12px 16px;margin-top:0;border-top:1px solid var(--line-soft);flex:none}
+.agent-drawer .chat-input-row{display:grid;grid-template-columns:32px 32px 32px 1fr auto;gap:6px;align-items:center}
+.agent-drawer .chat-input-row .chat-input{grid-column:1/-1;grid-row:1;min-width:0;width:100%;font-size:12px}
+.agent-drawer .chat-input-row .agent-avatar{grid-column:1;grid-row:2;width:32px;height:32px}
+.agent-drawer .chat-input-row>.icon-btn{grid-row:2;width:32px;height:32px;padding:6px}
+.agent-drawer .chat-input-row>.icon-btn:nth-of-type(1){grid-column:2}
+.agent-drawer .chat-input-row>.icon-btn:nth-of-type(2){grid-column:3}
+.agent-drawer .chat-input-row>button:last-child{grid-column:5;grid-row:2;padding:7px 12px;font-size:12px}
+.agent-drawer .agent-usage-detail{max-height:min(280px,35vh)}
 .agent-drawer .attach-chips{padding:0 16px}
 .agent-drawer .audit-panel{padding:10px 16px}
 @media(max-width:1024px){

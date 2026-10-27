@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { loadAgentOptions } from "../../lib/agentModels";
 import { AppState, todayStr, addDays, money } from "../../lib/types";
 import { Icon } from "../../lib/icons";
 import { listReports, saveReport, deleteReport, Report } from "../../lib/db";
@@ -48,12 +49,13 @@ export function ReviewView(props: { state: AppState; showToast: (m: string) => v
       const hasKey = await invoke<boolean>("has_api_key");
       if (!hasKey) { showToast("请先在设置里配置 DeepSeek Key"); return; }
       const prompt = buildPrompt(state, type);
-      const resp = await invoke<{ content: string }>("chat", {
+      const resp = await invoke<{ content: string; usage_warning?: string }>("chat", {
         messages: [{ role: "system", content: "你是个人工作台助手，请生成简洁中文复盘报告。" }, { role: "user", content: prompt }],
+        options: loadAgentOptions(),
       });
       const title = `${type === "week" ? "周报" : "月报"} · ${todayStr()}`;
       await saveReport({ type, title, content: resp.content || "（空）", created_at: Date.now() });
-      showToast("复盘报告已生成");
+      showToast(resp.usage_warning || "复盘报告已生成");
       load();
     } catch (e) {
       showToast("生成失败：" + String(e));
