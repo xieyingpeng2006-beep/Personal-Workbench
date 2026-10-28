@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
+import type { AgentSession, AgentSessionSummary } from "./agentConversation";
 import { fillUsageDays, usageWindow, type UsageDashboard, type UsageDay, type UsageTotal } from "./agentUsage";
 import type { ScheduleEvent, TodoItem, Txn, Account, Settings, AppState, AttachmentMeta } from "./types";
 
@@ -12,6 +13,20 @@ type Statement = { query: string; values: unknown[] };
 function requireDb(): Database {
   if (!db || !dbReady) throw new Error("数据库尚未就绪，请稍后重试");
   return db;
+}
+
+export async function loadAgentSessions(): Promise<AgentSessionSummary[]> {
+  return requireDb().select<AgentSessionSummary[]>("SELECT id,mode,title,updated_at AS updated FROM agent_session ORDER BY updated_at DESC");
+}
+export async function loadAgentSession(id: string): Promise<AgentSession> {
+    const rows = await requireDb().select<{ payload: string }[]>("SELECT payload FROM agent_session WHERE id=$1", [id]);
+    if (!rows.length) throw Error("会话不存在");
+    const value = JSON.parse(rows[0].payload) as AgentSession;
+    if (!value || typeof value.id !== "string" || !["chat", "work"].includes(value.mode) || !Array.isArray(value.chat) || !Array.isArray(value.history) || !Array.isArray(value.plan) || !Array.isArray(value.artifacts)) throw Error("会话数据损坏，原记录已保留");
+    return value;
+}
+export async function saveAgentSession(session: AgentSession): Promise<void> {
+  await requireDb().execute("INSERT INTO agent_session(id, mode, title, payload, updated_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET mode=$2,title=$3,payload=$4,updated_at=$5", [session.id, session.mode, session.title, JSON.stringify(session), session.updated]);
 }
 
 async function transaction(work: (writer: Writer) => Promise<void>): Promise<void> {

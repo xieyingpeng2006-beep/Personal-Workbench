@@ -161,7 +161,7 @@ fn report(result: Result<(), impl std::fmt::Display>) {
 }
 
 fn sync_window_label(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(MAIN) {
+    if let Some(window) = app.get_window(MAIN) {
         let visible = window.is_visible()? && !window.is_minimized()?;
         let state = app.state::<SystemIntegration>();
         let inner = state.inner.lock().expect("system integration poisoned");
@@ -177,7 +177,7 @@ fn sync_window_label(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn show_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(MAIN) {
+    if let Some(window) = app.get_window(MAIN) {
         window.show()?;
         window.unminimize()?;
         window.set_focus()?;
@@ -187,7 +187,7 @@ fn show_window(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn toggle_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(MAIN) {
+    if let Some(window) = app.get_window(MAIN) {
         if window.is_visible()? && !window.is_minimized()? {
             window.hide()?;
         } else {
@@ -437,7 +437,7 @@ async fn on_main<T: Send + 'static>(
     receive.await.map_err(|e| e.to_string())?
 }
 
-fn ensure_main(window: &tauri::WebviewWindow) -> Result<(), String> {
+fn ensure_main(window: &tauri::Webview) -> Result<(), String> {
     if window.label() == MAIN {
         Ok(())
     } else {
@@ -447,7 +447,7 @@ fn ensure_main(window: &tauri::WebviewWindow) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn system_player_connect(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: AppHandle,
     session: String,
     snapshot: PlaybackSnapshot,
@@ -480,7 +480,7 @@ pub async fn system_player_connect(
 
 #[tauri::command]
 pub async fn system_player_sync(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: AppHandle,
     session: String,
     version: u64,
@@ -500,7 +500,7 @@ pub async fn system_player_sync(
 
 #[tauri::command]
 pub async fn system_player_disconnect(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: AppHandle,
     session: String,
 ) -> Result<(), String> {
@@ -526,7 +526,7 @@ pub async fn system_player_disconnect(
 
 #[tauri::command]
 pub async fn system_media_metadata(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: AppHandle,
     session: String,
     version: u64,

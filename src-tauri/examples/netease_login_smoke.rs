@@ -28,7 +28,7 @@ struct Fixture {
 }
 async fn phase(app: &tauri::AppHandle, main: &tauri::WebviewWindow) -> serde_json::Value {
     serde_json::to_value(
-        login::netease_login_status(app.clone(), main.clone())
+        login::netease_login_status(app.clone(), main.as_ref().clone())
             .await
             .unwrap(),
     )
@@ -47,7 +47,7 @@ async fn wait_phase(app: &tauri::AppHandle, main: &tauri::WebviewWindow, expecte
     .expect("login phase timeout");
 }
 async fn open(app: &tauri::AppHandle, main: &tauri::WebviewWindow) -> String {
-    let state = login::open_netease_login_webview(app.clone(), main.clone())
+    let state = login::open_netease_login_webview(app.clone(), main.as_ref().clone())
         .await
         .unwrap();
     let id = serde_json::to_value(state).unwrap()["sessionId"]
@@ -89,7 +89,7 @@ async fn smoke(app: tauri::AppHandle, main: tauri::WebviewWindow) {
     let remote = app
         .get_webview_window(&format!("netease-login-{id}"))
         .unwrap();
-    assert!(login::netease_login_status(app.clone(), remote)
+    assert!(login::netease_login_status(app.clone(), remote.as_ref().clone())
         .await
         .is_err());
     insert_cookie(&app, &id).await;
@@ -110,12 +110,12 @@ async fn smoke(app: tauri::AppHandle, main: tauri::WebviewWindow) {
         "waiting",
         "incognito login must not reuse old session cookie"
     );
-    login::cancel_netease_login(app.clone(), main.clone(), id2.clone())
+    login::cancel_netease_login(app.clone(), main.as_ref().clone(), id2.clone())
         .await
         .unwrap();
     assert_eq!(phase(&app, &main).await["phase"], "cancelled");
     let id3 = open(&app, &main).await;
-    login::cancel_netease_login(app.clone(), main.clone(), id2)
+    login::cancel_netease_login(app.clone(), main.as_ref().clone(), id2)
         .await
         .unwrap();
     assert_eq!(phase(&app, &main).await["phase"], "waiting");

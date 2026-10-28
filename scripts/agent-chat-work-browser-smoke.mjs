@@ -1,0 +1,89 @@
+// Isolated Edge, synthetic IPC and usage. No credentials or personal database.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
+const { chromium } = createRequire(import.meta.url)(process.env.WB_PLAYWRIGHT_PATH || 'playwright');
+const output = process.env.WB_UI_OUTPUT; assert(output); await mkdir(output, { recursive: true });
+const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const report = { scenarios: [], errors: [] };
+try {
+  for (const [width, height] of [[1440, 900], [960, 640]]) for (const dark of [false, true]) {
+    const context = await browser.newContext({ viewport: { width, height } });
+    await context.addInitScript(({ dark }) => {
+      localStorage.setItem('wb_dark', dark ? '1' : '0'); localStorage.setItem('wb_agent_open', '0');
+      const callbacks = new Map(), listeners = new Map(); let sequence = 0;
+      window.__web=[]; window.__saved=[]; window.isTauri = true; window.__requests = []; window.__badCatalog = false;
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+        transformCallback: callback => { const id = ++sequence; callbacks.set(id, callback); return id; }, unregisterCallback: id => callbacks.delete(id),
+        invoke: async (command, args = {}) => {
+          if (command === 'plugin:sql|load') return args.db;
+          if (command === 'plugin:sql|select') {
+            if(args.query.includes('FROM agent_session')) { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); if(args.query.includes('WHERE id=')) return sessions[args.values[0]] ? [{payload:JSON.stringify(sessions[args.values[0]])}] : []; return Object.values(sessions).sort((a,b)=>b.updated-a.updated); }
+            if (args.query.includes('AS week_in')) return [{ calls: 80, token_in: 420000, token_out: 180000, week_in: 70000, week_out: 30000, week_calls: 12, month_in: 210000, month_out: 90000, month_calls: 40 }];
+            if (args.query.includes('GROUP BY day')) return Array.from({ length: 30 }, (_, i) => { const day = new Date(); day.setDate(day.getDate() - 29 + i); const label = `${day.getFullYear()}-${String(day.getMonth()+1).padStart(2,'0')}-${String(day.getDate()).padStart(2,'0')}`; return { day: label, token_in: (i % 6 + 1) * 800, token_out: (i % 4 + 1) * 300, calls: 2 }; });
+            return [];
+          }
+          if (command === 'plugin:sql|execute') { if(args.query.includes('INSERT INTO agent_session')) { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); sessions[args.values[0]]=JSON.parse(args.values[3]); localStorage.setItem('_fixture_sessions',JSON.stringify(sessions)); } return [1,1]; }
+          if (command === 'plugin:event|listen') { listeners.set(args.event, args.handler); return ++sequence; }
+          if (command === 'backgrounds_read') return { app: null, player: null };
+          if (command.startsWith('agent_web_')) { window.__web.push({command,args}); return null; }
+          if(command==='agent_workspace_pick') return {id:'fixture',path:'D:\\Fixture'};
+          if(command==='agent_artifact_save') { window.__saved.push({name:args.name,bytes:atob(args.data).length}); return 'D:\\Fixture\\'+args.name; }
+          if (command === 'has_api_key') return true;
+          if (command === 'deepseek_models') {
+            if (window.__badCatalog) throw Error('synthetic unavailable');
+            return [ { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash', input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'] } }, { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', input_modalities: ['text'], effort: { supported_levels: ['low', 'high', 'max'] } } ];
+          }
+          if (command === 'chat_stream') {
+            window.__requests.push(args);
+            setTimeout(() => callbacks.get(listeners.get('agent-done'))?.({ event: 'agent-done', id: 1, payload: { requestId: args.requestId, content: args.messages.at(-1).role==='tool' ? '任务完成，三份文件已生成。' : '', reasoning_content: 'synthetic context', tool_calls: args.messages.at(-1).role==='tool' ? [] : [{id:'plan',function:{name:'update_work_plan',arguments:JSON.stringify({steps:[{title:'整理附件内容',status:'done'},{title:'制作办公文件',status:'running'}]})}}, ...['pptx','docx','xlsx'].map(format=>({id:format,function:{name:'create_artifact',arguments:JSON.stringify({name:'测试成果.'+format,format,title:'工作区交付测试',content:format==='pptx'?JSON.stringify([{title:'项目计划',body:'目标与范围\n验证实际文件输出'},{title:'下一步',body:'检查成果并完成交付'}]):format==='docx'?'# 项目计划\n这是一份可编辑的 Word 文档。':JSON.stringify([['项目','数量'],['已完成',3]])})}}))], usage: { token_in: 80, token_out: 30 } } }), 200);
+          }
+          if (command === 'system_player_connect') return [];
+          return null;
+        },
+      };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    }, { dark });
+    const page = await context.newPage(); page.on('pageerror', error => report.errors.push(error.message));
+    await page.goto('http://localhost:1420');
+    // The independently draggable desktop pet can cover controls; exclude it from this fixture.
+    await page.addStyleTag({ content: '.pet-wrap{display:none!important}' });
+    await page.getByRole('navigation', { name: '主入口' }).getByRole('button', { name: 'Agent', exact: true }).click();
+    await page.waitForFunction(() => window.__web.some(e=>e.command==='agent_web_show'));
+    assert.equal(await page.evaluate(()=>window.__requests.length),0);
+    await page.getByRole('button',{name:'本地助手',exact:true}).click();
+    await page.getByRole('textbox').fill('今天安排');
+    await page.getByRole('button',{name:'发送',exact:true}).click();
+    await page.locator('.chat-bubble.assistant').waitFor();
+    assert.equal(await page.evaluate(()=>window.__requests.length),0);
+    await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-local.png'});
+    await page.locator('.agent-panel-head').getByRole('button',{name:'Work',exact:true}).click();
+    await page.getByRole('button',{name:'选择工作区'}).click();
+    await page.locator('input[type=file]').setInputFiles([{name:'song.flac',mimeType:'audio/flac',buffer:Buffer.from('synthetic')},{name:'notes.md',mimeType:'text/markdown',buffer:Buffer.from('Synthetic project notes.')}]);
+    await page.getByRole('textbox').fill('请按附件制作三份文件');
+    await page.getByRole('button',{name:'发送',exact:true}).click();
+    await page.getByText('任务完成，三份文件已生成。',{exact:true}).waitFor({timeout:60000});
+    assert.equal(await page.locator('.agent-artifact').count(),3);
+    assert.equal(await page.getByText('音频 · song.flac',{exact:true}).count(),1);
+    assert.equal(await page.getByText('（图片）',{exact:true}).count(),0);
+    const saved=await page.evaluate(()=>window.__saved); assert.equal(saved.length,3); assert(saved.every(s=>s.bytes>1000));
+    const request=await page.evaluate(()=>window.__requests[0]); assert(JSON.stringify(request.messages).includes('song.flac')); assert(JSON.stringify(request.messages).includes('Synthetic project notes.'));
+    await page.getByLabel('上下文使用情况').click();
+    await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-work.png'});
+    const workOverflow=await page.locator('.agent-panel').evaluate(el=>el.scrollWidth>el.clientWidth+1); assert.equal(workOverflow,false);
+    await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'设置',exact:true}).click();
+    await page.getByTitle('Agent 抽屉',{exact:true}).click();
+    const drawer=page.locator('.agent-drawer'); assert.equal(await drawer.getByRole('button',{name:'Work',exact:true}).count(),0);
+    await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-drawer.png'});
+    assert.equal(await drawer.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+    await page.reload();
+    await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'Agent',exact:true}).click();
+    await page.locator('.agent-panel-head').getByRole('button',{name:'Work',exact:true}).click();
+    await page.getByText('任务完成，三份文件已生成。',{exact:true}).waitFor();
+    assert.equal(await page.locator('.agent-artifact').count(),3);
+    report.scenarios.push({width,height,dark,workOverflow,saved,restored:true,chatApiCalls:0});
+    await context.close();
+  }
+  assert.deepEqual(report.errors, []);
+} catch(error) { report.failure=String(error); const pages=browser.contexts().flatMap(c=>c.pages()); if(pages[0]) { await pages[0].screenshot({path:output+'/failure.png'}); report.visible=await pages[0].locator('.agent-panel').innerText(); } throw error; } finally { await writeFile(output+'/report.json',JSON.stringify(report,null,2)); await browser.close(); }

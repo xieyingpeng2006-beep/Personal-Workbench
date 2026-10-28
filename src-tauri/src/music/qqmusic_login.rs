@@ -43,7 +43,7 @@ impl LoginState {
 }
 #[derive(Default)]
 pub struct LoginManager(Mutex<LoginState>);
-fn main_only(window: &WebviewWindow) -> Result<(), String> {
+fn main_only(window: &tauri::Webview) -> Result<(), String> {
     if window.label() == "main" {
         Ok(())
     } else {
@@ -213,7 +213,7 @@ async fn watch(app: tauri::AppHandle, id: String, window: WebviewWindow) {
 #[tauri::command]
 pub async fn open_qqmusic_login_webview(
     app: tauri::AppHandle,
-    window: WebviewWindow,
+    window: tauri::Webview,
 ) -> Result<LoginState, String> {
     main_only(&window)?;
     let manager = app.state::<LoginManager>();
@@ -265,7 +265,7 @@ pub async fn open_qqmusic_login_webview(
 #[tauri::command]
 pub async fn qqmusic_login_status(
     app: tauri::AppHandle,
-    window: WebviewWindow,
+    window: tauri::Webview,
 ) -> Result<LoginState, String> {
     main_only(&window)?;
     Ok(app.state::<LoginManager>().0.lock().await.clone())
@@ -273,7 +273,7 @@ pub async fn qqmusic_login_status(
 #[tauri::command]
 pub async fn cancel_qqmusic_login(
     app: tauri::AppHandle,
-    window: WebviewWindow,
+    window: tauri::Webview,
     session_id: String,
 ) -> Result<LoginState, String> {
     main_only(&window)?;

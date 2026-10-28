@@ -96,7 +96,7 @@ pub struct CoverPreview {
 
 #[tauri::command]
 pub async fn library_pick_cover(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: tauri::AppHandle,
     databases: tauri::State<'_, DbInstances>,
     state: tauri::State<'_, LibraryState>,
@@ -160,7 +160,7 @@ pub async fn library_pick_cover(
 
 #[tauri::command]
 pub async fn library_discard_cover(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: tauri::AppHandle,
     databases: tauri::State<'_, DbInstances>,
     state: tauri::State<'_, LibraryState>,
@@ -183,7 +183,7 @@ pub async fn library_discard_cover(
 
 #[tauri::command]
 pub async fn library_resolve_cover(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     databases: tauri::State<'_, DbInstances>,
     state: tauri::State<'_, LibraryState>,
     requests: tauri::State<'_, crate::requests::Requests>,
@@ -506,7 +506,7 @@ async fn import_selected(
 #[tauri::command]
 pub async fn library_update_metadata(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     databases: tauri::State<'_, DbInstances>,
     state: tauri::State<'_, LibraryState>,
     track_id: String,
@@ -606,7 +606,7 @@ pub struct LocalPlayback {
 
 #[tauri::command]
 pub async fn library_resolve_playback(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     databases: tauri::State<'_, DbInstances>,
     state: tauri::State<'_, LibraryState>,
     requests: tauri::State<'_, crate::requests::Requests>,

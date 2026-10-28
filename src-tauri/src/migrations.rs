@@ -317,6 +317,17 @@ UPDATE todo_item SET parent_id=''
 WHERE parent_id<>'' AND (parent_id=id OR parent_id NOT IN (SELECT id FROM todo_item));
 "#;
 
+const MIGRATION_V19: &str = r#"
+CREATE TABLE IF NOT EXISTS agent_session (
+ id TEXT PRIMARY KEY,
+ mode TEXT NOT NULL CHECK(mode IN ('chat','work')),
+ title TEXT NOT NULL,
+ payload TEXT NOT NULL,
+ updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_session_updated ON agent_session(updated_at);
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -421,6 +432,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             sql: MIGRATION_V18,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 19,
+            description: "persist_agent_chat_work_sessions",
+            sql: MIGRATION_V19,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ]
 }
 
@@ -428,6 +445,20 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
 mod tests {
     use super::*;
     use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
+
+    #[test]
+    fn chat_work_migration_keeps_business_rows_and_roundtrips_sessions() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            sqlx::raw_sql(MIGRATION_V19).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO agent_session(id,mode,title,payload,updated_at) VALUES('session','work','任务','{\"history\":[1]}',1)").execute(&pool).await.unwrap();
+            let payload: String = sqlx::query_scalar("SELECT payload FROM agent_session WHERE id='session'").fetch_one(&pool).await.unwrap();
+            assert_eq!(payload, "{\"history\":[1]}");
+            let title: String = sqlx::query_scalar("SELECT title FROM todo_item WHERE id='old'").fetch_one(&pool).await.unwrap();
+            assert_eq!(title, "原待办");
+            assert_eq!(migrations().last().unwrap().version, 19);
+        });
+    }
 
     #[test]
     fn orphan_repair_preserves_content_and_valid_relationships() {

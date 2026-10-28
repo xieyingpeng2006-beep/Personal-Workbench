@@ -1,6 +1,6 @@
 export type ThinkingEffort = "none" | "low" | "high" | "max";
 export interface AgentOptions { model: string; effort: ThinkingEffort }
-export interface AgentModel { id: string; name: string; input_modalities: string[]; effort: { supported_levels: string[] } }
+export interface AgentModel { id: string; name: string; input_modalities: string[]; effort: { supported_levels: string[] }; context_length?: number; context_source?: "catalog" | "docs" }
 export const DEFAULT_AGENT_OPTIONS: AgentOptions = { model: "deepseek-flash", effort: "none" };
 export const EFFORT_LABELS: Record<ThinkingEffort, string> = { none: "关闭 · 快速回答", low: "低", high: "高", max: "最高" };
 export const FALLBACK_MODELS: AgentModel[] = [
@@ -24,7 +24,11 @@ export function parseAgentModels(value: unknown): AgentModel[] {
   for (const v of value.slice(0, 64)) {
     if (!v || !validModelId(v.id) || result.some(m => m.id === v.id)) continue;
     const fallback = FALLBACK_MODELS.find(m => m.id === v.id);
+    const context = Number(v.context_length ?? v.context_window);
+    const known = /^(deepseek-flash|deepseek-v4-pro)$/.test(v.id);
     result.push({ id: v.id, name: typeof v.name === "string" ? v.name.slice(0, 100) : v.id,
+      context_length: Number.isSafeInteger(context) && context > 0 ? context : known ? 1000000 : undefined,
+      context_source: Number.isSafeInteger(context) && context > 0 ? "catalog" : known ? "docs" : undefined,
       input_modalities: Array.isArray(v.input_modalities) ? v.input_modalities.filter((x: unknown) => x === "text" || x === "image") : fallback?.input_modalities ?? ["text"],
       effort: { supported_levels: Array.isArray(v.effort?.supported_levels) ? v.effort.supported_levels.filter((x: unknown) => x === "low" || x === "high" || x === "max") : fallback?.effort.supported_levels ?? [] },
     });

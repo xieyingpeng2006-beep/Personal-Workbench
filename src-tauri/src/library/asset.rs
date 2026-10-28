@@ -276,7 +276,7 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         let app = context.app_handle().clone();
         let label = context.webview_label().to_string();
         let origin = app
-            .get_webview_window(&label)
+            .get_webview(&label)
             .and_then(|view| view.url().ok())
             .map(|url| url.origin().ascii_serialization())
             .unwrap_or_default();

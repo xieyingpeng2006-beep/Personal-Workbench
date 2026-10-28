@@ -238,7 +238,7 @@ fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(directory.join("backgrounds.json"))
 }
 fn grant(
-    window: &tauri::WebviewWindow,
+    window: &tauri::Webview,
     library: &LibraryState,
     slot: &str,
     entry: &Entry,
@@ -285,7 +285,7 @@ fn try_prune_motion_cache(app: &tauri::AppHandle, library: &LibraryState) -> Res
     crate::motion_photo::prune(&directory, &active)
 }
 fn resource(
-    window: &tauri::WebviewWindow,
+    window: &tauri::Webview,
     library: &LibraryState,
     target: Target,
     entry: Option<Entry>,
@@ -320,7 +320,7 @@ fn resource(
 }
 #[tauri::command]
 pub async fn backgrounds_read(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: tauri::AppHandle,
     state: tauri::State<'_, BackgroundState>,
     library: tauri::State<'_, LibraryState>,
@@ -344,7 +344,7 @@ pub async fn backgrounds_read(
 }
 #[tauri::command]
 pub async fn backgrounds_pick(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: tauri::AppHandle,
     state: tauri::State<'_, BackgroundState>,
     library: tauri::State<'_, LibraryState>,
@@ -398,7 +398,7 @@ pub async fn backgrounds_pick(
 }
 #[tauri::command]
 pub async fn backgrounds_commit(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     state: tauri::State<'_, BackgroundState>,
     library: tauri::State<'_, LibraryState>,
     target: Target,
@@ -438,7 +438,7 @@ pub async fn backgrounds_commit(
 }
 #[tauri::command]
 pub async fn backgrounds_reset(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: tauri::AppHandle,
     state: tauri::State<'_, BackgroundState>,
     library: tauri::State<'_, LibraryState>,
@@ -454,7 +454,7 @@ pub async fn backgrounds_reset(
 }
 #[tauri::command]
 pub async fn backgrounds_discard(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     state: tauri::State<'_, BackgroundState>,
     library: tauri::State<'_, LibraryState>,
     token: String,

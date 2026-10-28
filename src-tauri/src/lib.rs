@@ -1,4 +1,6 @@
 mod app_icons;
+mod agent_workspace;
+mod agent_web;
 mod backgrounds;
 mod deepseek;
 mod files;
@@ -19,6 +21,8 @@ mod system_media;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     library::asset::register(tauri::Builder::default())
+        .manage(agent_workspace::Workspaces::default())
+        .manage(agent_web::ChatWeb::default())
         .manage(system_integration::SystemIntegration::default())
         .setup(|app| {
             // If tray creation fails, closing still exits instead of hiding an
@@ -60,8 +64,20 @@ pub fn run() {
                 .add_migrations("sqlite:workbench.db", migrations::migrations())
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(|invoke| {
+            if invoke.message.webview().label() == agent_web::LABEL {
+                invoke.resolver.reject("网页不允许调用本地命令");
+                return true;
+            }
+            let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             app_icons::application_icon,
+            agent_web::agent_web_show,
+            agent_web::agent_web_hide,
+            agent_web::agent_web_reload,
+            agent_workspace::agent_workspace_pick,
+            agent_workspace::agent_workspace_list,
+            agent_workspace::agent_workspace_read,
+            agent_workspace::agent_artifact_save,
             backgrounds::backgrounds_read,
             backgrounds::backgrounds_pick,
             backgrounds::backgrounds_commit,
@@ -152,7 +168,9 @@ pub fn run() {
             music::music_my_playlists,
             music::music_playlist_songs,
             music::netease_get_playlist_detail
-        ])
+        ];
+            handler(invoke)
+        })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {

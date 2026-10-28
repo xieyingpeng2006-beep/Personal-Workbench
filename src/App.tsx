@@ -15,7 +15,7 @@ import { TodoView as TodoContent } from "./components/views/TodoView";
 import { FinanceView as FinanceContent } from "./components/views/FinanceView";
 import { PlanView as PlanContent } from "./components/views/PlanView";
 import { ReviewView as ReviewContent } from "./components/views/ReviewView";
-import { AgentView as AgentContent } from "./components/views/AgentView";
+import { AgentPanel as AgentContent } from "./components/AgentPanel";
 import { SettingsView as SettingsContent } from "./components/views/SettingsView";
 import { LockScreen } from "./components/LockScreen";
 import { MusicPlayer } from "./components/MusicPlayer";
@@ -134,7 +134,7 @@ export default function App() {
 
       {agentOpen && view !== "agent" && (
         <aside className="agent-drawer">
-          <AgentView runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} />
+          <AgentView chatOnly runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} />
         </aside>
       )}
 

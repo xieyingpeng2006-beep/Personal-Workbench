@@ -151,7 +151,7 @@ mod native {
     impl Controls {
         pub fn new(app: &tauri::App) -> Result<Self, String> {
             let hwnd = app
-                .get_webview_window("main")
+                .get_window("main")
                 .ok_or("主窗口不存在")?
                 .hwnd()
                 .map_err(|error| error.to_string())?;

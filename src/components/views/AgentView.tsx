@@ -11,25 +11,22 @@ import { listAgentActions, AgentAction, listMemory } from "../../lib/db";
 import { EFFORT_LABELS, supportsOptions, type AgentOptions, type ThinkingEffort } from "../../lib/agentModels";
 import { useAgentModels } from "../../hooks/useAgentModels";
 import { AgentUsage } from "../AgentUsage";
+import { AgentContextUsage } from "../AgentContextUsage";
+import { ATTACHMENT_LABELS, attachmentContent, processAttachment, type ChatAttachment } from "../../lib/agentAttachments";
+import { agentSystem, WORK_TOOLS, parsePlan, parseArtifact, generateArtifact, bytesBase64, type AgentMode, type WorkArtifact } from "../../lib/agentWork";
+import { newSession, listSessions, readSession, persistSession, settleInterrupted, type AgentSession, type AgentSessionSummary, type ChatMessage, type Workspace } from "../../lib/agentConversation";
 import { TOOL_DEFS, L2_TOOLS, toolPreview, UndoPayload } from "../../lib/tools";
 import { Tag } from "../ui";
 import { PetOverlay, PetMenuPanel, petAnim, WHISPERS, ActionItem } from "../PetOverlay";
 
-interface ChatAttachment {
-  name: string;
-  mime: string;
-  kind: "image" | "text" | "other";
-  dataUrl?: string;
-  text?: string;
-}
-type ChatMessage = { role: "user" | "assistant"; content: string; images?: string[]; img?: string };
 const ChatHistory = memo(function ChatHistory({ chat }: { chat: ChatMessage[] }) {
   return <>{chat.map((m, i) => (
     <div className={"chat-bubble " + m.role} key={i}>
       {m.img && <img src={m.img} className="chat-state-img" alt="" />}
-      {m.images && m.images.length > 0 && <div className="chat-images">
-        {m.images.map((src, j) => <img src={src} key={j} className="chat-img" alt="附件图片" />)}
-      </div>}
+      {m.attachments?.map((a, j) => <div className="chat-attachment" key={j}>
+        {a.kind === "image" && a.dataUrl && <img src={a.dataUrl} className="chat-img" alt={a.name} />}
+        <strong>{ATTACHMENT_LABELS[a.kind]} · {a.name}</strong><small>{(a.size / 1024).toFixed(1)} KB · {a.note || "图片已附加"}</small>
+      </div>)}
       <div className="chat-content">{m.content}</div>
     </div>
   ))}</>;
@@ -55,12 +52,34 @@ export function AgentView(props: {
   runAgentAction: (name: string, args: Record<string, unknown>) => Promise<ToolExecution>;
   undoAgentAction: (payload: UndoPayload, actionId: string) => Promise<void>;
   showPet?: boolean;
+  chatOnly?: boolean;
+  workOnly?: boolean;
+  localOnly?: boolean;
+  embedded?: boolean;
 }) {
-  const { state, createRecord, removeRecord, showToast, showPet, runAgentAction, undoAgentAction } = props;
-  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const { state, createRecord, removeRecord, showToast, showPet, runAgentAction, undoAgentAction, chatOnly = false, workOnly = false, localOnly = false, embedded = false } = props;
+  const sessionAllowed = (s: AgentSessionSummary) => (!chatOnly || s.mode === "chat") && (!workOnly || s.mode === "work");
+  const [session, setSession] = useState<AgentSession>(() => newSession(workOnly ? "work" : "chat"));
+  const sessionRef = useRef(session);
+  const [sessions, setSessions] = useState<AgentSessionSummary[]>([]);
+  const [sessionReady, setSessionReady] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [fileBusy, setFileBusy] = useState(false);
+  const fileEpoch = useRef(0);
+  const [workStatus, setWorkStatus] = useState("");
+  const chat = session.chat;
+  const mode = session.mode;
+  const availableTools = useMemo(() => mode === "work" ? [...TOOL_DEFS, ...WORK_TOOLS] : TOOL_DEFS, [mode]);
+  const updateSession = (patch: Partial<AgentSession>) => {
+    sessionRef.current = { ...sessionRef.current, ...patch, updated: Date.now() };
+    setSession(sessionRef.current);
+  };
+  const setChat = (fn: (messages: ChatMessage[]) => ChatMessage[]) => updateSession({ chat: fn(sessionRef.current.chat) });
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [loading, setLoading] = useState(false);
+  const loadingRef = useRef(false);
+  loadingRef.current = loading;
   const [hasKey, setHasKey] = useState(false);
   const [listening, setListening] = useState(false);
   const [pending, setPending] = useState<{ previews: string[]; toolCalls: ToolCallRaw[] } | null>(null);
@@ -83,6 +102,44 @@ export function AgentView(props: {
   const streamRef = useRef<AgentStream | null>(null);
   const mountedRef = useRef(false);
   const memoriesRef = useRef<string[]>([]);
+  const toolRounds = useRef(0);
+  const saveConversation = async () => {
+    const value = { ...sessionRef.current, history: structuredClone(historyRef.current) };
+    updateSession({ history: value.history });
+    try { await persistSession(value); if (mountedRef.current) setSaveError(""); }
+    catch (e) { if (mountedRef.current) setSaveError("会话尚未保存：" + String(e)); throw e; }
+  };
+  const selectSession = (value: AgentSession) => {
+    fileEpoch.current++; setAttachments([]); setFileBusy(false); setInput("");
+    historyRef.current = settleInterrupted(value.history);
+    sessionRef.current = { ...value, history: historyRef.current };
+    setSession(sessionRef.current); setSaveError(""); setWorkStatus("");
+  };
+  const switchSession = async (nextMode: AgentMode, id?: string, fresh = false) => {
+    if (loading || pending || fileBusy || !sessionReady) return;
+    setSessionReady(false);
+    try {
+      await saveConversation();
+      const all = await listSessions(); const values = all.filter(sessionAllowed); setSessions(values);
+      const selected = fresh ? undefined : values.find(s => id ? s.id === id : s.mode === nextMode);
+      const value = selected ? await readSession(selected.id) : newSession(nextMode);
+      if (mountedRef.current) selectSession(value);
+    } catch (e) { showToast("切换失败，保留当前会话：" + String(e)); }
+    finally { if (mountedRef.current) setSessionReady(true); }
+  };
+  const loadConversations = async () => {
+    try {
+      const all = await listSessions(); const values = all.filter(sessionAllowed);
+      if (!mountedRef.current) return;
+      const selected = values[0] ? await readSession(values[0].id) : newSession(workOnly ? "work" : "chat");
+      if (!mountedRef.current) return;
+      setSessions(values); selectSession(selected); setSessionReady(true); setSaveError("");
+    } catch (e) { if (mountedRef.current) setSaveError("会话读取失败，原数据已保留：" + String(e)); }
+  };
+  useEffect(() => { void loadConversations(); }, []);
+  useEffect(() => {
+    if (sessionReady) void saveConversation().catch(() => {});
+  }, [chat, session.plan, session.artifacts, session.workspace]);
 
   /* —— 宠物工作状态联动（FR-08）：thinking / success / error 事件 —— */
   const [petEvent, setPetEvent] = useState<{ type: "thinking" | "success" | "error"; seq: number } | null>(null);
@@ -152,20 +209,17 @@ export function AgentView(props: {
 
   useEffect(() => {
     let active = true;
+    if (localOnly) { setHasKey(false); return; }
     invoke<boolean>("has_api_key").then((value) => { if (active) setHasKey(value); }).catch((error) => { if (active) { setHasKey(false); showToast("密钥读取失败：" + String(error)); } });
     return () => { active = false; };
-  }, []);
+  }, [localOnly]);
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
   }, [chat, loading, pending, streamingText]);
 
   const buildSystem = (): Record<string, unknown> => ({
     role: "system",
-    content:
-      "你是「个人工作台」的内置助手，可以调用工具查询或修改用户的日程、待办、资金数据。" +
-      "当用户要求创建/修改/记账/完成任务时，调用对应工具；纯咨询时直接回答。" +
-      "回答用简洁中文。日期用 YYYY-MM-DD 格式。" +
-      "【重要】禁止删除账户、清空全部数据等不可逆操作；若用户要求此类操作，只提示用户到「设置」手动处理，绝不调用工具执行。",
+    content: agentSystem(sessionRef.current.mode),
   });
 
   const buildContextMsg = (): Record<string, unknown> => {
@@ -180,6 +234,44 @@ export function AgentView(props: {
   };
 
   const executeTool = async (name: string, args: Record<string, unknown>): Promise<ToolExecution> => {
+    const epoch = actionEpoch.current;
+    const current = () => mountedRef.current && actionEpoch.current === epoch;
+    if (WORK_TOOLS.some(tool => tool.function.name === name)) {
+      if (sessionRef.current.mode !== "work") return { undo_payload: null, result: "当前为 Chat，请切换 Work 使用任务执行工具。" };
+      try {
+        if (name === "update_work_plan") {
+          updateSession({ plan: parsePlan(args) });
+          return { undo_payload: null, result: "任务计划已更新" };
+        }
+        if (name === "create_artifact") {
+          if (sessionRef.current.artifacts.length >= 30) throw Error("本会话已有 30 个产物，请新建任务");
+          const artifact = parseArtifact(args);
+          setWorkStatus("正在生成 " + artifact.name);
+          const bytes = await generateArtifact(artifact);
+          artifact.bytes = bytes.length;
+          if (!current()) return { undo_payload: null, result: "任务已停止，产物未提交" };
+          updateSession({ artifacts: [...sessionRef.current.artifacts, artifact] });
+          await saveConversation();
+          if (!current()) return { undo_payload: null, result: "产物已生成，任务已停止，未写入工作区" };
+          if (sessionRef.current.workspace) {
+            const path = await invoke<string | null>("agent_artifact_save", { workspaceId: sessionRef.current.workspace.id, name: artifact.name, data: bytesBase64(bytes) });
+            if (path && current()) { artifact.path = path; updateSession({ artifacts: sessionRef.current.artifacts.map(a => a.id === artifact.id ? artifact : a) }); }
+          }
+          if (current()) setWorkStatus("已生成 " + artifact.name);
+          return { undo_payload: null, result: JSON.stringify({ id: artifact.id, name: artifact.name, bytes: artifact.bytes, path: artifact.path, status: artifact.path ? "已保存到工作区" : "已生成，可在产物卡保存" }) };
+        }
+        const workspace = sessionRef.current.workspace;
+        if (!workspace) return { undo_payload: null, result: "尚未连接工作区，请用户点击选择工作区。" };
+        if (typeof args.path !== "string") throw Error("需要工作区相对路径");
+        setWorkStatus("正在读取工作区：" + (args.path || "根目录"));
+        if (name === "workspace_list") return { undo_payload: null, result: JSON.stringify(await invoke("agent_workspace_list", { workspaceId: workspace.id, path: args.path })) };
+        const file = await invoke<{ name: string; data: string }>("agent_workspace_read", { workspaceId: workspace.id, path: args.path });
+        const bytes = Uint8Array.from(atob(file.data), c => c.charCodeAt(0));
+        const attachment = await processAttachment(new File([bytes], file.name));
+        // Tool messages use text only. Images can be attached explicitly through the composer.
+        return { undo_payload: null, result: String(attachmentContent("工作区文件资料", [{ ...attachment, dataUrl: undefined, note: attachment.kind === "image" ? "此工具仅返回图片信息，请上传图片进行视觉分析" : attachment.note }])) };
+      } catch (e) { if (current()) setWorkStatus("工具未完成：" + String(e)); return { undo_payload: null, result: "工具失败：" + String(e) }; }
+    }
     if (L2_TOOLS.has(name)) return runAgentAction(name, args);
     const result = await executeAgentQuery(state, name, args);
     if (name === "save_memory") memoriesRef.current = (await listMemory()).map(item => item.content);
@@ -230,8 +322,10 @@ export function AgentView(props: {
     if (!current()) return;
     setUsageRevision(v => v + 1);
     if (result.usage_warning) showToast(result.usage_warning);
+    updateSession({ lastUsage: { input: result.usage?.token_in ?? 0, output: result.usage?.token_out ?? 0, model: turnOptions.current.model } });
     if (result.finish_reason === "length") {
-      historyRef.current = [];
+      historyRef.current = settleInterrupted(historyRef.current);
+      historyRef.current.push({ role: "assistant", content: (result.content || "") + "\n[回答达到输出上限，工具未执行]" });
       setChat(messages => [...messages, { role: "assistant", content: `${result.content || "本次思考未生成完整回答。"}\n\n已达到单次输出上限，请缩小问题范围后重试；未执行本次未完成的工具调用。` }]);
       setStreamingText(""); setLoading(false); return;
     }
@@ -245,6 +339,8 @@ export function AgentView(props: {
         if (!current()) return;
         historyRef.current.push({ role: "tool", tool_call_id: tc.id, content: r });
       }
+      if (!current()) return;
+      await saveConversation();
       if (!current()) return;
       setStreamingText("");
       if (l2.length) {
@@ -266,17 +362,18 @@ export function AgentView(props: {
 
   const runStream = () => {
     if (!streamRef.current) { showToast("Agent 尚未就绪，请稍后重试"); return; }
-    setLoading(true);
+    if (++toolRounds.current > 16) { stopStream(); showToast("已完成 16 轮工具往返，已暂停；可继续当前任务"); return; }
+    setLoading(true); loadingRef.current = true;
     setStreamingText("");
     firePet("thinking");
-    streamRef.current.start(structuredClone(historyRef.current), TOOL_DEFS, {
+    streamRef.current.start(structuredClone(historyRef.current), sessionRef.current.mode === "work" ? [...TOOL_DEFS, ...WORK_TOOLS] : TOOL_DEFS, {
       delta: (text) => setStreamingText((value) => value + text),
       done: (result, current) => handleDoneRef.current(result, current),
       error: (error) => {
         setUsageRevision(v => v + 1);
         const msg = "请求失败：" + String(error);
         // Failed/cancelled generations must not leave unmatched tool_calls in history.
-        historyRef.current = [];
+        historyRef.current = settleInterrupted(historyRef.current);
         setPending(null);
         setChat((messages) => [...messages, { role: "assistant", content: msg, img: "/whale/error.png" }]);
         setStreamingText("");
@@ -289,7 +386,9 @@ export function AgentView(props: {
   const stopStream = () => {
     actionEpoch.current++;
     streamRef.current?.cancel();
-    historyRef.current = [];
+    loadingRef.current = false;
+    historyRef.current = settleInterrupted(historyRef.current);
+    setChat(messages => [...messages, { role: "assistant", content: "已停止本次生成，前文已保留。" }]);
     setPending(null);
     setStreamingText("");
     setLoading(false);
@@ -305,36 +404,30 @@ export function AgentView(props: {
       mountedRef.current = false;
       actionEpoch.current++;
       stream.dispose();
+      loadingRef.current = false;
+      const value = { ...sessionRef.current, history: settleInterrupted(historyRef.current) };
+      if (value.chat.length) void persistSession(value).catch(() => {});
+      fileEpoch.current++;
       balanceRequests.current.cancel();
       if (streamRef.current === stream) streamRef.current = null;
       (recogRef.current as SpeechRecognitionLike | null)?.stop();
     };
   }, []);
 
-  const processFile = (file: File): Promise<ChatAttachment> =>
-    new Promise((resolve) => {
-      if (file.size > 5 * 1024 * 1024) { resolve({ name: file.name, mime: file.type, kind: "other" }); return; }
-      const reader = new FileReader();
-      if (file.type.startsWith("image/")) {
-        reader.onerror = () => resolve({ name: file.name, mime: file.type, kind: "other" });
-        reader.onabort = reader.onerror;
-        reader.onload = () => resolve({ name: file.name, mime: file.type, kind: "image", dataUrl: String(reader.result) });
-        reader.readAsDataURL(file);
-      } else if (/\.(txt|md|csv|json|log)$/i.test(file.name) || file.type.startsWith("text/")) {
-        reader.onerror = () => resolve({ name: file.name, mime: file.type, kind: "other" });
-        reader.onabort = reader.onerror;
-        reader.onload = () => resolve({ name: file.name, mime: file.type, kind: "text", text: String(reader.result).slice(0, 20000) });
-        reader.readAsText(file);
-      } else {
-        resolve({ name: file.name, mime: file.type, kind: "other" });
-      }
-    });
-
   const onFilesSelected = async (files: FileList | null) => {
-    if (!files || !files.length) return;
-    const results: ChatAttachment[] = [];
-    for (const f of Array.from(files)) results.push(await processFile(f));
-    setAttachments((a) => [...a, ...results].slice(0, 5));
+    if (!files?.length || fileBusy || loading || pending || !sessionReady) return;
+    const epoch = ++fileEpoch.current;
+    setFileBusy(true);
+    try {
+      const selected = Array.from(files).slice(0, Math.max(0, 5 - attachments.length));
+      if (selected.length < files.length) showToast("每条消息最多 5 个附件");
+      const results: ChatAttachment[] = [];
+      for (const file of selected) {
+        results.push(await processAttachment(file));
+        if (fileEpoch.current !== epoch || !mountedRef.current) return;
+      }
+      setAttachments(a => [...a, ...results]);
+    } finally { if (fileEpoch.current === epoch && mountedRef.current) setFileBusy(false); }
   };
 
   const toggleVoice = () => {
@@ -359,7 +452,7 @@ export function AgentView(props: {
 
   const prepareTurn = () => {
     if (!supportsOptions(selectedModel, options)) { showToast("当前模型或思考强度暂不可用，请重新选择或刷新模型目录"); return false; }
-    const hasImages = attachments.some(a => a.kind === "image") || historyRef.current.some(m => Array.isArray(m.content) && m.content.some(p => p.type === "image_url"));
+    const hasImages = attachments.some(a => a.kind === "image" && a.dataUrl) || historyRef.current.some(m => Array.isArray(m.content) && m.content.some(p => p.type === "image_url"));
     if (hasImages && !selectedModel?.input_modalities.includes("image")) { showToast("当前会话包含图片，请选择支持图片的 Flash 模型"); return false; }
     turnOptions.current = { ...options };
     return true;
@@ -367,34 +460,34 @@ export function AgentView(props: {
 
   const send = async () => {
     const q = input.trim();
-    if ((!q && attachments.length === 0) || loading || pending) return;
+    if ((!q && attachments.length === 0) || loading || pending || fileBusy || !sessionReady || loadingRef.current) return;
     if (hasKey && !prepareTurn()) return;
-    let textPart = q;
-    for (const a of attachments.filter((x) => x.kind === "text" && x.text)) {
-      textPart += `\n\n[附件：${a.name}]\n${a.text}`;
-    }
-    const images = attachments.filter((x) => x.kind === "image" && x.dataUrl);
-    setChat((m) => [...m, { role: "user", content: textPart || "（图片）", images: images.map((x) => x.dataUrl!) }]);
-    setInput("");
-    setAttachments([]);
+    const selected = attachments;
+    const content = attachmentContent(q, selected);
+    if (JSON.stringify([sessionRef.current, content, selected]).length > 27 * 1024 * 1024) { showToast("会话附件容量已接近上限，请减少附件或新建会话；草稿已保留"); return; }
     if (!hasKey) {
+      const epoch = actionEpoch.current;
+      setChat(m => [...m, { role: "user", content: q, attachments: selected }]);
+      setInput(""); setAttachments([]);
+      loadingRef.current = true; setLoading(true);
       try {
-        const reply = await ruleMode(textPart) || "未识别该指令。规则模式支持：\n· 记一笔 X 元 Y（记账）\n· 建待办 X\n· 今天安排 / 待办 / 预算（查询）";
-        setChat((m) => [...m, { role: "assistant", content: reply }]);
-        firePet("success");
-      } catch (error) { showToast("执行失败：" + String(error)); }
+        const reply = selected.length ? "当前未配置模型 Key。附件已保留，内容尚未发送给模型；请在设置配置 Key 后继续。" : await ruleMode(q) || "本地助手支持：记一笔 30 元午饭、建待办 写周报、今天安排、待办、预算。通用聊天请返回官方网页；复杂工作台操作和文件制作请使用 Work。";
+        if (mountedRef.current && epoch === actionEpoch.current) setChat(m => [...m, { role: "assistant", content: reply }]);
+      } catch (e) { showToast("执行失败：" + String(e)); }
+      finally { if (mountedRef.current && epoch === actionEpoch.current) { loadingRef.current = false; setLoading(false); } }
       return;
     }
-    if (historyRef.current.length === 0) {
-      historyRef.current.push(buildSystem());
-      historyRef.current.push(buildContextMsg());
-    }
-    let content: string | Array<Record<string, unknown>> = textPart;
-    if (images.length > 0) {
-      content = [{ type: "text", text: textPart || "请看这些图片" }];
-      for (const img of images) content.push({ type: "image_url", image_url: { url: img.dataUrl! } });
-    }
+    if (historyRef.current.length === 0) historyRef.current.push(buildSystem(), buildContextMsg());
+    else { historyRef.current[0] = buildSystem(); historyRef.current[1] = buildContextMsg(); }
     historyRef.current.push({ role: "user", content });
+    updateSession({ title: sessionRef.current.chat.length ? sessionRef.current.title : (q || selected[0]?.name || "新会话").slice(0, 40), chat: [...sessionRef.current.chat, { role: "user", content: q, attachments: selected }] });
+    setInput(""); setAttachments([]);
+    toolRounds.current = 0;
+    loadingRef.current = true; setLoading(true);
+    const epoch = actionEpoch.current;
+    try { await saveConversation(); }
+    catch { setLoading(false); loadingRef.current = false; return; }
+    if (!mountedRef.current || epoch !== actionEpoch.current) return;
     runStream();
   };
 
@@ -477,7 +570,8 @@ export function AgentView(props: {
   };
 
   const genWeekly = async () => {
-    if (loading || pending) return;
+    if (loading || pending || !sessionReady || fileBusy) return;
+    toolRounds.current = 0;
     if (hasKey && !prepareTurn()) return;
     const today = todayStr();
     const weekStart = addDays(today, -6);
@@ -503,17 +597,49 @@ export function AgentView(props: {
     runStream();
   };
 
+  const pickWorkspace = async () => {
+    if (loading || pending) return;
+    try {
+      const workspace = await invoke<Workspace | null>("agent_workspace_pick");
+      if (workspace && mountedRef.current) updateSession({ workspace });
+    } catch (e) { showToast("工作区连接失败：" + String(e)); }
+  };
+  const saveArtifact = async (artifact: WorkArtifact) => {
+    try {
+      const bytes = await generateArtifact(artifact);
+      const path = await invoke<string | null>("agent_artifact_save", { workspaceId: null, name: artifact.name, data: bytesBase64(bytes) });
+      if (path) showToast("已保存：" + path);
+    } catch (e) { showToast("文件保存失败：" + String(e)); }
+  };
+  const controlsBusy = loading || !!pending || fileBusy || !sessionReady;
   return (
     <div className="card agent-chat">
+      <div className="agent-controls">
       <div className="card-h agent-head">
-        <h2><Icon name="chat" size={20} />Agent</h2>
+        {!embedded && <div className="agent-mode-switch" role="group" aria-label="Agent 模式">
+          {(chatOnly ? ["chat"] as const : ["chat", "work"] as const).map(value => <button key={value} className={mode === value ? "active" : ""} aria-pressed={mode === value} disabled={controlsBusy} onClick={() => void switchSession(value)}>{value === "chat" ? "Chat" : "Work"}</button>)}
+        </div>}
         <div className="agent-head-tools">
-          <span className={"tag " + (hasKey ? "tag-income" : "tag-soft")}>{hasKey ? "已连接" : "规则模式"}</span>
-          <button className="btn btn-sm btn-ghost" onClick={genWeekly}>周报</button>
-          <button className="btn btn-sm btn-soft" onClick={() => { setShowAudit((v) => !v); if (!showAudit) loadAudit(); }}>历史{audit.length > 0 ? ` ${audit.length}` : ""}</button>
+          <span className={"tag " + (hasKey ? "tag-income" : "tag-soft")}>{hasKey ? "已连接" : localOnly ? "本地助手 · 不调用 API" : "规则模式"}</span>
+          <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => void switchSession(mode, undefined, true)}>新会话</button>
+          <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={genWeekly}>周报</button>
+          <button className="btn btn-sm btn-soft" onClick={() => { setShowAudit((v) => !v); if (!showAudit) loadAudit(); }}>操作记录{audit.length > 0 ? ` ${audit.length}` : ""}</button>
         </div>
       </div>
-      <div className="agent-model-controls">
+      <div className="agent-session-bar">
+        <select aria-label="历史会话" className="input" value={session.id} disabled={controlsBusy} onFocus={() => { void listSessions().then(values => setSessions(values.filter(sessionAllowed))).catch(() => {}); }} onChange={e => void switchSession(mode, e.target.value)}>
+          <option value={session.id}>{mode === "chat" ? "Chat" : "Work"} · {session.title}</option>
+          {sessions.filter(s => s.id !== session.id).map(s => <option key={s.id} value={s.id}>{s.mode === "chat" ? "Chat" : "Work"} · {s.title}</option>)}
+        </select>
+        <span>{sessionReady ? saveError ? "未保存" : "会话自动保存" : "正在读取会话"}</span>
+      </div>
+      {saveError && <div className="agent-session-error" role="alert">{saveError}<button className="btn btn-sm" onClick={() => { if (sessionReady) void saveConversation().catch(() => {}); else void loadConversations(); }}>重试保存/读取</button></div>}
+      {mode === "work" && <div className="agent-workspace-bar">
+        <button className="btn btn-sm btn-soft" disabled={controlsBusy} onClick={() => void pickWorkspace()}>{session.workspace ? "更换 / 重连工作区" : "选择工作区"}</button>
+        <span title={session.workspace?.path}>{session.workspace?.path || "连接本地文件夹，读取资料并保存成果"}</span>
+        {session.workspace && <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => updateSession({ workspace: undefined })}>断开</button>}
+      </div>}
+      {!localOnly && <><div className="agent-model-controls">
         <label>模型<select className="input" aria-label="Agent 模型" value={options.model} disabled={loading || !!pending} onChange={e => modelSettings.choose({ ...options, model: e.target.value })}>
           {!selectedModel && <option value={options.model}>{options.model}（暂不可用）</option>}
           {models.map(model => <option key={model.id} value={model.id}>{model.id === "deepseek-flash" ? "Flash · 自动更新" : model.name}</option>)}
@@ -524,7 +650,7 @@ export function AgentView(props: {
         <button className="btn btn-sm btn-ghost" disabled={!hasKey || modelSettings.refreshing || loading || !!pending} onClick={() => void modelSettings.refresh()} title="刷新官方模型目录">{modelSettings.refreshing ? "刷新中" : "刷新"}</button>
         <p className="agent-model-note">{modelSettings.error || (options.model === "deepseek-flash" ? "Flash 随官方自动升级 · 更高思考强度可能增加耗时与用量" : `${selectedModel?.name ?? options.model} · 更高思考强度可能增加耗时与用量`)}</p>
       </div>
-      <AgentUsage revision={usageRevision} />
+      <AgentUsage revision={usageRevision} /></>}
       {showAudit && (
         <div className="audit-panel">
           {audit.length === 0 ? (
@@ -548,6 +674,7 @@ export function AgentView(props: {
           )}
         </div>
       )}
+      </div>
       <div className="chat-list" ref={listRef}>
         {chat.length === 0 && !pending && !loading && (
           <div className="agent-welcome">
@@ -567,10 +694,10 @@ export function AgentView(props: {
               </div>
             </div>
             <div className="welcome-title">欢迎回来，想从哪里开始？</div>
-            <div className="welcome-sub">{hasKey ? "鲸鱼娘随时待命 · 可上传图片或文件" : "本地规则模式 · 配置 Key 解锁全部能力"}</div>
+            <div className="welcome-sub">{hasKey ? mode === "chat" ? "聊问题、学知识、分析附件 · 对话会持续保留" : "描述任务，组织步骤，制作并交付文件" : localOnly ? "日程、待办、记账在本机处理；复杂任务请使用 Work" : "本地规则模式 · 配置 Key 解锁全部能力"}</div>
             <div className="welcome-chips">
               {(hasKey
-                ? ["记一笔 30 元午饭", "今天有什么安排", "帮我建个待办", "本周复盘总结"]
+                ? mode === "chat" ? ["解释这份文件", "帮我润色一段文字", "今天有什么安排", "一起分析一个问题"] : ["制作一份项目介绍 PPT", "写一份 Word 项目方案", "制作月度计划表格", "本周复盘总结"]
                 : ["记一笔 30 元午饭", "建待办 写周报", "今天安排", "预算"]
               ).map((c) => (
                 <button className="welcome-chip" key={c} onClick={() => { if (c === "本周复盘总结") genWeekly(); else { setInput(c); } }}>
@@ -581,6 +708,15 @@ export function AgentView(props: {
           </div>
         )}
         <ChatHistory chat={chat} />
+        {mode === "work" && (session.plan.length > 0 || session.artifacts.length > 0 || workStatus) && <section className="agent-work-panel" aria-label="Work 执行与产物">
+          {session.plan.length > 0 && <ol className="agent-work-plan">{session.plan.map((step,i) => <li key={i} data-status={step.status}><span>{step.status === "done" ? "✓" : step.status === "running" ? "●" : "○"}</span>{step.title}<small>{step.status === "done" ? "完成" : step.status === "running" ? "进行中" : "待处理"}</small></li>)}</ol>}
+          {workStatus && <p role="status">{workStatus}</p>}
+          {session.artifacts.map(artifact => <div className="agent-artifact" key={artifact.id}>
+            <div><strong>{artifact.name}</strong><small>{artifact.format.toUpperCase()} · {(artifact.bytes / 1024).toFixed(1)} KB{artifact.path ? " · 已写入工作区" : " · 可保存"}</small>{artifact.path && <small title={artifact.path}>{artifact.path}</small>}</div>
+            <button className="btn btn-sm btn-soft" onClick={() => void saveArtifact(artifact)}>另存为</button>
+            <details><summary>查看内容</summary><pre>{artifact.content}</pre></details>
+          </div>)}
+        </section>}
         {pending && (
           <div className="confirm-card">
             <div className="confirm-head">🤖 我将执行以下操作：</div>
@@ -603,17 +739,19 @@ export function AgentView(props: {
         <div className="attach-chips">
           {attachments.map((a, i) => (
             <span className="attach-chip" key={i}>
-              <span className="attach-kind">{a.kind === "image" ? "图片" : a.kind === "text" ? "文本" : "文件"}</span>
+              <span className="attach-kind">{ATTACHMENT_LABELS[a.kind]}</span>
               {a.name}
+              {a.note && <small title={a.note}>{a.note}</small>}
               <button className="attach-remove" onClick={() => setAttachments((x) => x.filter((_, j) => j !== i))}>✕</button>
             </span>
           ))}
         </div>
       )}
+      <div className="agent-composer-meta"><span>{fileBusy ? "正在读取附件…" : mode === "work" ? "任务 · 工作区 · 文件成果" : "连续对话 · 附件分析"}</span>{!localOnly && <AgentContextUsage session={session} model={selectedModel} draft={attachmentContent(input, attachments)} tools={availableTools} />}</div>
       <div className="chat-input-row">
         <div className={"agent-avatar" + (loading ? " thinking" : "")} title="鲸鱼娘"><img src="/whale/avatar.png" alt="鲸鱼娘" /></div>
         <input ref={fileInputRef} type="file" multiple style={{ display: "none" }} onChange={(e) => { onFilesSelected(e.target.files); e.target.value = ""; }} />
-        <button className="icon-btn" onClick={() => fileInputRef.current?.click()} title="上传文件/图片"><Icon name="upload" size={18} /></button>
+        <button className="icon-btn" disabled={controlsBusy || localOnly} onClick={() => fileInputRef.current?.click()} title="上传文件/图片"><Icon name="upload" size={18} /></button>
         <button className={"icon-btn" + (listening ? " voice-on" : "")} onClick={toggleVoice} title="语音输入"><Icon name="mic" size={18} /></button>
         <textarea
           ref={inputRef}
@@ -622,10 +760,11 @@ export function AgentView(props: {
           placeholder={hasKey ? "输入你的问题，Enter 发送；Shift+Enter 换行；可上传图片/文件" : "规则模式：记一笔 X 元 / 建待办 X / 今天安排"}
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+          onPaste={e => { if (!localOnly && e.clipboardData.files.length) { e.preventDefault(); void onFilesSelected(e.clipboardData.files); } }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
           disabled={loading}
         />
-        {loading ? <button className="btn btn-soft" onClick={stopStream}>停止生成</button> : <button className="btn btn-primary" onClick={send}>发送</button>}
+        {loading ? <button className="btn btn-soft" onClick={stopStream}>停止生成</button> : <button className="btn btn-primary" disabled={controlsBusy} onClick={() => void send()}>发送</button>}
       </div>
       {showPet && createPortal(
         <PetOverlay state={state} petEvent={petEvent} onChatFocus={() => inputRef.current?.focus()} />,

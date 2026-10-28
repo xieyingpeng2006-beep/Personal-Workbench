@@ -14,7 +14,7 @@ vi.mock("../src/lib/agentStream", () => ({ AgentStream: class {
   start(history: unknown, tools: unknown, callbacks: { done: typeof stream.done }, options: unknown) { stream.start(history, tools, options); stream.done = callbacks.done; }
   cancel() {} dispose() {}
 } }));
-vi.mock("../src/lib/db", () => ({ listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]), getUsageDashboard: vi.fn() }));
+vi.mock("../src/lib/db", () => ({ loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]), getUsageDashboard: vi.fn() }));
 vi.mock("../src/components/PetOverlay", () => ({ PetOverlay: () => null, PetMenuPanel: () => null, petAnim: () => "", WHISPERS: [] }));
 const state = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
 const dashboard = () => ({ week: { calls: 2, token_in: 100, token_out: 20 }, month: { calls: 4, token_in: 300, token_out: 40 }, total: { calls: 9, token_in: 1000, token_out: 500 }, days: fillUsageDays([{ day: "2026-10-26", calls: 2, token_in: 100, token_out: 20 }], "2026-10-26") });
@@ -68,7 +68,7 @@ it("persists manual model/effort and preserves thinking context through a tool c
   fireEvent.change(screen.getByLabelText("思考强度"), { target: { value: "high" } });
   expect(loadAgentOptions()).toEqual({ model: "deepseek-v4-pro", effort: "high" });
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "查询今天的安排" } });
-  fireEvent.click(screen.getByRole("button", { name: "发送", exact: true }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "发送", exact: true })); });
   expect(stream.start.mock.calls[0][2]).toEqual({ model: "deepseek-v4-pro", effort: "high" });
   expect((screen.getByLabelText("Agent 模型") as HTMLSelectElement).disabled).toBe(true);
   await act(async () => { await stream.done!({ requestId: "one", content: "", reasoning_content: "provider reasoning context", tool_calls: [{ id: "call", function: { name: "query_schedule", arguments: "{}" } }], usage: { token_in: 100, token_out: 20 } }, () => true); });
@@ -86,7 +86,7 @@ it("keeps old model settings if saving fails and never executes truncated tool c
   fireEvent.change(screen.getByLabelText("思考强度"), { target: { value: "max" } });
   expect((screen.getByLabelText("思考强度") as HTMLSelectElement).value).toBe("none");
   expect(toast).toHaveBeenCalledWith(expect.stringContaining("保留原设置"));
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: "测试" } }); fireEvent.click(screen.getByRole("button", { name: "发送", exact: true }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "测试" } }); await act(async () => { fireEvent.click(screen.getByRole("button", { name: "发送", exact: true })); });
   await act(async () => { await stream.done!({ requestId: "x", content: "", finish_reason: "length", tool_calls: [{ id: "cut", function: { name: "create_todo", arguments: "{" } }], usage: { token_in: 1, token_out: 2 } }, () => true); });
   expect(action).not.toHaveBeenCalled(); expect(screen.getByText(/已达到单次输出上限/)).toBeTruthy();
   await waitFor(() => expect((screen.getByRole("button", { name: "发送", exact: true }) as HTMLButtonElement).disabled).toBe(false));
