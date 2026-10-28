@@ -584,6 +584,13 @@ body.reduce-transparency .confirm-card{background:#fff8e6}
 .main>.agent-panel{height:calc(100dvh - 128px);min-height:420px;flex:none}
 .agent-panel-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:none;padding:4px 0}
 .agent-panel-head>span{font-size:11px;color:var(--text-2);flex:1}
+.agent-channel-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
+.agent-channel-bar small,.agent-api-note{font-size:11px;color:var(--text-2)}
+.agent-channel-switch{display:flex;gap:4px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--color-surface)}
+.agent-channel-switch button{font-size:12px;padding:6px 10px;border-radius:7px;color:var(--text-2)}
+.agent-channel-switch button[aria-pressed="true"]{background:var(--accent);color:white}
+.agent-channel-switch button:disabled{cursor:default;opacity:.65}
+.agent-drawer .agent-channel-bar small{color:var(--wb-island-muted)}
 .agent-panel>.agent-chat{flex:1;min-height:0;margin:0}
 .agent-panel .agent-controls{flex:0 1 auto;max-height:48%;min-height:0;overflow-y:auto;scrollbar-width:thin}
 .agent-panel .chat-input-row{flex:none;margin-top:6px}

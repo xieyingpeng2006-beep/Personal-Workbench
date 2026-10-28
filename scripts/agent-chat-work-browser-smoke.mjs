@@ -37,6 +37,10 @@ try {
           }
           if (command === 'chat_stream') {
             window.__requests.push(args);
+            if (!args.tools?.some(tool => tool.function.name === 'create_artifact')) {
+              setTimeout(() => callbacks.get(listeners.get('agent-done'))?.({event:'agent-done',id:1,payload:{requestId:args.requestId,content:'自定义 Chat 已保留上下文。',tool_calls:[],usage:{token_in:40,token_out:12}}}),100);
+              return;
+            }
             setTimeout(() => callbacks.get(listeners.get('agent-done'))?.({ event: 'agent-done', id: 1, payload: { requestId: args.requestId, content: args.messages.at(-1).role==='tool' ? '任务完成，三份文件已生成。' : '', reasoning_content: 'synthetic context', tool_calls: args.messages.at(-1).role==='tool' ? [] : [{id:'plan',function:{name:'update_work_plan',arguments:JSON.stringify({steps:[{title:'整理附件内容',status:'done'},{title:'制作办公文件',status:'running'}]})}}, ...['pptx','docx','xlsx'].map(format=>({id:format,function:{name:'create_artifact',arguments:JSON.stringify({name:'测试成果.'+format,format,title:'工作区交付测试',content:format==='pptx'?JSON.stringify([{title:'项目计划',body:'目标与范围\n验证实际文件输出'},{title:'下一步',body:'检查成果并完成交付'}]):format==='docx'?'# 项目计划\n这是一份可编辑的 Word 文档。':JSON.stringify([['项目','数量'],['已完成',3]])})}}))], usage: { token_in: 80, token_out: 30 } } }), 200);
           }
           if (command === 'system_player_connect') return [];
@@ -58,6 +62,16 @@ try {
     await page.locator('.chat-bubble.assistant').waitFor();
     assert.equal(await page.evaluate(()=>window.__requests.length),0);
     await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-local.png'});
+    await page.getByRole('button',{name:'自定义版 · API',exact:true}).click();
+    await page.getByRole('textbox').fill('验证自定义 Chat');
+    await page.getByRole('button',{name:'发送',exact:true}).click();
+    await page.getByText('自定义 Chat 已保留上下文。',{exact:true}).waitFor();
+    await page.getByRole('textbox').fill('切换后保留草稿');
+    await page.getByRole('button',{name:'官网版',exact:true}).click();
+    await page.getByRole('button',{name:'自定义版 · API',exact:true}).click();
+    await page.getByText('自定义 Chat 已保留上下文。',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('textbox').inputValue(),'切换后保留草稿');
+    await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-api-chat.png'});
     await page.locator('.agent-panel-head').getByRole('button',{name:'Work',exact:true}).click();
     await page.getByRole('button',{name:'选择工作区'}).click();
     await page.locator('input[type=file]').setInputFiles([{name:'song.flac',mimeType:'audio/flac',buffer:Buffer.from('synthetic')},{name:'notes.md',mimeType:'text/markdown',buffer:Buffer.from('Synthetic project notes.')}]);
@@ -68,13 +82,15 @@ try {
     assert.equal(await page.getByText('音频 · song.flac',{exact:true}).count(),1);
     assert.equal(await page.getByText('（图片）',{exact:true}).count(),0);
     const saved=await page.evaluate(()=>window.__saved); assert.equal(saved.length,3); assert(saved.every(s=>s.bytes>1000));
-    const request=await page.evaluate(()=>window.__requests[0]); assert(JSON.stringify(request.messages).includes('song.flac')); assert(JSON.stringify(request.messages).includes('Synthetic project notes.'));
+    const request=await page.evaluate(()=>window.__requests.find(r=>r.tools.some(t=>t.function.name==='create_artifact'))); assert(JSON.stringify(request.messages).includes('song.flac')); assert(JSON.stringify(request.messages).includes('Synthetic project notes.'));
     await page.getByLabel('上下文使用情况').click();
     await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-work.png'});
     const workOverflow=await page.locator('.agent-panel').evaluate(el=>el.scrollWidth>el.clientWidth+1); assert.equal(workOverflow,false);
     await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'设置',exact:true}).click();
     await page.getByTitle('Agent 抽屉',{exact:true}).click();
     const drawer=page.locator('.agent-drawer'); assert.equal(await drawer.getByRole('button',{name:'Work',exact:true}).count(),0);
+    await drawer.getByRole('button',{name:'自定义版 · API',exact:true}).click();
+    await drawer.getByText('自定义 Chat 已保留上下文。',{exact:true}).waitFor();
     await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-drawer.png'});
     assert.equal(await drawer.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
     await page.reload();
@@ -82,7 +98,7 @@ try {
     await page.locator('.agent-panel-head').getByRole('button',{name:'Work',exact:true}).click();
     await page.getByText('任务完成，三份文件已生成。',{exact:true}).waitFor();
     assert.equal(await page.locator('.agent-artifact').count(),3);
-    report.scenarios.push({width,height,dark,workOverflow,saved,restored:true,chatApiCalls:0});
+    report.scenarios.push({width,height,dark,workOverflow,saved,restored:true,webAndLocalApiCalls:0,customChatApiCalls:1,channelSwitch:true});
     await context.close();
   }
   assert.deepEqual(report.errors, []);

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { RequestScope } from "../../lib/requests";
@@ -44,6 +44,7 @@ interface SpeechEventLike {
   results: { length: number; [i: number]: { [j: number]: { transcript: string } } };
 }
 
+export interface AgentDraft { input: string; attachments: ChatAttachment[]; sessionId?: string }
 export function AgentView(props: {
   state: AppState;
   createRecord: (kind: "schedule" | "todo" | "txn", obj: RecordInput) => Promise<string>;
@@ -56,6 +57,9 @@ export function AgentView(props: {
   workOnly?: boolean;
   localOnly?: boolean;
   embedded?: boolean;
+  requireApi?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+  draftRef?: RefObject<AgentDraft>;
 }) {
   const { state, createRecord, removeRecord, showToast, showPet, runAgentAction, undoAgentAction, chatOnly = false, workOnly = false, localOnly = false, embedded = false } = props;
   const sessionAllowed = (s: AgentSessionSummary) => (!chatOnly || s.mode === "chat") && (!workOnly || s.mode === "work");
@@ -75,12 +79,13 @@ export function AgentView(props: {
     setSession(sessionRef.current);
   };
   const setChat = (fn: (messages: ChatMessage[]) => ChatMessage[]) => updateSession({ chat: fn(sessionRef.current.chat) });
-  const [input, setInput] = useState("");
-  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [input, setInput] = useState(() => props.draftRef?.current.input ?? "");
+  const [attachments, setAttachments] = useState<ChatAttachment[]>(() => props.draftRef?.current.attachments ?? []);
   const [loading, setLoading] = useState(false);
   const loadingRef = useRef(false);
   loadingRef.current = loading;
   const [hasKey, setHasKey] = useState(false);
+  const [keyReady, setKeyReady] = useState(false);
   const [listening, setListening] = useState(false);
   const [pending, setPending] = useState<{ previews: string[]; toolCalls: ToolCallRaw[] } | null>(null);
   const [audit, setAudit] = useState<AgentAction[]>([]);
@@ -109,8 +114,9 @@ export function AgentView(props: {
     try { await persistSession(value); if (mountedRef.current) setSaveError(""); }
     catch (e) { if (mountedRef.current) setSaveError("会话尚未保存：" + String(e)); throw e; }
   };
-  const selectSession = (value: AgentSession) => {
-    fileEpoch.current++; setAttachments([]); setFileBusy(false); setInput("");
+  const selectSession = (value: AgentSession, preserveDraft = false) => {
+    fileEpoch.current++; setFileBusy(false);
+    if (!preserveDraft) { setAttachments([]); setInput(""); }
     historyRef.current = settleInterrupted(value.history);
     sessionRef.current = { ...value, history: historyRef.current };
     setSession(sessionRef.current); setSaveError(""); setWorkStatus("");
@@ -131,12 +137,15 @@ export function AgentView(props: {
     try {
       const all = await listSessions(); const values = all.filter(sessionAllowed);
       if (!mountedRef.current) return;
-      const selected = values[0] ? await readSession(values[0].id) : newSession(workOnly ? "work" : "chat");
+      const target = values.find(s => s.id === props.draftRef?.current.sessionId) ?? values[0];
+      const selected = target ? await readSession(target.id) : newSession(workOnly ? "work" : "chat");
       if (!mountedRef.current) return;
-      setSessions(values); selectSession(selected); setSessionReady(true); setSaveError("");
+      setSessions(values); selectSession(selected, true); setSessionReady(true); setSaveError("");
     } catch (e) { if (mountedRef.current) setSaveError("会话读取失败，原数据已保留：" + String(e)); }
   };
   useEffect(() => { void loadConversations(); }, []);
+  useEffect(() => { if (props.draftRef && sessionReady) props.draftRef.current = { input, attachments, sessionId: session.id }; }, [input, attachments, props.draftRef, session.id, sessionReady]);
+  useEffect(() => { props.onBusyChange?.(loading || !!pending || fileBusy); }, [loading, pending, fileBusy, props.onBusyChange]);
   useEffect(() => {
     if (sessionReady) void saveConversation().catch(() => {});
   }, [chat, session.plan, session.artifacts, session.workspace]);
@@ -209,8 +218,8 @@ export function AgentView(props: {
 
   useEffect(() => {
     let active = true;
-    if (localOnly) { setHasKey(false); return; }
-    invoke<boolean>("has_api_key").then((value) => { if (active) setHasKey(value); }).catch((error) => { if (active) { setHasKey(false); showToast("密钥读取失败：" + String(error)); } });
+    if (localOnly) { setHasKey(false); setKeyReady(true); return; }
+    invoke<boolean>("has_api_key").then((value) => { if (active) setHasKey(value); }).catch((error) => { if (active) { setHasKey(false); showToast("密钥读取失败：" + String(error)); } }).finally(() => { if (active) setKeyReady(true); });
     return () => { active = false; };
   }, [localOnly]);
   useEffect(() => {
@@ -461,6 +470,7 @@ export function AgentView(props: {
   const send = async () => {
     const q = input.trim();
     if ((!q && attachments.length === 0) || loading || pending || fileBusy || !sessionReady || loadingRef.current) return;
+    if (props.requireApi && !hasKey) { showToast(keyReady ? "请先在设置中配置 API Key；当前不会自动切换官网或本地规则" : "正在检查 API 配置，请稍后重试"); return; }
     if (hasKey && !prepareTurn()) return;
     const selected = attachments;
     const content = attachmentContent(q, selected);
@@ -468,11 +478,13 @@ export function AgentView(props: {
     if (!hasKey) {
       const epoch = actionEpoch.current;
       setChat(m => [...m, { role: "user", content: q, attachments: selected }]);
+      if (!historyRef.current.length) historyRef.current.push(buildSystem(), buildContextMsg());
+      historyRef.current.push({ role: "user", content });
       setInput(""); setAttachments([]);
       loadingRef.current = true; setLoading(true);
       try {
         const reply = selected.length ? "当前未配置模型 Key。附件已保留，内容尚未发送给模型；请在设置配置 Key 后继续。" : await ruleMode(q) || "本地助手支持：记一笔 30 元午饭、建待办 写周报、今天安排、待办、预算。通用聊天请返回官方网页；复杂工作台操作和文件制作请使用 Work。";
-        if (mountedRef.current && epoch === actionEpoch.current) setChat(m => [...m, { role: "assistant", content: reply }]);
+        if (mountedRef.current && epoch === actionEpoch.current) { historyRef.current.push({ role: "assistant", content: reply }); setChat(m => [...m, { role: "assistant", content: reply }]); }
       } catch (e) { showToast("执行失败：" + String(e)); }
       finally { if (mountedRef.current && epoch === actionEpoch.current) { loadingRef.current = false; setLoading(false); } }
       return;
@@ -571,6 +583,7 @@ export function AgentView(props: {
 
   const genWeekly = async () => {
     if (loading || pending || !sessionReady || fileBusy) return;
+    if (props.requireApi && !hasKey) { showToast("请先在设置中配置 API Key"); return; }
     toolRounds.current = 0;
     if (hasKey && !prepareTurn()) return;
     const today = todayStr();
@@ -620,7 +633,7 @@ export function AgentView(props: {
           {(chatOnly ? ["chat"] as const : ["chat", "work"] as const).map(value => <button key={value} className={mode === value ? "active" : ""} aria-pressed={mode === value} disabled={controlsBusy} onClick={() => void switchSession(value)}>{value === "chat" ? "Chat" : "Work"}</button>)}
         </div>}
         <div className="agent-head-tools">
-          <span className={"tag " + (hasKey ? "tag-income" : "tag-soft")}>{hasKey ? "已连接" : localOnly ? "本地助手 · 不调用 API" : "规则模式"}</span>
+          <span className={"tag " + (hasKey ? "tag-income" : "tag-soft")}>{hasKey ? props.requireApi ? "API Key 已配置" : "已连接" : localOnly ? "本地助手 · 不调用 API" : props.requireApi ? keyReady ? "未配置 API Key" : "检查 API 配置…" : "规则模式"}</span>
           <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => void switchSession(mode, undefined, true)}>新会话</button>
           <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={genWeekly}>周报</button>
           <button className="btn btn-sm btn-soft" onClick={() => { setShowAudit((v) => !v); if (!showAudit) loadAudit(); }}>操作记录{audit.length > 0 ? ` ${audit.length}` : ""}</button>
@@ -634,6 +647,7 @@ export function AgentView(props: {
         <span>{sessionReady ? saveError ? "未保存" : "会话自动保存" : "正在读取会话"}</span>
       </div>
       {saveError && <div className="agent-session-error" role="alert">{saveError}<button className="btn btn-sm" onClick={() => { if (sessionReady) void saveConversation().catch(() => {}); else void loadConversations(); }}>重试保存/读取</button></div>}
+      {props.requireApi && keyReady && !hasKey && <p className="agent-api-note" role="status">请在设置中配置 DeepSeek API Key。官网账号登录不会自动提供 API 额度。</p>}
       {mode === "work" && <div className="agent-workspace-bar">
         <button className="btn btn-sm btn-soft" disabled={controlsBusy} onClick={() => void pickWorkspace()}>{session.workspace ? "更换 / 重连工作区" : "选择工作区"}</button>
         <span title={session.workspace?.path}>{session.workspace?.path || "连接本地文件夹，读取资料并保存成果"}</span>
@@ -694,9 +708,9 @@ export function AgentView(props: {
               </div>
             </div>
             <div className="welcome-title">欢迎回来，想从哪里开始？</div>
-            <div className="welcome-sub">{hasKey ? mode === "chat" ? "聊问题、学知识、分析附件 · 对话会持续保留" : "描述任务，组织步骤，制作并交付文件" : localOnly ? "日程、待办、记账在本机处理；复杂任务请使用 Work" : "本地规则模式 · 配置 Key 解锁全部能力"}</div>
+            <div className="welcome-sub">{hasKey ? mode === "chat" ? "聊问题、学知识、分析附件 · 对话会持续保留" : "描述任务，组织步骤，制作并交付文件" : localOnly ? "日程、待办、记账在本机处理；复杂任务请使用 Work" : props.requireApi ? "配置 API Key 后开始 · 对话和附件保存在工作台" : "本地规则模式 · 配置 Key 解锁全部能力"}</div>
             <div className="welcome-chips">
-              {(hasKey
+              {((hasKey || props.requireApi)
                 ? mode === "chat" ? ["解释这份文件", "帮我润色一段文字", "今天有什么安排", "一起分析一个问题"] : ["制作一份项目介绍 PPT", "写一份 Word 项目方案", "制作月度计划表格", "本周复盘总结"]
                 : ["记一笔 30 元午饭", "建待办 写周报", "今天安排", "预算"]
               ).map((c) => (
@@ -747,7 +761,7 @@ export function AgentView(props: {
           ))}
         </div>
       )}
-      <div className="agent-composer-meta"><span>{fileBusy ? "正在读取附件…" : mode === "work" ? "任务 · 工作区 · 文件成果" : "连续对话 · 附件分析"}</span>{!localOnly && <AgentContextUsage session={session} model={selectedModel} draft={attachmentContent(input, attachments)} tools={availableTools} />}</div>
+      <div className="agent-composer-meta"><span>{fileBusy ? "正在读取附件…" : mode === "work" ? "任务 · 工作区 · 文件成果" : localOnly ? "本地规则 · 日程 / 待办 / 记账" : "连续对话 · 附件分析"}</span>{!localOnly && <AgentContextUsage session={session} model={selectedModel} draft={attachmentContent(input, attachments)} tools={availableTools} />}</div>
       <div className="chat-input-row">
         <div className={"agent-avatar" + (loading ? " thinking" : "")} title="鲸鱼娘"><img src="/whale/avatar.png" alt="鲸鱼娘" /></div>
         <input ref={fileInputRef} type="file" multiple style={{ display: "none" }} onChange={(e) => { onFilesSelected(e.target.files); e.target.value = ""; }} />
@@ -757,7 +771,7 @@ export function AgentView(props: {
           ref={inputRef}
           className="input chat-input"
           rows={1}
-          placeholder={hasKey ? "输入你的问题，Enter 发送；Shift+Enter 换行；可上传图片/文件" : "规则模式：记一笔 X 元 / 建待办 X / 今天安排"}
+          placeholder={hasKey ? "输入你的问题，Enter 发送；Shift+Enter 换行；可上传图片/文件" : props.requireApi ? "配置 API Key 后发送；可以先输入草稿" : "规则模式：记一笔 X 元 / 建待办 X / 今天安排"}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onPaste={e => { if (!localOnly && e.clipboardData.files.length) { e.preventDefault(); void onFilesSelected(e.clipboardData.files); } }}

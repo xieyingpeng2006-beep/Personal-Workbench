@@ -1,12 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { AgentView } from "../src/components/views/AgentView";
+import { AgentPanel } from "../src/components/AgentPanel";
 import { FALLBACK_MODELS } from "../src/lib/agentModels";
 import type { AgentSession } from "../src/lib/agentConversation";
 import type { ToolDoneResp } from "../src/lib/agentStream";
 import { invoke } from "@tauri-apps/api/core";
 const fixture = vi.hoisted(() => ({ sessions: new Map<string, AgentSession>(), failSave: false, start: vi.fn(), done: null as null | ((r: ToolDoneResp, c: () => boolean) => Promise<void>), error: null as null | ((e: unknown) => void) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("../src/lib/db", () => ({
   loadAgentSessions: vi.fn(async () => [...fixture.sessions.values()].sort((a,b) => b.updated - a.updated)),
   loadAgentSession: vi.fn(async (id: string) => fixture.sessions.get(id)),
@@ -21,6 +23,7 @@ vi.mock("../src/lib/agentStream", () => ({ AgentStream: class {
 vi.mock("../src/components/PetOverlay", () => ({ PetOverlay: () => null, PetMenuPanel: () => null, petAnim: () => "", WHISPERS: [] }));
 const props = {state:{ schedule:[],todo:[],txn:[],accounts:[],settings:{budget:0,reduceTransparency:false,taskFile:""}},createRecord:vi.fn(),removeRecord:vi.fn(),runAgentAction:vi.fn(),undoAgentAction:vi.fn(),showToast:vi.fn()};
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   fixture.sessions.clear(); fixture.start.mockClear(); fixture.failSave=false; localStorage.clear(); HTMLElement.prototype.scrollTo=vi.fn();
   vi.mocked(invoke).mockImplementation(async name => name === "has_api_key" ? true : name === "deepseek_models" ? FALLBACK_MODELS : name === "agent_workspace_pick" ? {id:"grant",path:"D:\\Fixture"} : name === "agent_artifact_save" ? "D:\\Fixture\\成果.md" : null);
 });
@@ -74,4 +77,47 @@ it("local helper never reads the API key or calls paid chat even with a configur
   expect(fixture.start).not.toHaveBeenCalled();
   expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "has_api_key" || name === "deepseek_models" || name === "chat_stream")).toBe(false);
   expect(screen.queryByLabelText("Agent 模型")).toBeNull();
+});
+it("switches official/API Chat, protects active turns, preserves drafts and restores the chosen channel", async () => {
+  const view=render(<AgentPanel {...props}/>);
+  expect(screen.getByRole("button",{name:"官网版",exact:true}).getAttribute("aria-pressed")).toBe("true");
+  expect(fixture.start).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"自定义版 · API",exact:true}));
+  await send("自定义聊天测试");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)![1])).not.toContain("create_artifact");
+  expect((screen.getByRole("button",{name:"官网版",exact:true}) as HTMLButtonElement).disabled).toBe(true);
+  await done("自定义回答");
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:"保留草稿"}});
+  fireEvent.change(view.container.querySelector('input[type="file"]')!,{target:{files:[new File(["notes"],"draft.txt")]}});
+  await screen.findByText("draft.txt"); await ready();
+  fireEvent.click(screen.getByRole("button",{name:"官网版",exact:true}));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"本地助手",exact:true})); await ready();
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"新会话",exact:true}));});
+  await send("今天安排"); await screen.findByText("今天暂无日程。");
+  fireEvent.click(screen.getByRole("button",{name:"自定义版 · API",exact:true}));
+  await ready();
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("保留草稿");
+  expect(screen.getByText("draft.txt")).toBeTruthy(); expect(screen.getByText("自定义回答")).toBeTruthy();
+  expect(screen.queryByText("今天暂无日程。")).toBeNull();
+  expect(localStorage.getItem("wb_chat_channel")).toBe("api");
+  view.unmount(); render(<AgentPanel {...props}/>); await ready();
+  expect(screen.getByRole("button",{name:"自定义版 · API",exact:true}).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("textbox")).toBeTruthy();
+});
+it("drawer offers both Chat channels with its own preference, never Work", async () => {
+  localStorage.setItem("wb_chat_channel","api");
+  render(<AgentPanel {...props} chatOnly/>);
+  expect(screen.getByRole("button",{name:"官网版",exact:true}).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button",{name:"自定义版 · API",exact:true})); await ready();
+  expect(screen.queryByRole("button",{name:"Work",exact:true})).toBeNull();
+  expect(localStorage.getItem("wb_chat_drawer_channel")).toBe("api");
+});
+it("custom Chat with no key does not silently execute local rules or erase the draft", async () => {
+  vi.mocked(invoke).mockResolvedValue(false);
+  render(<AgentView {...props} chatOnly requireApi/>); await ready();
+  await send("建待办 不应执行");
+  expect(fixture.start).not.toHaveBeenCalled();
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("建待办 不应执行");
+  expect(screen.getByText(/请在设置中配置 DeepSeek API Key/)).toBeTruthy();
 });

@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AgentView } from "./views/AgentView";
+import { AgentView, type AgentDraft } from "./views/AgentView";
+
+type ChatChannel = "web" | "api";
+function savedChannel(key: string): ChatChannel {
+  try { return localStorage.getItem(key) === "api" ? "api" : "web"; } catch { return "web"; }
+}
 
 function DeepSeekWeb() {
   const host = useRef<HTMLDivElement>(null);
@@ -49,21 +54,34 @@ function DeepSeekWeb() {
 }
 
 export function AgentPanel(props: ComponentProps<typeof AgentView>) {
+  const channelKey = props.chatOnly ? "wb_chat_drawer_channel" : "wb_chat_channel";
+  const [channel, setChannel] = useState<ChatChannel>(() => savedChannel(channelKey));
   const [mode, setMode] = useState<"chat" | "work">("chat");
   const [local, setLocal] = useState(false);
   const [busy, setBusy] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const update = () => setBusy(!!root.current?.querySelector('.confirm-card, .agent-avatar.thinking'));
-    const observer = new MutationObserver(update); if (root.current) observer.observe(root.current, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
-  return <section className="agent-panel" ref={root}>
+  const apiDraft = useRef<AgentDraft>({ input: "", attachments: [] });
+  const localDraft = useRef<AgentDraft>({ input: "", attachments: [] });
+  const workDraft = useRef<AgentDraft>({ input: "", attachments: [] });
+  const chooseChannel = (value: ChatChannel) => {
+    if (busy) return;
+    setChannel(value); setLocal(false);
+    try { localStorage.setItem(channelKey, value); } catch { props.showToast("通道已切换，但偏好未能保存"); }
+  };
+  return <section className="agent-panel">
     <div className="agent-panel-head">
       <div className="agent-mode-switch" role="group" aria-label="Chat / Work 模式"><button className={mode === "chat" ? "active" : ""} aria-pressed={mode === "chat"} disabled={busy} onClick={() => setMode("chat")}>Chat</button>{!props.chatOnly && <button className={mode === "work" ? "active" : ""} aria-pressed={mode === "work"} disabled={busy} onClick={() => setMode("work")}>Work</button>}</div>
-      <span>{mode === "chat" ? "官方网页" : "API · 任务与文件"}</span>
-      {mode === "chat" && <button className="btn btn-sm btn-soft" disabled={busy} onClick={() => setLocal(v => !v)}>{local ? "返回网页" : "本地助手"}</button>}
+      <span>{mode === "work" ? "API · 任务与文件" : local ? "本地规则 · 不调用 API" : channel === "web" ? "官网账号 · 网页服务" : "自定义界面 · API 按量计费"}</span>
+      {mode === "chat" && channel === "web" && <button className="btn btn-sm btn-soft" disabled={busy} onClick={() => setLocal(v => !v)}>{local ? "返回网页" : "本地助手"}</button>}
     </div>
-    {mode === "chat" ? local ? <AgentView {...props} key="local" embedded localOnly chatOnly workOnly={false} /> : <DeepSeekWeb/> : <AgentView {...props} key="work" embedded chatOnly={false} workOnly />}
+    {mode === "chat" && <div className="agent-channel-bar">
+      <div className="agent-channel-switch" role="group" aria-label="Chat 通道">
+        <button aria-pressed={channel === "web"} disabled={busy} onClick={() => chooseChannel("web")}>官网版</button>
+        <button aria-pressed={channel === "api"} disabled={busy} onClick={() => chooseChannel("api")}>自定义版 · API</button>
+      </div>
+      <small>{busy ? "任务进行中，请先停止或完成确认再切换" : "两种通道均需联网；官网与 API 对话分别保存"}</small>
+    </div>}
+    {mode === "work" ? <AgentView {...props} key="work" embedded localOnly={false} chatOnly={false} workOnly requireApi onBusyChange={setBusy} draftRef={workDraft} />
+      : channel === "api" ? <AgentView {...props} key="api" embedded localOnly={false} chatOnly workOnly={false} requireApi onBusyChange={setBusy} draftRef={apiDraft} />
+      : local ? <AgentView {...props} key="local" embedded localOnly chatOnly workOnly={false} onBusyChange={setBusy} draftRef={localDraft} /> : <DeepSeekWeb/>}
   </section>;
 }
