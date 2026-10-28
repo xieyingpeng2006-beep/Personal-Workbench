@@ -35,7 +35,7 @@ it("preserves prior context after failure, stop, unmount and reopening", async (
   const view=render(<AgentView {...props}/>); await send("项目名称是蓝鲸"); await done("记住了蓝鲸");
   await send("继续"); act(()=>fixture.error!("network error"));
   await send("项目叫什么"); expect(JSON.stringify(fixture.start.mock.calls.at(-1)![0])).toContain("项目名称是蓝鲸");
-  fireEvent.click(screen.getByText("停止生成")); view.unmount();
+  fireEvent.click(screen.getByRole("button", { name: "停止生成" })); view.unmount();
   render(<AgentView {...props}/>); await ready(); expect(screen.getByText("记住了蓝鲸")).toBeTruthy();
   await send("再次确认"); expect(JSON.stringify(fixture.start.mock.calls.at(-1)![0])).toContain("项目名称是蓝鲸");
 });

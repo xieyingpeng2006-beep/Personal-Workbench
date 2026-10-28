@@ -72,14 +72,15 @@ export function AgentPanel(props: ComponentProps<typeof AgentView>) {
       <div className="agent-mode-switch" role="group" aria-label="Chat / Work 模式"><button className={mode === "chat" ? "active" : ""} aria-pressed={mode === "chat"} disabled={busy} onClick={() => setMode("chat")}>Chat</button>{!props.chatOnly && <button className={mode === "work" ? "active" : ""} aria-pressed={mode === "work"} disabled={busy} onClick={() => setMode("work")}>Work</button>}</div>
       <span>{mode === "work" ? "API · 任务与文件" : local ? "本地规则 · 不调用 API" : channel === "web" ? "官网账号 · 网页服务" : "自定义界面 · API 按量计费"}</span>
       {mode === "chat" && channel === "web" && <button className="btn btn-sm btn-soft" disabled={busy} onClick={() => setLocal(v => !v)}>{local ? "返回网页" : "本地助手"}</button>}
-    </div>
     {mode === "chat" && <div className="agent-channel-bar">
       <div className="agent-channel-switch" role="group" aria-label="Chat 通道">
         <button aria-pressed={channel === "web"} disabled={busy} onClick={() => chooseChannel("web")}>官网版</button>
         <button aria-pressed={channel === "api"} disabled={busy} onClick={() => chooseChannel("api")}>自定义版 · API</button>
       </div>
-      <small>{busy ? "任务进行中，请先停止或完成确认再切换" : "两种通道均需联网；官网与 API 对话分别保存"}</small>
+      <span className="agent-channel-info" title="两种通道均需联网；官网与 API 对话分别保存" aria-label="两种通道均需联网；官网与 API 对话分别保存">ⓘ</span>
     </div>}
+    </div>
+    {busy && <small className="agent-channel-busy" role="status">任务进行中，请先停止或完成确认再切换</small>}
     {mode === "work" ? <AgentView {...props} key="work" embedded localOnly={false} chatOnly={false} workOnly requireApi onBusyChange={setBusy} draftRef={workDraft} />
       : channel === "api" ? <AgentView {...props} key="api" embedded localOnly={false} chatOnly workOnly={false} requireApi onBusyChange={setBusy} draftRef={apiDraft} />
       : local ? <AgentView {...props} key="local" embedded localOnly chatOnly workOnly={false} onBusyChange={setBusy} draftRef={localDraft} /> : <DeepSeekWeb/>}

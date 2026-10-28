@@ -33,6 +33,7 @@ import "./styles/ui.css";
 import "./styles/personalization.css";
 import "./styles/alignment.css";
 import "./styles/musicPolish.css";
+import "./styles/agentLayout.css";
 
 // Dialog/search/toast/navigation state must not re-render unchanged page trees.
 // Defined outside App so memoization never remounts a page or its local state.

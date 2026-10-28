@@ -8,9 +8,10 @@ import { Icon } from "../../lib/icons";
 import type { ToolExecution } from "../../lib/agentMutations";
 import { executeAgentQuery } from "../../lib/agentQueries";
 import { listAgentActions, AgentAction, listMemory } from "../../lib/db";
-import { EFFORT_LABELS, supportsOptions, type AgentOptions, type ThinkingEffort } from "../../lib/agentModels";
+import { supportsOptions, type AgentOptions } from "../../lib/agentModels";
 import { useAgentModels } from "../../hooks/useAgentModels";
 import { AgentUsage } from "../AgentUsage";
+import { AgentModelPicker } from "../AgentModelPicker";
 import { AgentContextUsage } from "../AgentContextUsage";
 import { ATTACHMENT_LABELS, attachmentContent, processAttachment, type ChatAttachment } from "../../lib/agentAttachments";
 import { agentSystem, WORK_TOOLS, parsePlan, parseArtifact, generateArtifact, bytesBase64, type AgentMode, type WorkArtifact } from "../../lib/agentWork";
@@ -90,6 +91,14 @@ export function AgentView(props: {
   const [pending, setPending] = useState<{ previews: string[]; toolCalls: ToolCallRaw[] } | null>(null);
   const [audit, setAudit] = useState<AgentAction[]>([]);
   const [showAudit, setShowAudit] = useState(false);
+  const [showUsage, setShowUsage] = useState(false);
+  const moreRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const outside = (e: PointerEvent) => { if (moreRef.current && !moreRef.current.contains(e.target as Node)) moreRef.current.open = false; };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape" && moreRef.current?.open) { moreRef.current.open = false; moreRef.current.querySelector("summary")?.focus(); } };
+    document.addEventListener("pointerdown", outside); document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
+  }, []);
   const [usageRevision, setUsageRevision] = useState(0);
   const modelSettings = useAgentModels(hasKey, showToast);
   const { options, models } = modelSettings;
@@ -223,7 +232,11 @@ export function AgentView(props: {
     return () => { active = false; };
   }, [localOnly]);
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+    const list = listRef.current;
+    if (!list) return;
+    const empty = chat.length === 0 && !loading && !pending;
+    const reduced = document.body.classList.contains("reduce-motion") || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    list.scrollTo({ top: empty ? 0 : list.scrollHeight, behavior: empty || reduced ? "instant" : "smooth" });
   }, [chat, loading, pending, streamingText]);
 
   const buildSystem = (): Record<string, unknown> => ({
@@ -633,10 +646,13 @@ export function AgentView(props: {
           {(chatOnly ? ["chat"] as const : ["chat", "work"] as const).map(value => <button key={value} className={mode === value ? "active" : ""} aria-pressed={mode === value} disabled={controlsBusy} onClick={() => void switchSession(value)}>{value === "chat" ? "Chat" : "Work"}</button>)}
         </div>}
         <div className="agent-head-tools">
-          <span className={"tag " + (hasKey ? "tag-income" : "tag-soft")}>{hasKey ? props.requireApi ? "API Key 已配置" : "已连接" : localOnly ? "本地助手 · 不调用 API" : props.requireApi ? keyReady ? "未配置 API Key" : "检查 API 配置…" : "规则模式"}</span>
-          <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => void switchSession(mode, undefined, true)}>新会话</button>
-          <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={genWeekly}>周报</button>
-          <button className="btn btn-sm btn-soft" onClick={() => { setShowAudit((v) => !v); if (!showAudit) loadAudit(); }}>操作记录{audit.length > 0 ? ` ${audit.length}` : ""}</button>
+          <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => void switchSession(mode, undefined, true)}><Icon name="plus" size={15}/>新会话</button>
+          <details className="agent-more" ref={moreRef} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}><summary aria-label="会话工具" title="会话工具">···</summary><div className="agent-more-menu" onClick={e => { if ((e.target as HTMLElement).closest("button") && moreRef.current) moreRef.current.open = false; }}>
+            <span className={"tag " + (hasKey ? "tag-income" : "tag-soft")}>{hasKey ? props.requireApi ? "API Key 已配置" : "已连接" : localOnly ? "本地助手 · 不调用 API" : props.requireApi ? keyReady ? "未配置 API Key" : "检查 API 配置…" : "规则模式"}</span>
+            <button disabled={controlsBusy} onClick={genWeekly}>周报</button>
+            {!localOnly && <button aria-expanded={showUsage} onClick={() => { setShowUsage(v => !v); setShowAudit(false); }}>Token 用量</button>}
+            <button aria-expanded={showAudit} onClick={() => { setShowAudit(v => !v); setShowUsage(false); if (!showAudit) loadAudit(); }}>操作记录{audit.length > 0 ? ` ${audit.length}` : ""}</button>
+          </div></details>
         </div>
       </div>
       <div className="agent-session-bar">
@@ -644,27 +660,11 @@ export function AgentView(props: {
           <option value={session.id}>{mode === "chat" ? "Chat" : "Work"} · {session.title}</option>
           {sessions.filter(s => s.id !== session.id).map(s => <option key={s.id} value={s.id}>{s.mode === "chat" ? "Chat" : "Work"} · {s.title}</option>)}
         </select>
-        <span>{sessionReady ? saveError ? "未保存" : "会话自动保存" : "正在读取会话"}</span>
+        <span title={sessionReady ? saveError ? "未保存" : "会话自动保存" : "正在读取会话"}>{sessionReady ? saveError ? "未保存" : "自动保存" : "读取中"}</span>
       </div>
       {saveError && <div className="agent-session-error" role="alert">{saveError}<button className="btn btn-sm" onClick={() => { if (sessionReady) void saveConversation().catch(() => {}); else void loadConversations(); }}>重试保存/读取</button></div>}
       {props.requireApi && keyReady && !hasKey && <p className="agent-api-note" role="status">请在设置中配置 DeepSeek API Key。官网账号登录不会自动提供 API 额度。</p>}
-      {mode === "work" && <div className="agent-workspace-bar">
-        <button className="btn btn-sm btn-soft" disabled={controlsBusy} onClick={() => void pickWorkspace()}>{session.workspace ? "更换 / 重连工作区" : "选择工作区"}</button>
-        <span title={session.workspace?.path}>{session.workspace?.path || "连接本地文件夹，读取资料并保存成果"}</span>
-        {session.workspace && <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => updateSession({ workspace: undefined })}>断开</button>}
-      </div>}
-      {!localOnly && <><div className="agent-model-controls">
-        <label>模型<select className="input" aria-label="Agent 模型" value={options.model} disabled={loading || !!pending} onChange={e => modelSettings.choose({ ...options, model: e.target.value })}>
-          {!selectedModel && <option value={options.model}>{options.model}（暂不可用）</option>}
-          {models.map(model => <option key={model.id} value={model.id}>{model.id === "deepseek-flash" ? "Flash · 自动更新" : model.name}</option>)}
-        </select></label>
-        <label>思考强度<select className="input" aria-label="思考强度" value={options.effort} disabled={loading || !!pending} onChange={e => modelSettings.choose({ ...options, effort: e.target.value as ThinkingEffort })}>
-          {(Object.entries(EFFORT_LABELS) as [ThinkingEffort, string][]).map(([value, label]) => <option value={value} key={value} disabled={value !== "none" && !selectedModel?.effort.supported_levels.includes(value)}>{label}</option>)}
-        </select></label>
-        <button className="btn btn-sm btn-ghost" disabled={!hasKey || modelSettings.refreshing || loading || !!pending} onClick={() => void modelSettings.refresh()} title="刷新官方模型目录">{modelSettings.refreshing ? "刷新中" : "刷新"}</button>
-        <p className="agent-model-note">{modelSettings.error || (options.model === "deepseek-flash" ? "Flash 随官方自动升级 · 更高思考强度可能增加耗时与用量" : `${selectedModel?.name ?? options.model} · 更高思考强度可能增加耗时与用量`)}</p>
-      </div>
-      <AgentUsage revision={usageRevision} /></>}
+      {showUsage && !localOnly && <AgentUsage revision={usageRevision} defaultOpen />}
       {showAudit && (
         <div className="audit-panel">
           {audit.length === 0 ? (
@@ -749,6 +749,12 @@ export function AgentView(props: {
           </div>
         )}
       </div>
+      <div className="agent-composer">
+      {mode === "work" && <div className="agent-workspace-bar">
+        <button className="btn btn-sm btn-soft" disabled={controlsBusy} onClick={() => void pickWorkspace()}>{session.workspace ? "更换 / 重连工作区" : "选择工作区"}</button>
+        <span title={session.workspace?.path}>{session.workspace?.path || "连接本地文件夹，读取资料并保存成果"}</span>
+        {session.workspace && <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => updateSession({ workspace: undefined })}>断开</button>}
+      </div>}
       {attachments.length > 0 && (
         <div className="attach-chips">
           {attachments.map((a, i) => (
@@ -763,22 +769,31 @@ export function AgentView(props: {
       )}
       <div className="agent-composer-meta"><span>{fileBusy ? "正在读取附件…" : mode === "work" ? "任务 · 工作区 · 文件成果" : localOnly ? "本地规则 · 日程 / 待办 / 记账" : "连续对话 · 附件分析"}</span>{!localOnly && <AgentContextUsage session={session} model={selectedModel} draft={attachmentContent(input, attachments)} tools={availableTools} />}</div>
       <div className="chat-input-row">
-        <div className={"agent-avatar" + (loading ? " thinking" : "")} title="鲸鱼娘"><img src="/whale/avatar.png" alt="鲸鱼娘" /></div>
         <input ref={fileInputRef} type="file" multiple style={{ display: "none" }} onChange={(e) => { onFilesSelected(e.target.files); e.target.value = ""; }} />
-        <button className="icon-btn" disabled={controlsBusy || localOnly} onClick={() => fileInputRef.current?.click()} title="上传文件/图片"><Icon name="upload" size={18} /></button>
-        <button className={"icon-btn" + (listening ? " voice-on" : "")} onClick={toggleVoice} title="语音输入"><Icon name="mic" size={18} /></button>
         <textarea
           ref={inputRef}
           className="input chat-input"
           rows={1}
-          placeholder={hasKey ? "输入你的问题，Enter 发送；Shift+Enter 换行；可上传图片/文件" : props.requireApi ? "配置 API Key 后发送；可以先输入草稿" : "规则模式：记一笔 X 元 / 建待办 X / 今天安排"}
+          aria-label="消息"
+          title="Enter 发送 · Shift+Enter 换行 · 支持文件和图片"
+          placeholder={hasKey ? "输入你的问题，或添加文件…" : props.requireApi ? "配置 API Key 后发送；可以先输入草稿" : "规则模式：记一笔 X 元 / 建待办 X / 今天安排"}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onPaste={e => { if (!localOnly && e.clipboardData.files.length) { e.preventDefault(); void onFilesSelected(e.clipboardData.files); } }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
           disabled={loading}
         />
-        {loading ? <button className="btn btn-soft" onClick={stopStream}>停止生成</button> : <button className="btn btn-primary" disabled={controlsBusy} onClick={() => void send()}>发送</button>}
+        <div className="agent-composer-toolbar">
+          <button className="icon-btn agent-attach" disabled={controlsBusy || localOnly} onClick={() => fileInputRef.current?.click()} title="上传文件/图片" aria-label="上传文件/图片"><Icon name="plus" size={21} /></button>
+          <span className="agent-composer-hint">{localOnly ? "本地助手" : "文件与图片"}</span>
+          <div className="agent-composer-actions" data-loading={loading}>
+            {loading && <span className="agent-generating" role="status" aria-label="正在生成"/>}
+            {!localOnly && <AgentModelPicker settings={modelSettings} disabled={controlsBusy} hasKey={hasKey} />}
+            <button className={"icon-btn" + (listening ? " voice-on" : "")} onClick={toggleVoice} title="语音输入" aria-label="语音输入"><Icon name="mic" size={18} /></button>
+            {loading ? <button className="agent-send" onClick={stopStream} aria-label="停止生成" title="停止生成"><span className="agent-stop-icon" /></button> : <button className="agent-send" disabled={controlsBusy} onClick={() => void send()} aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>}
+          </div>
+        </div>
+      </div>
       </div>
       {showPet && createPortal(
         <PetOverlay state={state} petEvent={petEvent} onChatFocus={() => inputRef.current?.focus()} />,
