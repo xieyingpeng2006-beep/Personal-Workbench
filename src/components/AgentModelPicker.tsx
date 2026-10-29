@@ -20,6 +20,7 @@ export function AgentModelPicker({ settings, disabled }: {
   const trigger = useRef<HTMLButtonElement>(null);
   const modelButton = useRef<HTMLButtonElement>(null);
   const slider = useRef<HTMLInputElement>(null);
+  const effects = useRef<HTMLDivElement>(null);
   const id = useId();
   const { options, models, choose } = settings;
   const model = models.find(value => value.id === options.model);
@@ -61,12 +62,29 @@ export function AgentModelPicker({ settings, disabled }: {
   useEffect(() => { cancelDrag(); }, [options.model, models]);
   useEffect(() => { if (options.effort !== "max" || !maxSupported) setLightningOn(false); }, [options.effort, maxSupported]);
   useEffect(() => { setLightningOn(false); }, [options.model]);
+  useEffect(() => {
+    if (!open || showModels || effort !== "max") return;
+    // Change playback rate without restarting the CSS timeline or jumping its phase.
+    const syncSpeed = () => {
+      for (const animation of effects.current?.getAnimations?.({ subtree: true }) ?? []) {
+        if (["agent-meteor", "agent-aurora"].includes((animation as CSSAnimation).animationName)) {
+          animation.updatePlaybackRate(lightningActive ? 1.8 : 1);
+        }
+      }
+    };
+    syncSpeed();
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    reduced?.addEventListener("change", syncSpeed);
+    const observer = new MutationObserver(syncSpeed);
+    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    return () => { reduced?.removeEventListener("change", syncSpeed); observer.disconnect(); };
+  }, [open, showModels, effort, lightningActive]);
   return <div className="agent-model-picker" ref={root} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}>
     <button ref={trigger} className="agent-model-trigger" aria-label="模型与思考强度" aria-expanded={open} aria-controls={id} disabled={disabled}
       title={`${name} · ${effortName(selected)}`} onClick={() => { if (open) close(); else { setOpen(true); setShowModels(false); } }}>
       <span>{name}</span><small>{selected === "default" ? "默认" : effortName(selected)}</small><span className="agent-picker-chevron" aria-hidden="true">⌄</span>
     </button>
-    {(open || present) && <div className="agent-model-popover" data-open={open} data-max={effort === "max"} data-lightning={lightningActive} id={id} role="dialog" aria-label="模型与思考设置" aria-hidden={!open} inert={!open}>
+    {(open || present) && <div className="agent-model-popover" data-open={open} data-effort={effort} data-max={effort === "max"} data-lightning={lightningActive} id={id} role="dialog" aria-label="模型与思考设置" aria-hidden={!open} inert={!open}>
       {showModels ? <div className="agent-model-page">
         <div className="agent-picker-heading"><button className="icon-btn" aria-label="返回思考强度" onClick={showCard}>‹</button><span>选择模型</span><button className="icon-btn" aria-label="关闭模型设置" onClick={() => { close(); trigger.current?.focus(); }}><Icon name="close" size={16}/></button></div>
         <div className="agent-model-list" role="group" aria-label="Agent 模型">
@@ -83,7 +101,7 @@ export function AgentModelPicker({ settings, disabled }: {
         </div>
         <button ref={modelButton} className="agent-picker-model" onClick={() => setShowModels(true)} aria-label="选择模型"><span>{name}</span><span aria-hidden="true">›</span></button>
         <div className="agent-power-slider" data-dragging={preview !== null} data-keyboard={keyboardFocus} style={{ "--power": position ?? index / Math.max(1, levels.length - 1) } as CSSProperties}>
-          <div className="agent-power-track" aria-hidden="true"><div className="agent-power-fill"><div className="agent-power-aurora"/><div className="agent-power-stars">{Array.from({length:12}, (_,i) => <i key={i} style={{ left:`${5+i*8}%`, top:`${20+(i*29)%65}%`, animationDelay:`${-i*.23}s` }}/>)}</div></div></div>
+          <div className="agent-power-track" aria-hidden="true"><div className="agent-power-fill" ref={effects}><div className="agent-power-aurora"/><div className="agent-power-stars">{Array.from({length:6}, (_,i) => <i key={i} style={{ top:`${18+(i*29)%66}%`, animationDuration:`${3.2+i*.31}s`, animationDelay:`${-i*.79}s`, "--meteor-length":`${12+i%3*5}px` } as CSSProperties}/>)}</div></div></div>
           <div className="agent-power-stops" aria-hidden="true">{levels.map(value => <i key={value}/>)}</div>
           <span className="agent-power-thumb" aria-hidden="true"/>
           <input ref={slider} type="range" min={0} max={Math.max(0,levels.length-1)} step={1} value={index} aria-label="思考强度" aria-valuetext={effortName(effort)} disabled={disabled || !model || levels.length<2}
