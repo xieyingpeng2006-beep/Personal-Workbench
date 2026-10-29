@@ -144,3 +144,18 @@ describe("confirmed persistence", () => {
     expect(vi.mocked(db.upsertTodo).mock.calls.map(([record]) => record.状态)).toEqual(["已完成", "已完成", "待办"]);
   });
 });
+it("keeps startup pending until initialization settles, including real failure", async () => {
+  let finish!:(value:boolean)=>void;
+  vi.mocked(db.initDb).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  const hook=renderHook(()=>useAppState());
+  expect(hook.result.current.initializing).toBe(true);
+  expect(db.loadAllFromDb).not.toHaveBeenCalled();
+  await act(async()=>{finish(true);});
+  expect(hook.result.current.initializing).toBe(false);
+  hook.unmount();
+  vi.mocked(db.initDb).mockResolvedValueOnce(false);
+  const failed=renderHook(()=>useAppState());
+  await act(async()=>{});
+  expect(failed.result.current.initializing).toBe(false);
+  expect(failed.result.current.toast?.msg).toContain("初始化失败");
+});

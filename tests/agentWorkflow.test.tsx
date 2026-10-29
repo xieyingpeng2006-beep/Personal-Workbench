@@ -236,3 +236,19 @@ it("deduplicates Windows workspace paths and does not reconnect the current fold
   expect(vi.mocked(invoke).mock.calls.filter(([name])=>name==="agent_workspace_pick")).toHaveLength(picks);
   expect(JSON.stringify([...fixture.sessions.values()])).toBe(before);
 });
+it("waits for app initialization before loading sessions and then preserves a real read error", async()=>{
+  const {loadAgentSessions}=await import("../src/lib/db");
+  vi.mocked(loadAgentSessions).mockClear();
+  const view=render(<AgentView {...props} initializing/>);
+  await act(async()=>{});
+  expect(loadAgentSessions).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect((screen.getByRole("button",{name:"新会话",exact:true}) as HTMLButtonElement).disabled).toBe(true);
+  view.rerender(<AgentView {...props} initializing={false}/>);await ready();
+  expect(loadAgentSessions).toHaveBeenCalledTimes(1);
+  view.unmount();
+  vi.mocked(loadAgentSessions).mockRejectedValueOnce(Error("database unavailable"));
+  render(<AgentView {...props} initializing={false}/>);
+  await waitFor(()=>expect(screen.getByRole("alert").textContent).toContain("database unavailable"));
+  expect(screen.getByRole("button",{name:"重试保存/读取"})).toBeTruthy();
+});

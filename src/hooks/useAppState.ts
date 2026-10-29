@@ -77,6 +77,7 @@ export interface Toast {
 export function useAppState() {
   const [state, setState] = useState<AppState>(loadState);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [initializing, setInitializing] = useState(true);
   const toastTimer = useRef<number | null>(null);
 
   const stateRef = useRef(state);
@@ -117,6 +118,10 @@ export function useAppState() {
       })();
       void initialization.current.catch((error) => showToast("初始化失败：" + String(error)));
     }
+    let active = true;
+    const settled = () => { if (active) setInitializing(false); };
+    void initialization.current.then(settled, settled);
+    return () => { active = false; };
   }, [commit, showToast]);
 
   useEffect(() => {
@@ -300,7 +305,7 @@ export function useAppState() {
   }), [commit, mutate, showToast]);
 
   return {
-    state, toast, setToast, showToast, repairLegacyData,
+    state, toast, setToast, showToast, repairLegacyData, initializing,
     createRecord, updateRecord, removeRecord,
     toggleTodo, setTodoStatus, moveEvent, toggleFocus,
     createAccount, updateAccount, removeAccount,

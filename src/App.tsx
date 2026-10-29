@@ -48,7 +48,7 @@ const PlanView = memo(PlanContent), ReviewView = memo(ReviewContent), SettingsVi
 
 export default function App() {
   const {
-    state, toast, setToast, showToast,
+    state, toast, setToast, showToast, initializing,
     createRecord, updateRecord, removeRecord,
     toggleTodo, setTodoStatus, moveEvent, toggleFocus,
     createAccount, updateAccount, removeAccount,
@@ -125,7 +125,7 @@ export default function App() {
         {view === "review" && <ReviewView state={state} showToast={showToast} />}
 
         {view === "agent" && (
-          <AgentView runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} showPet />
+          <AgentView initializing={initializing} runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} showPet />
         )}
 
         {view === "settings" && (
@@ -135,7 +135,7 @@ export default function App() {
 
       {agentOpen && view !== "agent" && (
         <aside className="agent-drawer">
-          <AgentView chatOnly runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} />
+          <AgentView initializing={initializing} chatOnly runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} />
         </aside>
       )}
 

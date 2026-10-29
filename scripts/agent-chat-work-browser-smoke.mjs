@@ -10,14 +10,15 @@ try {
   for (const [width, height] of [[1440, 900], [960, 640]]) for (const dark of [false, true]) {
     const context = await browser.newContext({ viewport: { width, height } });
     await context.addInitScript(({ dark }) => {
-      localStorage.setItem('wb_dark', dark ? '1' : '0'); localStorage.setItem('wb_agent_open', '0');
+      localStorage.setItem('wb_dark', dark ? '1' : '0'); localStorage.setItem('wb_agent_open', '1');
+      localStorage.setItem('wb_chat_drawer_channel', 'api');
       const callbacks = new Map(), listeners = new Map(); let sequence = 0;
       window.__web=[]; window.__saved=[]; window.isTauri = true; window.__requests = []; window.__badCatalog = false;
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
         transformCallback: callback => { const id = ++sequence; callbacks.set(id, callback); return id; }, unregisterCallback: id => callbacks.delete(id),
         invoke: async (command, args = {}) => {
-          if (command === 'plugin:sql|load') return args.db;
+          if (command === 'plugin:sql|load') { await new Promise(resolve=>setTimeout(resolve,180)); return args.db; }
           if (command === 'plugin:sql|select') {
             if(args.query.includes('FROM agent_session')) { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); if(args.query.includes('WHERE id=')) return sessions[args.values[0]] ? [{payload:JSON.stringify(sessions[args.values[0]])}] : []; return Object.values(sessions).sort((a,b)=>b.updated-a.updated); }
             if (args.query.includes('AS week_in')) return [{ calls: 80, token_in: 420000, token_out: 180000, week_in: 70000, week_out: 30000, week_calls: 12, month_in: 210000, month_out: 90000, month_calls: 40 }];
@@ -57,7 +58,10 @@ try {
       });
       await page.screenshot({path});
     };
-    await page.goto('http://127.0.0.1:1420');
+    await page.goto(process.env.WB_UI_URL || 'http://127.0.0.1:1420');
+    await page.locator('.agent-drawer').getByRole('button',{name:'自定义版 · API',exact:true}).click();
+    await page.waitForFunction(()=>{const b=document.querySelector('.agent-drawer .agent-head-tools button');return b && !b.disabled;});
+    assert.equal(await page.locator('.agent-drawer [role=alert]').count(),0,'Startup must wait for SQLite without a stale read error');
     // The independently draggable desktop pet can cover controls; exclude it from this fixture.
     await page.addStyleTag({ content: '.pet-wrap{display:none!important}' });
     await page.getByRole('navigation', { name: '主入口' }).getByRole('button', { name: 'Agent', exact: true }).click();

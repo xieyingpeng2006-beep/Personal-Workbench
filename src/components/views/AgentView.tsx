@@ -63,6 +63,7 @@ export function AgentView(props: {
   requireApi?: boolean;
   onBusyChange?: (busy: boolean) => void;
   draftRef?: RefObject<AgentDraft>;
+  initializing?: boolean;
 }) {
   const { state, createRecord, removeRecord, showToast, showPet, runAgentAction, undoAgentAction, chatOnly = false, workOnly = false, localOnly = false, embedded = false } = props;
   const sessionAllowed = (s: AgentSessionSummary) => (!chatOnly || s.mode === "chat") && (!workOnly || s.mode === "work");
@@ -164,7 +165,7 @@ export function AgentView(props: {
       setSessions(values); selectSession(selected, true); setSessionReady(true); setSaveError("");
     } catch (e) { if (mountedRef.current) setSaveError("会话读取失败，原数据已保留：" + String(e)); }
   };
-  useEffect(() => { void loadConversations(); }, []);
+  useEffect(() => { if (!props.initializing) void loadConversations(); }, [props.initializing]);
   useEffect(() => { if (props.draftRef && sessionReady) props.draftRef.current = { input, attachments, sessionId: session.id, blankSession: isBlankSession(session) ? session : undefined }; }, [input, attachments, props.draftRef, session, sessionReady]);
   useEffect(() => { props.onBusyChange?.(loading || !!pending || fileBusy || managementBusy || workspaceBusy); }, [loading, pending, fileBusy, managementBusy, workspaceBusy, props.onBusyChange]);
   const refreshSessions = async () => { const values = await listSessions(); if (mountedRef.current) setSessions(values.filter(sessionAllowed)); };
