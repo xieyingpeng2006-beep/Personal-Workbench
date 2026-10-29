@@ -124,12 +124,12 @@ it("keeps old model settings if saving fails and never executes truncated tool c
   expect(action).not.toHaveBeenCalled(); expect(screen.getByText(/已达到单次输出上限/)).toBeTruthy();
   await waitFor(() => expect((screen.getByRole("button", { name: "发送", exact: true }) as HTMLButtonElement).disabled).toBe(false));
 });
-it("only manual lightning clicks light up at Max; leaving Max or changing model clears it", () => {
+it("manual lightning at Max leaves effort unchanged; default and model switches clear it", () => {
   const choose=vi.fn();
   const settings={options:{model:"deepseek-flash",effort:"low" as "low"|"max"|"high",preset:"default" as const},models:FALLBACK_MODELS,choose,refresh:vi.fn(),refreshing:false,error:""};
   const view=render(<AgentModelPicker settings={settings} disabled={false} hasKey/>);
   fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));
-  const bolt=screen.getByRole("button",{name:"切换 Max 闪电"}) as HTMLButtonElement;
+  const bolt=screen.getByRole("button",{name:"切换闪电动效"}) as HTMLButtonElement;
   expect(screen.getByRole("slider").getAttribute("max")).toBe("3");
   expect(bolt.disabled).toBe(true); fireEvent.click(bolt); expect(choose).not.toHaveBeenCalled();
   const atMax={...settings,options:{model:"deepseek-flash",effort:"max" as const}};
@@ -146,6 +146,33 @@ it("only manual lightning clicks light up at Max; leaving Max or changing model 
   fireEvent.click(bolt);
   view.rerender(<AgentModelPicker settings={{...atMax,options:{model:"deepseek-v4-pro",effort:"max"}}} disabled={false} hasKey/>);
   expect(bolt.getAttribute("aria-pressed")).toBe("false");
+});
+it.each(["low", "high"] as const)("lightning enables Max-style animation at %s without changing effort even without Max support", effort => {
+  const choose=vi.fn();
+  const models=[{...FALLBACK_MODELS[0],effort:{supported_levels:["low", "high"] as ("low"|"high")[]}}];
+  const settings={options:{model:models[0].id,effort},models,choose,refresh:vi.fn(),refreshing:false,error:""};
+  const view=render(<AgentModelPicker settings={settings} disabled={false} hasKey/>);
+  fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));
+  const bolt=screen.getByRole("button",{name:"切换闪电动效"}) as HTMLButtonElement;
+  const dialog=screen.getByRole("dialog");
+  const slider=screen.getByRole("slider");
+  const value=slider.getAttribute("value");
+  expect(bolt.disabled).toBe(false);
+  expect(dialog.getAttribute("data-animated")).toBe("false");
+  fireEvent.click(bolt);
+  expect(bolt.getAttribute("aria-pressed")).toBe("true");
+  expect(dialog.getAttribute("data-animated")).toBe("true");
+  expect(dialog.getAttribute("data-max")).toBe("false");
+  expect(slider.getAttribute("value")).toBe(value);
+  expect(slider.getAttribute("aria-valuetext")).toBe(effort);
+  expect(choose).not.toHaveBeenCalled();
+  fireEvent.click(bolt);
+  expect(dialog.getAttribute("data-animated")).toBe("false");
+  expect(choose).not.toHaveBeenCalled();
+  fireEvent.click(bolt);
+  view.rerender(<AgentModelPicker settings={{...settings,options:{...settings.options,effort:effort === "low" ? "high" : "low"}}} disabled={false} hasKey/>);
+  expect(bolt.getAttribute("aria-pressed")).toBe("false");
+  expect(dialog.getAttribute("data-animated")).toBe("false");
 });
 it("distinguishes Default from low in saved preferences and migrates legacy off to default low", () => {
   localStorage.setItem(AGENT_OPTIONS_KEY, JSON.stringify({model:"deepseek-flash",effort:"none"}));

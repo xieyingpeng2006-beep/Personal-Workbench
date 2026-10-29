@@ -28,8 +28,9 @@ export function AgentModelPicker({ settings, disabled }: {
   const levels = (["default", "low", "high", "max"] as PowerLevel[]).filter(value => model?.effort.supported_levels.includes(value === "default" ? "low" : value));
   const selected: PowerLevel = options.preset === "default" || options.effort === "none" ? "default" : options.effort;
   const effort = preview ?? selected;
-  const maxSupported = !!model?.effort.supported_levels.includes("max");
-  const lightningActive = lightningOn && options.effort === "max" && effort === "max" && maxSupported;
+  const lightningSupported = selected !== "default" && levels.includes(selected);
+  const lightningActive = lightningOn && lightningSupported && effort === selected;
+  const animated = effort === "max" || lightningActive;
   const chooseLevel = (value: PowerLevel) => choose(value === "default" ? {model:options.model, effort:"low", preset:"default"} : {model:options.model, effort:value});
   const index = Math.max(0, levels.indexOf(effort));
   const cancelDrag = () => { dragValue.current = null; setPreview(null); setPosition(null); };
@@ -60,15 +61,14 @@ export function AgentModelPicker({ settings, disabled }: {
   }, [open, showModels]);
   useEffect(() => { if (disabled) close(); }, [disabled]);
   useEffect(() => { cancelDrag(); }, [options.model, models]);
-  useEffect(() => { if (options.effort !== "max" || !maxSupported) setLightningOn(false); }, [options.effort, maxSupported]);
-  useEffect(() => { setLightningOn(false); }, [options.model]);
+  useEffect(() => { setLightningOn(false); }, [options.model, selected, lightningSupported]);
   useEffect(() => {
-    if (!open || showModels || effort !== "max") return;
+    if (!open || showModels || !animated) return;
     // Change playback rate without restarting the CSS timeline or jumping its phase.
     const syncSpeed = () => {
       for (const animation of effects.current?.getAnimations?.({ subtree: true }) ?? []) {
         if (["agent-meteor", "agent-aurora"].includes((animation as CSSAnimation).animationName)) {
-          animation.updatePlaybackRate(lightningActive ? 1.8 : 1);
+          animation.updatePlaybackRate(lightningActive && effort === "max" ? 1.8 : 1);
         }
       }
     };
@@ -78,13 +78,13 @@ export function AgentModelPicker({ settings, disabled }: {
     const observer = new MutationObserver(syncSpeed);
     observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
     return () => { reduced?.removeEventListener("change", syncSpeed); observer.disconnect(); };
-  }, [open, showModels, effort, lightningActive]);
+  }, [open, showModels, effort, lightningActive, animated]);
   return <div className="agent-model-picker" ref={root} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}>
     <button ref={trigger} className="agent-model-trigger" aria-label="模型与思考强度" aria-expanded={open} aria-controls={id} disabled={disabled}
       title={`${name} · ${effortName(selected)}`} onClick={() => { if (open) close(); else { setOpen(true); setShowModels(false); } }}>
       <span>{name}</span><small>{selected === "default" ? "默认" : effortName(selected)}</small><span className="agent-picker-chevron" aria-hidden="true">⌄</span>
     </button>
-    {(open || present) && <div className="agent-model-popover" data-open={open} data-effort={effort} data-max={effort === "max"} data-lightning={lightningActive} id={id} role="dialog" aria-label="模型与思考设置" aria-hidden={!open} inert={!open}>
+    {(open || present) && <div className="agent-model-popover" data-open={open} data-effort={effort} data-max={effort === "max"} data-animated={animated} data-lightning={lightningActive} id={id} role="dialog" aria-label="模型与思考设置" aria-hidden={!open} inert={!open}>
       {showModels ? <div className="agent-model-page">
         <div className="agent-picker-heading"><button className="icon-btn" aria-label="返回思考强度" onClick={showCard}>‹</button><span>选择模型</span><button className="icon-btn" aria-label="关闭模型设置" onClick={() => { close(); trigger.current?.focus(); }}><Icon name="close" size={16}/></button></div>
         <div className="agent-model-list" role="group" aria-label="Agent 模型">
@@ -95,7 +95,7 @@ export function AgentModelPicker({ settings, disabled }: {
         </div>
       </div> : <div className="agent-power-card">
         <div className="agent-power-heading">
-          <button className="agent-power-bolt" aria-label="切换 Max 闪电" aria-pressed={lightningActive} disabled={disabled || !maxSupported || options.effort !== "max" || preview !== null} title={!maxSupported ? "当前模型不支持 Max" : options.effort !== "max" ? "先将滑轨调到 Max，再点亮闪电" : lightningActive ? "熄灭闪电，思考强度仍为 Max" : "点亮闪电，思考强度仍为 Max"} onClick={() => setLightningOn(value => !value)}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><path d="m13 2-10 12h8l-1 8L21 9h-8l1-7Z"/></svg></button>
+          <button className="agent-power-bolt" aria-label="切换闪电动效" aria-pressed={lightningActive} disabled={disabled || !lightningSupported || preview !== null} title={!lightningSupported ? "选择 low、high 或 Max 后可点亮闪电" : `${lightningActive ? "熄灭" : "点亮"}闪电，思考强度仍为 ${effortName(selected)}`} onClick={() => setLightningOn(value => !value)}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><path d="m13 2-10 12h8l-1 8L21 9h-8l1-7Z"/></svg></button>
           <strong key={effort} className="agent-power-label">{effortName(effort)}</strong>
           <button className="icon-btn agent-power-reset" aria-label="重置思考强度" title="恢复默认：low" disabled={disabled || !model?.effort.supported_levels.includes("low")} onClick={() => { cancelDrag(); chooseLevel("default"); }}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 10a8 8 0 1 1 0 5M4 4v6h6"/></svg></button>
         </div>
