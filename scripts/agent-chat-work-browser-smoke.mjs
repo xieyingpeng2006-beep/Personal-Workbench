@@ -99,14 +99,15 @@ try {
     await effortSlider.focus();
     await page.keyboard.press('ArrowRight');
     assert.equal(await effortSlider.getAttribute('aria-valuetext'),'high');
-    assert.equal(await page.locator('.agent-power-fill').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(7, 89, 133)');
-    assert.equal(await page.locator('.agent-power-label').evaluate(el=>getComputedStyle(el).color),dark?'rgb(107, 197, 232)':'rgb(7, 99, 142)');
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('.agent-power-fill')).backgroundColor==='rgb(62, 99, 245)');
+    assert.equal(await page.locator('.agent-power-label').evaluate(el=>getComputedStyle(el).color),dark?'rgb(144, 169, 255)':'rgb(62, 99, 245)');
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-high.png');
     await page.keyboard.press('End');
     assert.equal(await bolt.getAttribute('aria-pressed'),'false');
     assert.equal(await bolt.isDisabled(),false);
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-max-unlit.png');
-    assert.equal(await page.locator('.agent-power-stars>i').count(),6);
+    assert.equal(await page.locator('.agent-power-stars>i').count(),10);
+    assert.ok(await page.locator('.agent-power-stars>i').first().evaluate(el=>parseFloat(getComputedStyle(el,'::before').width)<=2),'Max uses fine star points');
     const direction=await page.locator('.agent-power-stars>i').first().evaluate(el=>{
       const animation=el.getAnimations()[0];
       window.__meteor=animation;
@@ -115,15 +116,29 @@ try {
       animation.currentTime=1000;
       const end=new DOMMatrix(getComputedStyle(el).transform).m41;
       animation.play(); window.__meteorTime=animation.currentTime;
-      return end>start;
+      return end<start;
     });
-    assert.equal(direction,true,'Meteor must travel right');
+    assert.equal(direction,true,'Star field must travel left');
+    assert.equal(await page.locator('.agent-power-aurora').evaluate(el=>{
+      const animation=el.getAnimations().find(a=>a.animationName==='agent-aurora');
+      animation.pause(); animation.currentTime=500;
+      const start=new DOMMatrix(getComputedStyle(el).transform).m41;
+      animation.currentTime=1000;
+      const end=new DOMMatrix(getComputedStyle(el).transform).m41;
+      animation.play(); return end<start;
+    }),true,'Aurora must travel left with the stars');
     await bolt.click();
     await page.waitForFunction(()=>window.__meteor.playbackRate===1.8);
     assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>el.getAnimations()[0]===window.__meteor && window.__meteor.currentTime>=window.__meteorTime),true,'Speed change must preserve the animation timeline');
     assert.equal(await bolt.getAttribute('aria-pressed'),'true');
     assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1'))).effort,'max');
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-max-lit.png');
+    if(process.env.WB_UI_MOTION && !dark && width===1440) {
+      for(let frame=0;frame<8;frame++) {
+        await page.locator('.agent-model-popover').screenshot({path:output+'/motion-'+frame+'.png'});
+        await page.waitForTimeout(180);
+      }
+    }
     await page.emulateMedia({reducedMotion:'reduce'});
     assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>el.getAnimations().length),0);
     await page.emulateMedia({reducedMotion:'no-preference'});
