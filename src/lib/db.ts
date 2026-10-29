@@ -16,7 +16,7 @@ function requireDb(): Database {
 }
 
 export async function loadAgentSessions(): Promise<AgentSessionSummary[]> {
-  return requireDb().select<AgentSessionSummary[]>("SELECT id,mode,title,updated_at AS updated FROM agent_session ORDER BY updated_at DESC");
+  return requireDb().select<AgentSessionSummary[]>("SELECT id,mode,title,updated_at AS updated,CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload,'$.pinned'),0) ELSE 0 END AS pinned FROM agent_session ORDER BY updated_at DESC");
 }
 export async function loadAgentSession(id: string): Promise<AgentSession> {
     const rows = await requireDb().select<{ payload: string }[]>("SELECT payload FROM agent_session WHERE id=$1", [id]);
@@ -27,6 +27,11 @@ export async function loadAgentSession(id: string): Promise<AgentSession> {
 }
 export async function saveAgentSession(session: AgentSession): Promise<void> {
   await requireDb().execute("INSERT INTO agent_session(id, mode, title, payload, updated_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET mode=$2,title=$3,payload=$4,updated_at=$5", [session.id, session.mode, session.title, JSON.stringify(session), session.updated]);
+}
+export async function deleteAgentSessions(ids: string[]): Promise<void> {
+  await transaction(async writer => {
+    for (const id of [...new Set(ids)]) await writer.execute("DELETE FROM agent_session WHERE id=$1", [id]);
+  });
 }
 
 async function transaction(work: (writer: Writer) => Promise<void>): Promise<void> {

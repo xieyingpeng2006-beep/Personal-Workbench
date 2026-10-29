@@ -25,6 +25,7 @@ try {
             return [];
           }
           if (command === 'plugin:sql|execute') { if(args.query.includes('INSERT INTO agent_session')) { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); sessions[args.values[0]]=JSON.parse(args.values[3]); localStorage.setItem('_fixture_sessions',JSON.stringify(sessions)); } return [1,1]; }
+          if (command === 'execute_transaction') { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); for(const s of args.statements) if(s.query==='DELETE FROM agent_session WHERE id=$1') delete sessions[s.values[0]]; localStorage.setItem('_fixture_sessions',JSON.stringify(sessions)); return null; }
           if (command === 'plugin:event|listen') { listeners.set(args.event, args.handler); return ++sequence; }
           if (command === 'backgrounds_read') return { app: null, player: null };
           if (command.startsWith('agent_web_')) { window.__web.push({command,args}); return null; }
@@ -56,7 +57,7 @@ try {
       });
       await page.screenshot({path});
     };
-    await page.goto('http://localhost:1420');
+    await page.goto('http://127.0.0.1:1420');
     // The independently draggable desktop pet can cover controls; exclude it from this fixture.
     await page.addStyleTag({ content: '.pet-wrap{display:none!important}' });
     await page.getByRole('navigation', { name: '主入口' }).getByRole('button', { name: 'Agent', exact: true }).click();
@@ -82,10 +83,17 @@ try {
     await page.mouse.down();
     await page.mouse.move(sliderBox.x+16+(sliderBox.width-32)*.34,sliderBox.y+sliderBox.height/2,{steps:8});
     assert.equal(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1')),beforeDrag);
+    assert.equal(await page.locator('.agent-power-slider').evaluate(el=>getComputedStyle(el).outlineStyle),'none');
     await page.mouse.up();
     assert.equal(await effortSlider.getAttribute('aria-valuetext'),'低');
     assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1'))).effort,'low');
+    await page.getByRole('button',{name:'切换 Max 思考'}).click();
+    assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1'))).effort,'max');
+    await page.getByRole('button',{name:'切换 Max 思考'}).click();
+    assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1'))).effort,'low');
+    await effortSlider.focus();
     await page.keyboard.press('End');
+    assert.equal(await page.locator('.agent-power-slider').evaluate(el=>getComputedStyle(el).outlineStyle),'solid');
     await page.waitForFunction(()=>getComputedStyle(document.querySelector('.agent-power-aurora')).opacity==='1');
     const animationBefore=await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).transform);
     await page.waitForFunction(previous=>getComputedStyle(document.querySelector('.agent-power-aurora')).transform!==previous,animationBefore);
@@ -108,6 +116,18 @@ try {
     await page.getByText('自定义 Chat 已保留上下文。',{exact:true}).waitFor();
     assert.equal(await page.getByRole('textbox').inputValue(),'切换后保留草稿');
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-api-chat.png');
+    await page.getByRole('button',{name:'历史会话',exact:true}).click();
+    await page.locator('.agent-history-row[data-current="true"] .agent-history-more').click();
+    await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-history-menu.png');
+    await page.getByRole('button',{name:'重命名',exact:true}).click();
+    await page.getByLabel('会话名称',{exact:true}).fill('项目研究记录');
+    await page.getByRole('button',{name:'保存名称',exact:true}).click();
+    await page.getByRole('button',{name:'会话操作 项目研究记录',exact:true}).click();
+    await page.getByRole('button',{name:'置顶',exact:true}).click();
+    await page.getByLabel('搜索会话',{exact:true}).fill('项目研究');
+    await page.getByRole('region',{name:'置顶',exact:true}).waitFor();
+    await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-history-pinned.png');
+    await page.keyboard.press('Escape');
     await page.locator('.agent-panel-head').getByRole('button',{name:'Work',exact:true}).click();
     await page.locator('.agent-welcome').waitFor();
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-work-welcome.png');
@@ -116,6 +136,14 @@ try {
       return el.scrollTop===0 && pet.top>=area.top && chips.bottom<=area.bottom+1;
     }),true,'Work welcome must fit without clipping');
     await page.getByRole('button',{name:'选择工作区'}).click();
+    await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-workspace-empty.png');
+    await page.getByRole('button',{name:'选择文件夹…'}).click();
+    await page.getByRole('button',{name:'选择工作区'}).click();
+    await page.getByLabel('搜索工作区').fill('Fixture');
+    await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-workspace-recent.png');
+    await page.getByRole('button',{name:'不在工作区中工作'}).click();
+    await page.getByRole('button',{name:'选择工作区'}).click();
+    await page.locator('.agent-workspace-recents button').click();
     await page.locator('input[type=file]').setInputFiles([{name:'song.flac',mimeType:'audio/flac',buffer:Buffer.from('synthetic')},{name:'notes.md',mimeType:'text/markdown',buffer:Buffer.from('Synthetic project notes.')}]);
     await page.getByRole('textbox').fill('请按附件制作三份文件');
     await page.getByRole('button',{name:'发送',exact:true}).click();
@@ -156,6 +184,14 @@ try {
     await drawer.getByRole('button',{name:'新会话',exact:true}).click();
     await drawer.locator('.agent-welcome').waitFor();
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-drawer-welcome.png');
+    await drawer.getByRole('button',{name:'历史会话'}).click();
+    await drawer.getByRole('button',{name:'会话操作 新会话',exact:true}).click();
+    await drawer.getByRole('button',{name:'多选',exact:true}).click();
+    await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-history-multi.png');
+    await drawer.getByRole('button',{name:'删除所选 (1)',exact:true}).click();
+    await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-history-delete.png');
+    await drawer.getByRole('button',{name:'确认删除',exact:true}).click();
+    await drawer.getByRole('button',{name:'关闭会话记录'}).click();
     assert.equal(await drawer.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
     await page.reload();
     await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'Agent',exact:true}).click();

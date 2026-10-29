@@ -13,6 +13,8 @@ export function AgentModelPicker({ settings, disabled, hasKey }: {
   const [preview, setPreview] = useState<ThinkingEffort | null>(null);
   const [position, setPosition] = useState<number | null>(null);
   const dragValue = useRef<ThinkingEffort | null>(null);
+  const previousEffort = useRef<ThinkingEffort>("high");
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const modelButton = useRef<HTMLButtonElement>(null);
@@ -52,6 +54,7 @@ export function AgentModelPicker({ settings, disabled, hasKey }: {
   }, [open, showModels]);
   useEffect(() => { if (disabled) close(); }, [disabled]);
   useEffect(() => { cancelDrag(); }, [options.model, models]);
+  useEffect(() => { if (options.effort !== "max") previousEffort.current = options.effort; }, [options.effort]);
   return <div className="agent-model-picker" ref={root} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}>
     <button ref={trigger} className="agent-model-trigger" aria-label="模型与思考强度" aria-expanded={open} aria-controls={id} disabled={disabled}
       title={`${name} · ${EFFORT_LABELS[options.effort]}`} onClick={() => { if (open) close(); else { setOpen(true); setShowModels(false); } }}>
@@ -68,23 +71,27 @@ export function AgentModelPicker({ settings, disabled, hasKey }: {
         </div>
       </div> : <div className="agent-power-card">
         <div className="agent-power-heading">
-          <span className="agent-power-bolt" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><path d="m13 2-10 12h8l-1 8L21 9h-8l1-7Z"/></svg></span>
+          <button className="agent-power-bolt" aria-label="切换 Max 思考" aria-pressed={options.effort === "max"} disabled={disabled || !model?.effort.supported_levels.includes("max")} title={model?.effort.supported_levels.includes("max") ? "Max · 最高思考强度，再次点击恢复先前档位" : "当前模型不支持 Max"} onClick={() => {
+            cancelDrag(); const prior = levels.includes(previousEffort.current) ? previousEffort.current : "none";
+            choose({ ...options, effort:options.effort === "max" ? prior : "max" });
+          }}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><path d="m13 2-10 12h8l-1 8L21 9h-8l1-7Z"/></svg></button>
           <strong key={effort} className="agent-power-label">{effortName(effort)}</strong>
           <button className="icon-btn agent-power-reset" aria-label="重置思考强度" title="恢复默认：关闭思考" disabled={disabled} onClick={() => { cancelDrag(); choose({ ...options, effort: "none" }); }}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 10a8 8 0 1 1 0 5M4 4v6h6"/></svg></button>
         </div>
         <button ref={modelButton} className="agent-picker-model" onClick={() => setShowModels(true)} aria-label="选择模型"><span>{name}</span><span aria-hidden="true">›</span></button>
-        <div className="agent-power-slider" data-dragging={preview !== null} style={{ "--power": position ?? index / Math.max(1, levels.length - 1) } as CSSProperties}>
+        <div className="agent-power-slider" data-dragging={preview !== null} data-keyboard={keyboardFocus} style={{ "--power": position ?? index / Math.max(1, levels.length - 1) } as CSSProperties}>
           <div className="agent-power-track" aria-hidden="true"><div className="agent-power-fill"><div className="agent-power-aurora"/><div className="agent-power-stars">{Array.from({length:12}, (_,i) => <i key={i} style={{ left:`${5+i*8}%`, top:`${20+(i*29)%65}%`, animationDelay:`${-i*.23}s` }}/>)}</div></div></div>
           <div className="agent-power-stops" aria-hidden="true">{levels.map(value => <i key={value}/>)}</div>
           <span className="agent-power-thumb" aria-hidden="true"/>
           <input ref={slider} type="range" min={0} max={Math.max(0,levels.length-1)} step={1} value={index} aria-label="思考强度" aria-valuetext={effortName(effort)} disabled={disabled || !model || levels.length<2}
-            onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.focus(); e.currentTarget.setPointerCapture?.(e.pointerId); trackPointer(e); }}
+            onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.focus(); setKeyboardFocus(false); e.currentTarget.setPointerCapture?.(e.pointerId); trackPointer(e); }}
+            onFocus={e => setKeyboardFocus(e.currentTarget.matches(":focus-visible"))} onBlur={() => setKeyboardFocus(false)}
             onPointerMove={e => { if (dragValue.current !== null) trackPointer(e); }}
             onChange={e => { if (dragValue.current === null) choose({ ...options, effort:levels[Number(e.target.value)] }); }}
             onPointerUp={() => { const next = dragValue.current; cancelDrag(); if (next !== null) choose({ ...options, effort:next }); }}
             onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}
             onKeyDown={e => { if (["ArrowLeft","ArrowDown","ArrowRight","ArrowUp","Home","End"].includes(e.key)) {
-              e.preventDefault(); const next = e.key === "Home" ? 0 : e.key === "End" ? levels.length-1 : Math.max(0,Math.min(levels.length-1,index+(["ArrowRight","ArrowUp"].includes(e.key)?1:-1)));
+              setKeyboardFocus(true); e.preventDefault(); const next = e.key === "Home" ? 0 : e.key === "End" ? levels.length-1 : Math.max(0,Math.min(levels.length-1,index+(["ArrowRight","ArrowUp"].includes(e.key)?1:-1)));
               choose({ ...options, effort:levels[next] });
             } }} />
         </div>

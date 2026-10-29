@@ -1,5 +1,7 @@
 # Chat / Work 布局与思考滑轨（2026-10-28）
 
+> 后续会话管理、工作区与闪电交互已更新，见 [AGENT_SESSIONS_WORKSPACES.md](AGENT_SESSIONS_WORKSPACES.md)。闪电现为 Max 切换按钮，覆盖下文早期“状态装饰”的描述。
+
 本轮按用户提供的 Codex 截图重整主页面、自定义 API Chat、Work 与 Chat 抽屉。官网页面保留原生 WebView；只整理其外层入口，不改官网内容或登录环境。
 
 ## 布局

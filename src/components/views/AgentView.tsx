@@ -12,10 +12,12 @@ import { supportsOptions, type AgentOptions } from "../../lib/agentModels";
 import { useAgentModels } from "../../hooks/useAgentModels";
 import { AgentUsage } from "../AgentUsage";
 import { AgentModelPicker } from "../AgentModelPicker";
+import { AgentSessionHistory } from "../AgentSessionHistory";
+import { AgentWorkspacePicker } from "../AgentWorkspacePicker";
 import { AgentContextUsage } from "../AgentContextUsage";
 import { ATTACHMENT_LABELS, attachmentContent, processAttachment, type ChatAttachment } from "../../lib/agentAttachments";
 import { agentSystem, WORK_TOOLS, parsePlan, parseArtifact, generateArtifact, bytesBase64, type AgentMode, type WorkArtifact } from "../../lib/agentWork";
-import { newSession, listSessions, readSession, persistSession, settleInterrupted, type AgentSession, type AgentSessionSummary, type ChatMessage, type Workspace } from "../../lib/agentConversation";
+import { newSession, listSessions, readSession, persistSession, editSession, removeSessions, saveSessionWorkspace, subscribeSessionChanges, settleInterrupted, type AgentSession, type AgentSessionSummary, type ChatMessage, type Workspace } from "../../lib/agentConversation";
 import { TOOL_DEFS, L2_TOOLS, toolPreview, UndoPayload } from "../../lib/tools";
 import { Tag } from "../ui";
 import { PetOverlay, PetMenuPanel, petAnim, WHISPERS, ActionItem } from "../PetOverlay";
@@ -70,6 +72,9 @@ export function AgentView(props: {
   const [sessionReady, setSessionReady] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [fileBusy, setFileBusy] = useState(false);
+  const [managementBusy, setManagementBusy] = useState(false);
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const managementLock = useRef(false);
   const fileEpoch = useRef(0);
   const [workStatus, setWorkStatus] = useState("");
   const chat = session.chat;
@@ -131,7 +136,7 @@ export function AgentView(props: {
     setSession(sessionRef.current); setSaveError(""); setWorkStatus("");
   };
   const switchSession = async (nextMode: AgentMode, id?: string, fresh = false) => {
-    if (loading || pending || fileBusy || !sessionReady) return;
+    if (loading || pending || fileBusy || managementLock.current || workspaceBusy || !sessionReady) return;
     setSessionReady(false);
     try {
       await saveConversation();
@@ -154,7 +159,30 @@ export function AgentView(props: {
   };
   useEffect(() => { void loadConversations(); }, []);
   useEffect(() => { if (props.draftRef && sessionReady) props.draftRef.current = { input, attachments, sessionId: session.id }; }, [input, attachments, props.draftRef, session.id, sessionReady]);
-  useEffect(() => { props.onBusyChange?.(loading || !!pending || fileBusy); }, [loading, pending, fileBusy, props.onBusyChange]);
+  useEffect(() => { props.onBusyChange?.(loading || !!pending || fileBusy || managementBusy || workspaceBusy); }, [loading, pending, fileBusy, managementBusy, workspaceBusy, props.onBusyChange]);
+  const refreshSessions = async () => { const values = await listSessions(); if (mountedRef.current) setSessions(values.filter(sessionAllowed)); };
+  useEffect(() => subscribeSessionChanges((ids, removed) => {
+    const current = sessionRef.current;
+    if (removed && ids.includes(current.id)) {
+      actionEpoch.current++; streamRef.current?.cancel(); loadingRef.current = false;
+      setLoading(false); setPending(null); setStreamingText("");
+      selectSession(newSession(current.mode), true);
+    } else if (ids.includes(current.id)) {
+      void readSession(current.id).then(value => {
+        if (mountedRef.current && sessionRef.current.id === value.id) {
+          sessionRef.current = { ...sessionRef.current, title:value.title, titleLocked:value.titleLocked, pinned:value.pinned };
+          setSession(sessionRef.current);
+        }
+      }).catch(() => {});
+    }
+    void refreshSessions().catch(() => {});
+  }), []);
+  const manageSession = async (action: () => Promise<unknown>) => {
+    if (managementLock.current || loadingRef.current || pending || fileBusy || workspaceBusy || !sessionReady) throw Error("请等待当前操作完成");
+    managementLock.current = true; setManagementBusy(true);
+    try { await action(); await refreshSessions().catch(e => showToast("操作已完成，列表刷新失败，请重新打开会话记录：" + String(e))); }
+    finally { managementLock.current = false; if (mountedRef.current) setManagementBusy(false); }
+  };
   useEffect(() => {
     if (sessionReady) void saveConversation().catch(() => {});
   }, [chat, session.plan, session.artifacts, session.workspace]);
@@ -482,7 +510,7 @@ export function AgentView(props: {
 
   const send = async () => {
     const q = input.trim();
-    if ((!q && attachments.length === 0) || loading || pending || fileBusy || !sessionReady || loadingRef.current) return;
+    if ((!q && attachments.length === 0) || loading || pending || fileBusy || !sessionReady || loadingRef.current || managementLock.current || workspaceBusy) return;
     if (props.requireApi && !hasKey) { showToast(keyReady ? "请先在设置中配置 API Key；当前不会自动切换官网或本地规则" : "正在检查 API 配置，请稍后重试"); return; }
     if (hasKey && !prepareTurn()) return;
     const selected = attachments;
@@ -490,7 +518,7 @@ export function AgentView(props: {
     if (JSON.stringify([sessionRef.current, content, selected]).length > 27 * 1024 * 1024) { showToast("会话附件容量已接近上限，请减少附件或新建会话；草稿已保留"); return; }
     if (!hasKey) {
       const epoch = actionEpoch.current;
-      setChat(m => [...m, { role: "user", content: q, attachments: selected }]);
+      updateSession({ title: sessionRef.current.chat.length || sessionRef.current.titleLocked ? sessionRef.current.title : (q || selected[0]?.name || "新会话").slice(0, 40), chat: [...sessionRef.current.chat, { role: "user", content: q, attachments: selected }] });
       if (!historyRef.current.length) historyRef.current.push(buildSystem(), buildContextMsg());
       historyRef.current.push({ role: "user", content });
       setInput(""); setAttachments([]);
@@ -505,7 +533,7 @@ export function AgentView(props: {
     if (historyRef.current.length === 0) historyRef.current.push(buildSystem(), buildContextMsg());
     else { historyRef.current[0] = buildSystem(); historyRef.current[1] = buildContextMsg(); }
     historyRef.current.push({ role: "user", content });
-    updateSession({ title: sessionRef.current.chat.length ? sessionRef.current.title : (q || selected[0]?.name || "新会话").slice(0, 40), chat: [...sessionRef.current.chat, { role: "user", content: q, attachments: selected }] });
+    updateSession({ title: sessionRef.current.chat.length || sessionRef.current.titleLocked ? sessionRef.current.title : (q || selected[0]?.name || "新会话").slice(0, 40), chat: [...sessionRef.current.chat, { role: "user", content: q, attachments: selected }] });
     setInput(""); setAttachments([]);
     toolRounds.current = 0;
     loadingRef.current = true; setLoading(true);
@@ -623,12 +651,10 @@ export function AgentView(props: {
     runStream();
   };
 
-  const pickWorkspace = async () => {
-    if (loading || pending) return;
-    try {
-      const workspace = await invoke<Workspace | null>("agent_workspace_pick");
-      if (workspace && mountedRef.current) updateSession({ workspace });
-    } catch (e) { showToast("工作区连接失败：" + String(e)); }
+  const changeWorkspace = async (workspace?: Workspace) => {
+    const value = { ...sessionRef.current, workspace, history:structuredClone(historyRef.current), updated:Date.now() };
+    await saveSessionWorkspace(value.id, workspace);
+    if (mountedRef.current && sessionRef.current.id === value.id) updateSession({ workspace });
   };
   const saveArtifact = async (artifact: WorkArtifact) => {
     try {
@@ -637,7 +663,7 @@ export function AgentView(props: {
       if (path) showToast("已保存：" + path);
     } catch (e) { showToast("文件保存失败：" + String(e)); }
   };
-  const controlsBusy = loading || !!pending || fileBusy || !sessionReady;
+  const controlsBusy = loading || !!pending || fileBusy || managementBusy || workspaceBusy || !sessionReady;
   return (
     <div className="card agent-chat">
       <div className="agent-controls">
@@ -656,10 +682,10 @@ export function AgentView(props: {
         </div>
       </div>
       <div className="agent-session-bar">
-        <select aria-label="历史会话" className="input" value={session.id} disabled={controlsBusy} onFocus={() => { void listSessions().then(values => setSessions(values.filter(sessionAllowed))).catch(() => {}); }} onChange={e => void switchSession(mode, e.target.value)}>
-          <option value={session.id}>{mode === "chat" ? "Chat" : "Work"} · {session.title}</option>
-          {sessions.filter(s => s.id !== session.id).map(s => <option key={s.id} value={s.id}>{s.mode === "chat" ? "Chat" : "Work"} · {s.title}</option>)}
-        </select>
+        <AgentSessionHistory current={session} sessions={sessions} disabled={controlsBusy} refresh={refreshSessions}
+          select={s => switchSession(s.mode, s.id)} create={() => switchSession(mode, undefined, true)}
+          edit={(id, patch) => manageSession(() => editSession(id, patch))} remove={ids => manageSession(() => removeSessions(ids))}
+          copy={id => manageSession(async () => { const value = await readSession(id); await navigator.clipboard.writeText(`# ${value.title}\n\n` + value.chat.map(m => `${m.role === "user" ? "我" : "助手"}：\n${m.content}${m.attachments?.length ? "\n附件：" + m.attachments.map(a => a.name).join("、") : ""}`).join("\n\n")); showToast("对话文本已复制"); })}/>
         <span title={sessionReady ? saveError ? "未保存" : "会话自动保存" : "正在读取会话"}>{sessionReady ? saveError ? "未保存" : "自动保存" : "读取中"}</span>
       </div>
       {saveError && <div className="agent-session-error" role="alert">{saveError}<button className="btn btn-sm" onClick={() => { if (sessionReady) void saveConversation().catch(() => {}); else void loadConversations(); }}>重试保存/读取</button></div>}
@@ -751,9 +777,7 @@ export function AgentView(props: {
       </div>
       <div className="agent-composer">
       {mode === "work" && <div className="agent-workspace-bar">
-        <button className="btn btn-sm btn-soft" disabled={controlsBusy} onClick={() => void pickWorkspace()}>{session.workspace ? "更换 / 重连工作区" : "选择工作区"}</button>
-        <span title={session.workspace?.path}>{session.workspace?.path || "连接本地文件夹，读取资料并保存成果"}</span>
-        {session.workspace && <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => updateSession({ workspace: undefined })}>断开</button>}
+        <AgentWorkspacePicker workspace={session.workspace} disabled={controlsBusy} change={changeWorkspace} onBusyChange={setWorkspaceBusy}/>
       </div>}
       {attachments.length > 0 && (
         <div className="attach-chips">

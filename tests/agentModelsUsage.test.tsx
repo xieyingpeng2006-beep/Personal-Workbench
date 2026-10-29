@@ -124,3 +124,17 @@ it("keeps old model settings if saving fails and never executes truncated tool c
   expect(action).not.toHaveBeenCalled(); expect(screen.getByText(/已达到单次输出上限/)).toBeTruthy();
   await waitFor(() => expect((screen.getByRole("button", { name: "发送", exact: true }) as HTMLButtonElement).disabled).toBe(false));
 });
+it("Max lightning selects a real supported effort and toggles back without adding a speed option", () => {
+  const choose=vi.fn();
+  const settings={options:{model:"deepseek-flash",effort:"low" as "low"|"max"},models:FALLBACK_MODELS,choose,refresh:vi.fn(),refreshing:false,error:""};
+  const view=render(<AgentModelPicker settings={settings} disabled={false} hasKey/>);
+  fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));
+  const bolt=screen.getByRole("button",{name:"切换 Max 思考"});
+  expect(screen.getByRole("slider").getAttribute("max")).toBe("3");
+  fireEvent.click(bolt); expect(choose).toHaveBeenLastCalledWith({model:"deepseek-flash",effort:"max"});
+  view.rerender(<AgentModelPicker settings={{...settings,options:{...settings.options,effort:"max"}}} disabled={false} hasKey/>);
+  expect(bolt.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(bolt); expect(choose).toHaveBeenLastCalledWith({model:"deepseek-flash",effort:"low"});
+  view.rerender(<AgentModelPicker settings={{...settings,models:[{...FALLBACK_MODELS[0],effort:{supported_levels:["low"]}}]}} disabled={false} hasKey/>);
+  expect((bolt as HTMLButtonElement).disabled).toBe(true);
+});

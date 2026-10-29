@@ -3,16 +3,17 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { AgentView } from "../src/components/views/AgentView";
 import { AgentPanel } from "../src/components/AgentPanel";
 import { FALLBACK_MODELS } from "../src/lib/agentModels";
-import type { AgentSession } from "../src/lib/agentConversation";
+import { newSession, editSession, persistSession, readSession, removeSessions, listSessions, saveSessionWorkspace, type AgentSession } from "../src/lib/agentConversation";
 import type { ToolDoneResp } from "../src/lib/agentStream";
 import { invoke } from "@tauri-apps/api/core";
-const fixture = vi.hoisted(() => ({ sessions: new Map<string, AgentSession>(), failSave: false, start: vi.fn(), done: null as null | ((r: ToolDoneResp, c: () => boolean) => Promise<void>), error: null as null | ((e: unknown) => void) }));
+const fixture = vi.hoisted(() => ({ sessions: new Map<string, AgentSession>(), failSave: false, failDelete: false, start: vi.fn(), done: null as null | ((r: ToolDoneResp, c: () => boolean) => Promise<void>), error: null as null | ((e: unknown) => void) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("../src/lib/db", () => ({
   loadAgentSessions: vi.fn(async () => [...fixture.sessions.values()].sort((a,b) => b.updated - a.updated)),
   loadAgentSession: vi.fn(async (id: string) => fixture.sessions.get(id)),
   saveAgentSession: vi.fn(async (s: AgentSession) => { if (fixture.failSave) throw Error("disk full"); fixture.sessions.set(s.id, structuredClone(s)); }),
+  deleteAgentSessions: vi.fn(async (ids: string[]) => { if (fixture.failDelete) throw Error("delete failed"); ids.forEach(id => fixture.sessions.delete(id)); }),
   listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]),
   getUsageDashboard: vi.fn().mockResolvedValue({total:{},week:{},month:{},days:[]}),
 }));
@@ -24,7 +25,7 @@ vi.mock("../src/components/PetOverlay", () => ({ PetOverlay: () => null, PetMenu
 const props = {state:{ schedule:[],todo:[],txn:[],accounts:[],settings:{budget:0,reduceTransparency:false,taskFile:""}},createRecord:vi.fn(),removeRecord:vi.fn(),runAgentAction:vi.fn(),undoAgentAction:vi.fn(),showToast:vi.fn()};
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  fixture.sessions.clear(); fixture.start.mockClear(); fixture.failSave=false; localStorage.clear(); HTMLElement.prototype.scrollTo=vi.fn();
+  fixture.sessions.clear(); fixture.start.mockClear(); fixture.failSave=false; fixture.failDelete=false; localStorage.clear(); HTMLElement.prototype.scrollTo=vi.fn();
   vi.mocked(invoke).mockImplementation(async name => name === "has_api_key" ? true : name === "deepseek_models" ? FALLBACK_MODELS : name === "agent_workspace_pick" ? {id:"grant",path:"D:\\Fixture"} : name === "agent_artifact_save" ? "D:\\Fixture\\成果.md" : null);
 });
 afterEach(async () => { cleanup(); await act(async () => {}); });
@@ -51,6 +52,7 @@ it("Work runs plan and generation tools, persists artifacts and saves to selecte
   render(<AgentView {...props}/>); await ready();
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Work",exact:true}));});
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择工作区"}));});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择文件夹…"}));});
   await send("创建项目方案");
   expect(JSON.stringify(fixture.start.mock.calls[0][1])).toContain("create_artifact");
   await done("",[{id:"plan",function:{name:"update_work_plan",arguments:JSON.stringify({steps:[{title:"制作方案",status:"running"}]})}},{id:"file",function:{name:"create_artifact",arguments:JSON.stringify({name:"成果.md",format:"md",title:"项目方案",content:"# 项目\n具体方案"})}}]);
@@ -67,7 +69,7 @@ it("drawer only offers Chat and excludes Work sessions and tools", async () => {
 });
 it("failed session save is visible and does not start a provider request", async () => {
   render(<AgentView {...props}/>); await ready(); fixture.failSave=true;
-  await send("保留这段文字"); expect(fixture.start).not.toHaveBeenCalled(); expect(screen.getByRole("alert").textContent).toContain("disk full"); expect(screen.getByText("保留这段文字")).toBeTruthy();
+  await send("保留这段文字"); expect(fixture.start).not.toHaveBeenCalled(); expect(screen.getByRole("alert").textContent).toContain("disk full"); expect(screen.getByText("保留这段文字",{selector:".chat-content"})).toBeTruthy();
   fixture.failSave=false; await act(async()=>{fireEvent.click(screen.getByText("重试保存/读取"));}); expect(screen.queryByRole("alert")).toBeNull();
 });
 it("local helper never reads the API key or calls paid chat even with a configured provider", async () => {
@@ -120,4 +122,76 @@ it("custom Chat with no key does not silently execute local rules or erase the d
   expect(fixture.start).not.toHaveBeenCalled();
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("建待办 不应执行");
   expect(screen.getByText(/请在设置中配置 DeepSeek API Key/)).toBeTruthy();
+});
+it("serializes rename and pin against stale autosaves and prevents deleted session resurrection", async () => {
+  const value=newSession("chat"); await persistSession(value);
+  await editSession(value.id,{pinned:true});
+  await persistSession({...value,title:"首条消息"});
+  expect((await readSession(value.id)).title).toBe("首条消息");
+  const rename=editSession(value.id,{title:"手动名称"});
+  const autosave=persistSession({...value,title:"旧标题",chat:[{role:"user",content:"后续消息"}]});
+  await Promise.all([rename,autosave]);
+  expect(await readSession(value.id)).toMatchObject({title:"手动名称",titleLocked:true,pinned:true,chat:[{role:"user",content:"后续消息"}]});
+  const removal=removeSessions([value.id]);
+  const stale=persistSession(value);
+  await removal; await expect(stale).rejects.toThrow("已删除");
+  expect(fixture.sessions.has(value.id)).toBe(false);
+  expect((await listSessions()).some(s=>s.id===value.id)).toBe(false);
+});
+it("retains records on failed delete, rename and workspace change", async () => {
+  const value=newSession("work"); await persistSession(value);
+  fixture.failDelete=true;
+  await expect(removeSessions([value.id])).rejects.toThrow("delete failed");
+  expect(await readSession(value.id)).toEqual(value);
+  fixture.failSave=true;
+  await expect(editSession(value.id,{title:"失败名称"})).rejects.toThrow("disk full");
+  await expect(saveSessionWorkspace(value.id,{id:"new",path:"D:\\Other"})).rejects.toThrow("disk full");
+  expect(await readSession(value.id)).toEqual(value);
+  fixture.failSave=false; fixture.failDelete=false;
+});
+it("renames, pins, searches and deletes the active history while retaining an unsent draft", async () => {
+  render(<AgentView {...props}/>); await ready();
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:"草稿保留"}});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"历史会话"}));});
+  fireEvent.click(screen.getByRole("button",{name:"会话操作 新会话"}));
+  fireEvent.click(screen.getByRole("button",{name:"重命名",exact:true}));
+  fireEvent.change(screen.getByLabelText("会话名称"),{target:{value:"研究记录"}});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"保存名称"}));});
+  fireEvent.click(screen.getByRole("button",{name:"会话操作 研究记录"}));
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"置顶",exact:true}));});
+  expect(screen.getByRole("region",{name:"置顶"})).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("搜索会话"),{target:{value:"无匹配"}});
+  expect(screen.getByText("没有匹配的会话")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("搜索会话"),{target:{value:"研究"}});
+  fireEvent.click(screen.getByRole("button",{name:"会话操作 研究记录"}));
+  fireEvent.click(screen.getByRole("button",{name:"删除",exact:true}));
+  fixture.failDelete=true;
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"确认删除"}));});
+  expect(screen.getByRole("alert").textContent).toContain("delete failed");
+  expect([...fixture.sessions.values()].some(s=>s.title==="研究记录")).toBe(true);
+  fixture.failDelete=false;
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"确认删除"}));});
+  expect([...fixture.sessions.values()].some(s=>s.title==="研究记录")).toBe(false);
+  fireEvent.click(screen.getByRole("button",{name:"关闭会话记录"}));
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("草稿保留");
+});
+it("keeps a manually named empty conversation when its first message is sent", async () => {
+  const value=newSession("chat"); await persistSession(value); await editSession(value.id,{title:"固定名称"});
+  render(<AgentView {...props}/>); await send("第一条内容"); await done("回复");
+  expect(fixture.sessions.get(value.id)?.title).toBe("固定名称");
+});
+it("selects recent workspaces, disconnects and retains the prior selection on save failure", async () => {
+  render(<AgentView {...props} workOnly/>); await ready();
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择工作区"}));});
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择文件夹…"}));});
+  expect(screen.getByText("Fixture")).toBeTruthy();
+  expect(localStorage.getItem("wb_agent_recent_workspaces")).toContain("Fixture");
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择工作区"}));});
+  fixture.failSave=true;
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"不在工作区中工作"}));});
+  expect(screen.getByRole("alert").textContent).toContain("工作区未更改");
+  expect([...fixture.sessions.values()].find(s=>s.mode==="work")?.workspace?.id).toBe("grant");
+  fixture.failSave=false;
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"不在工作区中工作"}));});
+  expect([...fixture.sessions.values()].find(s=>s.mode==="work")?.workspace).toBeUndefined();
 });
