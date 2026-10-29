@@ -27,7 +27,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 it("uses only supported slider levels, commits a drag on release and cancels interrupted drags", async () => {
   const choose = vi.fn();
-  const settings = { options: { model: "deepseek-flash", effort: "none" as const }, models: [{ ...FALLBACK_MODELS[0], effort: { supported_levels: ["high", "max"] } }], choose, refresh: vi.fn(), refreshing: false, error: "" };
+  const settings = { options: { model: "deepseek-flash", effort: "low" as const, preset: "default" as const }, models: [{ ...FALLBACK_MODELS[0], effort: { supported_levels: ["low", "max"] } }], choose, refresh: vi.fn(), refreshing: false, error: "" };
   render(<AgentModelPicker settings={settings} disabled={false} hasKey />);
   const trigger = screen.getByRole("button", { name: "模型与思考强度" });
   fireEvent.click(trigger);
@@ -36,7 +36,7 @@ it("uses only supported slider levels, commits a drag on release and cancels int
   vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left:0, width:232 } as DOMRect);
   fireEvent.pointerDown(slider, { button:0, pointerId:1, clientX:16 });
   fireEvent.pointerMove(slider, { pointerId:1, clientX:216 });
-  expect(slider.getAttribute("aria-valuetext")).toBe("最高");
+  expect(slider.getAttribute("aria-valuetext")).toBe("Max");
   expect(choose).not.toHaveBeenCalled();
   fireEvent.pointerUp(slider, { pointerId:1 });
   expect(choose).toHaveBeenCalledExactlyOnceWith({ model:"deepseek-flash", effort:"max" });
@@ -44,9 +44,9 @@ it("uses only supported slider levels, commits a drag on release and cancels int
   fireEvent.pointerDown(slider, { button:0, pointerId:2, clientX:116 });
   fireEvent.pointerCancel(slider, { pointerId:2 });
   expect(choose).not.toHaveBeenCalled();
-  expect(slider.getAttribute("aria-valuetext")).toBe("关闭");
+  expect(slider.getAttribute("aria-valuetext")).toBe("默认（low）");
   fireEvent.keyDown(slider, { key:"ArrowRight" });
-  expect(choose).toHaveBeenLastCalledWith({ model:"deepseek-flash", effort:"high" });
+  expect(choose).toHaveBeenLastCalledWith({ model:"deepseek-flash", effort:"low" });
   fireEvent.click(screen.getByRole("button", { name:"选择模型" }));
   fireEvent.keyDown(document, { key:"Escape" });
   expect(screen.getByRole("slider")).toBeTruthy();
@@ -55,9 +55,9 @@ it("uses only supported slider levels, commits a drag on release and cancels int
   expect(document.activeElement).toBe(trigger);
 });
 it("uses the stable Flash alias by default and rejects damaged saved preferences", () => {
-  expect(loadAgentOptions()).toEqual({ model: "deepseek-flash", effort: "none" });
+  expect(loadAgentOptions()).toEqual({ model: "deepseek-flash", effort: "low", preset: "default" });
   localStorage.setItem(AGENT_OPTIONS_KEY, '{"model":"deepseek-flash","effort":"toString"}');
-  expect(loadAgentOptions().effort).toBe("none");
+  expect(loadAgentOptions().effort).toBe("low");
   expect(() => parseAgentModels(true)).toThrow();
   expect(parseAgentModels([{ id: "deepseek-new-flash", name: "Next Flash", effort: { supported_levels: ["high", "invented"] }, input_modalities: ["text"] }])[0].effort.supported_levels).toEqual(["high"]);
 });
@@ -117,24 +117,45 @@ it("keeps old model settings if saving fails and never executes truncated tool c
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw Error("quota"); });
   fireEvent.click(screen.getByRole("button", { name: "模型与思考强度" }));
   fireEvent.change(screen.getByRole("slider", { name: "思考强度" }), { target: { value: "3" } });
-  expect(screen.getByRole("slider", { name: "思考强度" }).getAttribute("aria-valuetext")).toBe("关闭");
+  expect(screen.getByRole("slider", { name: "思考强度" }).getAttribute("aria-valuetext")).toBe("默认（low）");
   expect(toast).toHaveBeenCalledWith(expect.stringContaining("保留原设置"));
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "测试" } }); await act(async () => { fireEvent.click(screen.getByRole("button", { name: "发送", exact: true })); });
   await act(async () => { await stream.done!({ requestId: "x", content: "", finish_reason: "length", tool_calls: [{ id: "cut", function: { name: "create_todo", arguments: "{" } }], usage: { token_in: 1, token_out: 2 } }, () => true); });
   expect(action).not.toHaveBeenCalled(); expect(screen.getByText(/已达到单次输出上限/)).toBeTruthy();
   await waitFor(() => expect((screen.getByRole("button", { name: "发送", exact: true }) as HTMLButtonElement).disabled).toBe(false));
 });
-it("Max lightning selects a real supported effort and toggles back without adding a speed option", () => {
+it("only manual lightning clicks light up at Max; leaving Max or changing model clears it", () => {
   const choose=vi.fn();
-  const settings={options:{model:"deepseek-flash",effort:"low" as "low"|"max"},models:FALLBACK_MODELS,choose,refresh:vi.fn(),refreshing:false,error:""};
+  const settings={options:{model:"deepseek-flash",effort:"low" as "low"|"max"|"high",preset:"default" as const},models:FALLBACK_MODELS,choose,refresh:vi.fn(),refreshing:false,error:""};
   const view=render(<AgentModelPicker settings={settings} disabled={false} hasKey/>);
   fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));
-  const bolt=screen.getByRole("button",{name:"切换 Max 思考"});
+  const bolt=screen.getByRole("button",{name:"切换 Max 闪电"}) as HTMLButtonElement;
   expect(screen.getByRole("slider").getAttribute("max")).toBe("3");
-  fireEvent.click(bolt); expect(choose).toHaveBeenLastCalledWith({model:"deepseek-flash",effort:"max"});
-  view.rerender(<AgentModelPicker settings={{...settings,options:{...settings.options,effort:"max"}}} disabled={false} hasKey/>);
-  expect(bolt.getAttribute("aria-pressed")).toBe("true");
-  fireEvent.click(bolt); expect(choose).toHaveBeenLastCalledWith({model:"deepseek-flash",effort:"low"});
-  view.rerender(<AgentModelPicker settings={{...settings,models:[{...FALLBACK_MODELS[0],effort:{supported_levels:["low"]}}]}} disabled={false} hasKey/>);
-  expect((bolt as HTMLButtonElement).disabled).toBe(true);
+  expect(bolt.disabled).toBe(true); fireEvent.click(bolt); expect(choose).not.toHaveBeenCalled();
+  const atMax={...settings,options:{model:"deepseek-flash",effort:"max" as const}};
+  view.rerender(<AgentModelPicker settings={atMax} disabled={false} hasKey/>);
+  expect(bolt.disabled).toBe(false); expect(bolt.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(bolt); expect(bolt.getAttribute("aria-pressed")).toBe("true");
+  expect(choose).not.toHaveBeenCalled();
+  fireEvent.click(bolt); expect(bolt.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(bolt);
+  view.rerender(<AgentModelPicker settings={settings} disabled={false} hasKey/>);
+  expect(bolt.disabled).toBe(true); expect(bolt.getAttribute("aria-pressed")).toBe("false");
+  view.rerender(<AgentModelPicker settings={atMax} disabled={false} hasKey/>);
+  expect(bolt.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(bolt);
+  view.rerender(<AgentModelPicker settings={{...atMax,options:{model:"deepseek-v4-pro",effort:"max"}}} disabled={false} hasKey/>);
+  expect(bolt.getAttribute("aria-pressed")).toBe("false");
+});
+it("distinguishes Default from low in saved preferences and migrates legacy off to default low", () => {
+  localStorage.setItem(AGENT_OPTIONS_KEY, JSON.stringify({model:"deepseek-flash",effort:"none"}));
+  expect(loadAgentOptions()).toEqual({model:"deepseek-flash",effort:"low",preset:"default"});
+  localStorage.setItem(AGENT_OPTIONS_KEY, JSON.stringify({model:"deepseek-flash",effort:"low"}));
+  expect(loadAgentOptions()).toEqual({model:"deepseek-flash",effort:"low"});
+  const choose=vi.fn();
+  render(<AgentModelPicker settings={{options:{model:"deepseek-flash",effort:"low"},models:FALLBACK_MODELS,choose,refresh:vi.fn(),refreshing:false,error:""}} disabled={false} hasKey/>);
+  fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));
+  expect(screen.getByRole("slider").getAttribute("value")).toBe("1");
+  fireEvent.click(screen.getByRole("button",{name:"重置思考强度"}));
+  expect(choose).toHaveBeenLastCalledWith({model:"deepseek-flash",effort:"low",preset:"default"});
 });

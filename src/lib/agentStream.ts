@@ -69,7 +69,8 @@ export class AgentStream {
     this.cancel();
     const active: Active = { id: crypto.randomUUID(), phase: "streaming", remote: false, callbacks };
     this.active = active;
-    const requestOptions = { ...options };
+    // UI preset distinguishes Default from explicit low; only real provider options cross IPC.
+    const requestOptions = { model: options.model, effort: options.preset === "default" || options.effort === "none" ? "low" : options.effort };
     // Subscribe first, then invoke: even a very fast backend cannot beat listeners.
     void this.ready.then(async () => {
       if (this.disposed || this.active !== active) return;

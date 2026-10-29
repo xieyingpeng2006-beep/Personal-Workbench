@@ -1,7 +1,7 @@
 export type ThinkingEffort = "none" | "low" | "high" | "max";
-export interface AgentOptions { model: string; effort: ThinkingEffort }
+export interface AgentOptions { model: string; effort: ThinkingEffort; preset?: "default" }
 export interface AgentModel { id: string; name: string; input_modalities: string[]; effort: { supported_levels: string[] }; context_length?: number; context_source?: "catalog" | "docs" }
-export const DEFAULT_AGENT_OPTIONS: AgentOptions = { model: "deepseek-flash", effort: "none" };
+export const DEFAULT_AGENT_OPTIONS: AgentOptions = { model: "deepseek-flash", effort: "low", preset: "default" };
 export const EFFORT_LABELS: Record<ThinkingEffort, string> = { none: "关闭 · 快速回答", low: "低", high: "高", max: "最高" };
 export const FALLBACK_MODELS: AgentModel[] = [
   { id: "deepseek-flash", name: "DeepSeek Flash", input_modalities: ["text", "image"], effort: { supported_levels: ["low", "high", "max"] } },
@@ -14,7 +14,10 @@ export function validModelId(value: unknown): value is string {
 export function loadAgentOptions(): AgentOptions {
   try {
     const v = JSON.parse(localStorage.getItem(AGENT_OPTIONS_KEY) || "null");
-    if (v && validModelId(v.model) && Object.prototype.hasOwnProperty.call(EFFORT_LABELS, v.effort)) return { model: v.model, effort: v.effort };
+    if (v && validModelId(v.model) && Object.prototype.hasOwnProperty.call(EFFORT_LABELS, v.effort)) {
+      if (v.effort === "none" || (v.effort === "low" && v.preset === "default")) return { model:v.model, effort:"low", preset:"default" };
+      return { model: v.model, effort: v.effort };
+    }
   } catch { /* Invalid preferences do not prevent opening the Agent. */ }
   return { ...DEFAULT_AGENT_OPTIONS };
 }
@@ -37,5 +40,5 @@ export function parseAgentModels(value: unknown): AgentModel[] {
   return result;
 }
 export function supportsOptions(model: AgentModel | undefined, options: AgentOptions): boolean {
-  return !!model && (options.effort === "none" || model.effort.supported_levels.includes(options.effort));
+  return !!model && model.effort.supported_levels.includes(options.preset === "default" || options.effort === "none" ? "low" : options.effort);
 }

@@ -78,3 +78,10 @@ describe("Agent stream ownership", () => {
     expect(unlisten).toHaveBeenCalledTimes(3); expect(invoke).not.toHaveBeenCalled();
   });
 });
+it("sends default low to IPC without UI-only preset metadata", async () => {
+  const stream=new AgentStream(); stream.start([],[],callbacks()); await flush();
+  const call=vi.mocked(invoke).mock.calls.find(([name])=>name==="chat_stream");
+  expect(call?.[1]).toMatchObject({options:{model:"deepseek-flash",effort:"low"}});
+  expect((call?.[1] as {options:unknown}).options).toEqual({model:"deepseek-flash",effort:"low"});
+  stream.dispose();
+});
