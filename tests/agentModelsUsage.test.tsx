@@ -96,7 +96,7 @@ it("persists manual model/effort and preserves thinking context through a tool c
   await screen.findByText("已连接");
   fireEvent.click(screen.getByRole("button", { name: "模型与思考强度" }));
   fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
-  fireEvent.click(screen.getByRole("button", { name: "DeepSeek V4 Pro" }));
+  fireEvent.click(screen.getByRole("button", { name: "DeepSeek-V4-Pro" }));
   fireEvent.change(screen.getByRole("slider", { name: "思考强度" }), { target: { value: "2" } });
   expect(loadAgentOptions()).toEqual({ model: "deepseek-v4-pro", effort: "high" });
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "查询今天的安排" } });
@@ -158,4 +158,15 @@ it("distinguishes Default from low in saved preferences and migrates legacy off 
   expect(screen.getByRole("slider").getAttribute("value")).toBe("1");
   fireEvent.click(screen.getByRole("button",{name:"重置思考强度"}));
   expect(choose).toHaveBeenLastCalledWith({model:"deepseek-flash",effort:"low",preset:"default"});
+});
+it("uses official names for every model without a manual refresh or instructional footer",()=>{
+  const models=parseAgentModels([{...FALLBACK_MODELS[0],name:"DeepSeek-New-Flash"},{...FALLBACK_MODELS[1],name:"DeepSeek-New-Pro"}]);
+  render(<AgentModelPicker settings={{options:loadAgentOptions(),models,choose:vi.fn(),refresh:vi.fn(),refreshing:false,error:""}} disabled={false} hasKey/>);
+  expect(screen.getByRole("button",{name:"模型与思考强度"}).textContent).toContain("DeepSeek-New-Flash");
+  fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));
+  expect(screen.queryByRole("button",{name:"刷新"})).toBeNull();
+  expect(document.querySelector('.agent-power-note,.agent-power-captions,.agent-picker-footer')).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"选择模型"}));
+  expect(screen.getByRole("button",{name:"DeepSeek-New-Flash"})).toBeTruthy();
+  expect(screen.getByRole("button",{name:"DeepSeek-New-Pro"})).toBeTruthy();
 });

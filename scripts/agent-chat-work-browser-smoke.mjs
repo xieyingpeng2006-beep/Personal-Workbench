@@ -74,6 +74,9 @@ try {
     await page.getByRole('button',{name:'自定义版 · API',exact:true}).click();
     await page.getByRole('button',{name:'模型与思考强度',exact:true}).click();
     await page.getByRole('dialog',{name:'模型与思考设置'}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'刷新',exact:true}).count(),0);
+    assert.equal(await page.locator('.agent-power-captions,.agent-power-note,.agent-picker-footer').count(),0);
+    assert.match(await page.locator('.agent-picker-model').innerText(),/DeepSeek V4.1 Flash/);
     await page.getByRole('slider',{name:'思考强度'}).focus();
     await page.keyboard.press('End');
     const effortSlider=page.getByRole('slider',{name:'思考强度'});
@@ -192,9 +195,13 @@ try {
     await drawer.getByRole('button',{name:'操作记录',exact:true}).click();
     await drawer.getByRole('button',{name:'新会话',exact:true}).click();
     await drawer.locator('.agent-welcome').waitFor();
+    const beforeNew=await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('_fixture_sessions')||'{}')).length);
+    await drawer.getByRole('button',{name:'新会话',exact:true}).click();
+    await drawer.getByRole('button',{name:'新会话',exact:true}).click();
+    assert.equal(await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('_fixture_sessions')||'{}')).length),beforeNew);
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-drawer-welcome.png');
     await drawer.getByRole('button',{name:'历史会话'}).click();
-    await drawer.getByRole('button',{name:'会话操作 新会话',exact:true}).click();
+    await drawer.getByRole('button',{name:'会话操作 项目研究记录',exact:true}).click();
     await drawer.getByRole('button',{name:'多选',exact:true}).click();
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-history-multi.png');
     await drawer.getByRole('button',{name:'删除所选 (1)',exact:true}).click();

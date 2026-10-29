@@ -16,6 +16,10 @@ export type AgentSessionSummary = Pick<AgentSession, "id" | "mode" | "title" | "
 export function newSession(mode: AgentMode): AgentSession {
   return { id: crypto.randomUUID(), mode, title: "新会话", updated: Date.now(), chat: [], history: [], plan: [], artifacts: [] };
 }
+export function isBlankSession(session: AgentSession): boolean {
+  return !session.chat.length && !session.history.length && !session.plan.length && !session.artifacts.length
+    && !session.workspace && !session.pinned && !session.titleLocked && session.title === "新会话";
+}
 /** Resolve interrupted tool batches without erasing earlier turns or repeating writes. */
 export function settleInterrupted(history: ModelMessage[]): ModelMessage[] {
   const result: ModelMessage[] = [];
@@ -91,10 +95,10 @@ export function removeSessions(ids: string[]): Promise<void> {
   queue = task;
   return task.then(() => { notifySessions(unique, true); });
 }
-export function saveSessionWorkspace(id: string, workspace?: Workspace): Promise<void> {
+export function saveSessionWorkspace(id: string, workspace?: Workspace, initial?: AgentSession): Promise<void> {
   const task = queue.catch(() => {}).then(async () => {
     if (deleted.has(id)) throw Error("会话已删除");
-    const value = structuredClone(unsaved.get(id) ?? await loadAgentSession(id));
+    const value = structuredClone(unsaved.get(id) ?? initial ?? await loadAgentSession(id));
     Object.assign(value, metadata.get(id));
     value.workspace = workspace; value.updated = Date.now();
     await saveAgentSession(value);

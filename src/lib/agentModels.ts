@@ -4,8 +4,8 @@ export interface AgentModel { id: string; name: string; input_modalities: string
 export const DEFAULT_AGENT_OPTIONS: AgentOptions = { model: "deepseek-flash", effort: "low", preset: "default" };
 export const EFFORT_LABELS: Record<ThinkingEffort, string> = { none: "关闭 · 快速回答", low: "低", high: "高", max: "最高" };
 export const FALLBACK_MODELS: AgentModel[] = [
-  { id: "deepseek-flash", name: "DeepSeek Flash", input_modalities: ["text", "image"], effort: { supported_levels: ["low", "high", "max"] } },
-  { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", input_modalities: ["text"], effort: { supported_levels: ["low", "high", "max"] } },
+  { id: "deepseek-flash", name: "DeepSeek-V4.1-Flash", input_modalities: ["text", "image"], effort: { supported_levels: ["low", "high", "max"] } },
+  { id: "deepseek-v4-pro", name: "DeepSeek-V4-Pro", input_modalities: ["text"], effort: { supported_levels: ["low", "high", "max"] } },
 ];
 export const AGENT_OPTIONS_KEY = "wb_agent_options_v1";
 export function validModelId(value: unknown): value is string {
@@ -29,7 +29,7 @@ export function parseAgentModels(value: unknown): AgentModel[] {
     const fallback = FALLBACK_MODELS.find(m => m.id === v.id);
     const context = Number(v.context_length ?? v.context_window);
     const known = /^(deepseek-flash|deepseek-v4-pro)$/.test(v.id);
-    result.push({ id: v.id, name: typeof v.name === "string" ? v.name.slice(0, 100) : v.id,
+    result.push({ id: v.id, name: typeof v.name === "string" && v.name.trim() ? v.name.trim().slice(0, 100) : v.id,
       context_length: Number.isSafeInteger(context) && context > 0 ? context : known ? 1000000 : undefined,
       context_source: Number.isSafeInteger(context) && context > 0 ? "catalog" : known ? "docs" : undefined,
       input_modalities: Array.isArray(v.input_modalities) ? v.input_modalities.filter((x: unknown) => x === "text" || x === "image") : fallback?.input_modalities ?? ["text"],

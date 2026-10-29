@@ -1,0 +1,35 @@
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { useAgentModels } from "../src/hooks/useAgentModels";
+import { FALLBACK_MODELS } from "../src/lib/agentModels";
+vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
+afterEach(()=>{vi.useRealTimers();vi.clearAllMocks();localStorage.clear();});
+it("automatically updates all official names, retains selection on failure and cleans up timers",async()=>{
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockResolvedValue(FALLBACK_MODELS);
+  const {result,unmount}=renderHook(()=>useAgentModels(true,vi.fn()));
+  await act(async()=>{}); expect(invoke).toHaveBeenCalledTimes(1);
+  act(()=>result.current.choose({model:"deepseek-v4-pro",effort:"high"}));
+  const updated=FALLBACK_MODELS.map(m=>({...m,name:m.name+"-Next"}));
+  vi.mocked(invoke).mockResolvedValue(updated);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(3600000);});
+  expect(result.current.models.map(m=>m.name)).toEqual(updated.map(m=>m.name));
+  expect(result.current.options).toEqual({model:"deepseek-v4-pro",effort:"high"});
+  vi.mocked(invoke).mockRejectedValue(Error("offline"));
+  await act(async()=>{window.dispatchEvent(new Event("online"));});
+  expect(result.current.models.map(m=>m.name)).toEqual(updated.map(m=>m.name));
+  expect(result.current.options.model).toBe("deepseek-v4-pro");
+  unmount();const count=vi.mocked(invoke).mock.calls.length;
+  await act(async()=>{window.dispatchEvent(new Event("online"));await vi.advanceTimersByTimeAsync(3600000);});
+  expect(invoke).toHaveBeenCalledTimes(count);
+});
+it("does not fetch without a key or overlap an in-flight catalog request",async()=>{
+  let finish!:(value:unknown)=>void;
+  vi.mocked(invoke).mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+  const {rerender,unmount}=renderHook(({hasKey})=>useAgentModels(hasKey,vi.fn()),{initialProps:{hasKey:false}});
+  expect(invoke).not.toHaveBeenCalled();rerender({hasKey:true});
+  await act(async()=>{window.dispatchEvent(new Event("online"));window.dispatchEvent(new Event("focus"));});
+  expect(invoke).toHaveBeenCalledTimes(1);
+  await act(async()=>{finish(FALLBACK_MODELS);});unmount();
+});

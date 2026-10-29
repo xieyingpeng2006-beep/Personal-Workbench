@@ -5,7 +5,7 @@ import { Icon } from "../lib/icons";
 
 type PowerLevel = "default" | Exclude<ThinkingEffort, "none">;
 const effortName = (value: PowerLevel) => ({ default:"默认（low）", low:"low", high:"high", max:"Max" })[value];
-export function AgentModelPicker({ settings, disabled, hasKey }: {
+export function AgentModelPicker({ settings, disabled }: {
   settings: ReturnType<typeof useAgentModels>; disabled: boolean; hasKey: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -23,7 +23,7 @@ export function AgentModelPicker({ settings, disabled, hasKey }: {
   const id = useId();
   const { options, models, choose } = settings;
   const model = models.find(value => value.id === options.model);
-  const name = options.model === "deepseek-flash" ? "Flash" : model?.name ?? options.model;
+  const name = model?.name ?? options.model;
   const levels = (["default", "low", "high", "max"] as PowerLevel[]).filter(value => model?.effort.supported_levels.includes(value === "default" ? "low" : value));
   const selected: PowerLevel = options.preset === "default" || options.effort === "none" ? "default" : options.effort;
   const effort = preview ?? selected;
@@ -71,8 +71,8 @@ export function AgentModelPicker({ settings, disabled, hasKey }: {
         <div className="agent-picker-heading"><button className="icon-btn" aria-label="返回思考强度" onClick={showCard}>‹</button><span>选择模型</span><button className="icon-btn" aria-label="关闭模型设置" onClick={() => { close(); trigger.current?.focus(); }}><Icon name="close" size={16}/></button></div>
         <div className="agent-model-list" role="group" aria-label="Agent 模型">
           {!model && <p className="agent-model-note">{options.model}（暂不可用）</p>}
-          {models.map(value => <button key={value.id} aria-pressed={value.id === options.model} title={value.id === "deepseek-flash" ? "随官方稳定别名自动更新" : `${value.name} · ${value.input_modalities.includes("image") ? "支持文字与图片输入" : "文字输入"}`} onClick={() => { choose({ ...options, model: value.id }); showCard(); }}>
-            <span>{value.id === "deepseek-flash" ? "Flash · 自动更新" : value.name}</span>{value.id === options.model && <Icon name="check" size={16}/>}
+          {models.map(value => <button key={value.id} aria-pressed={value.id === options.model} title={`${value.name} · ${value.input_modalities.includes("image") ? "支持文字与图片输入" : "文字输入"}`} onClick={() => { choose({ ...options, model: value.id }); showCard(); }}>
+            <span>{value.name}</span>{value.id === options.model && <Icon name="check" size={16}/>}
           </button>)}
         </div>
       </div> : <div className="agent-power-card">
@@ -98,10 +98,10 @@ export function AgentModelPicker({ settings, disabled, hasKey }: {
               chooseLevel(levels[next]);
             } }} />
         </div>
-        <div className="agent-power-captions" aria-hidden="true">{levels.map(value => <span key={value}>{effortName(value)}</span>)}</div>
-        <p className="agent-power-note">{!model ? "当前模型暂不可用，请选择其他模型" : effort === "max" ? "最高思考强度 · 可能增加耗时与用量" : "拖动选择强度，松手后生效"}</p>
+
+        {!model && <p className="agent-picker-error" role="status">当前模型暂不可用，请选择其他模型</p>}
       </div>}
-      <div className="agent-picker-footer"><span>{settings.error || (options.model === "deepseek-flash" ? "Flash 随官方自动升级" : "官方模型目录")}</span><button disabled={!hasKey || settings.refreshing} title="刷新官方模型目录" onClick={() => void settings.refresh()}>{settings.refreshing ? "刷新中" : "刷新"}</button></div>
+
     </div>}
   </div>;
 }

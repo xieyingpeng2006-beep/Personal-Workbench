@@ -150,6 +150,7 @@ it("retains records on failed delete, rename and workspace change", async () => 
   fixture.failSave=false; fixture.failDelete=false;
 });
 it("renames, pins, searches and deletes the active history while retaining an unsent draft", async () => {
+  await persistSession({...newSession("chat"), chat:[{role:"user",content:"已有内容"}]});
   render(<AgentView {...props}/>); await ready();
   fireEvent.change(screen.getByRole("textbox"),{target:{value:"草稿保留"}});
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"历史会话"}));});
@@ -194,4 +195,44 @@ it("selects recent workspaces, disconnects and retains the prior selection on sa
   fixture.failSave=false;
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"不在工作区中工作"}));});
   expect([...fixture.sessions.values()].find(s=>s.mode==="work")?.workspace).toBeUndefined();
+});
+it.each([false,true])("reuses blank sessions without saving duplicates (work=%s), retaining drafts and attachments", async work => {
+  render(<AgentView {...props} workOnly={work}/>); await ready();
+  expect(fixture.sessions.size).toBe(0);
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:"未发送草稿"}});
+  fireEvent.change(document.querySelector('input[type="file"]')!,{target:{files:[new File(["notes"],"draft.txt")]}});
+  await screen.findByText("draft.txt"); await ready();
+  await act(async()=>{ const button=screen.getByRole("button",{name:"新会话",exact:true}); fireEvent.click(button); fireEvent.click(button); });
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("未发送草稿");
+  expect(screen.getByText("draft.txt")).toBeTruthy(); expect(fixture.sessions.size).toBe(0);
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"历史会话"}));});
+  expect(screen.queryByRole("button",{name:"会话操作 新会话"})).toBeNull();
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"开启新会话"}));});
+  expect(fixture.sessions.size).toBe(0);
+  await send("实际消息"); await done("回复"); expect(fixture.sessions.size).toBe(1);
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"新会话",exact:true}));fireEvent.click(screen.getByRole("button",{name:"新会话",exact:true}));});
+  await ready(); expect(fixture.sessions.size).toBe(1);
+});
+it("keeps an unsaved new Chat and its draft when returning from the official channel", async()=>{
+  render(<AgentPanel {...props}/>);
+  fireEvent.click(screen.getByRole("button",{name:"自定义版 · API"})); await send("已有记录"); await done("旧回答");
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"新会话",exact:true}));}); await ready();
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:"新草稿"}});
+  fireEvent.click(screen.getByRole("button",{name:"官网版",exact:true}));
+  fireEvent.click(screen.getByRole("button",{name:"自定义版 · API"})); await ready();
+  expect(screen.queryByText("旧回答")).toBeNull();
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("新草稿"); expect(fixture.sessions.size).toBe(1);
+});
+it("deduplicates Windows workspace paths and does not reconnect the current folder", async()=>{
+  localStorage.setItem("wb_agent_recent_workspaces",JSON.stringify(["D:\\Fixture", "d:/fixture/", "D:\\Fixture\\"]));
+  render(<AgentView {...props} workOnly/>); await ready();
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择工作区"}));});
+  expect(document.querySelectorAll('.agent-workspace-recents button')).toHaveLength(1);
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择文件夹…"}));});
+  const picks=vi.mocked(invoke).mock.calls.filter(([name])=>name==="agent_workspace_pick").length;
+  const before=JSON.stringify([...fixture.sessions.values()]);
+  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择工作区"}));});
+  await act(async()=>{fireEvent.click(document.querySelector('.agent-workspace-recents button')!);});
+  expect(vi.mocked(invoke).mock.calls.filter(([name])=>name==="agent_workspace_pick")).toHaveLength(picks);
+  expect(JSON.stringify([...fixture.sessions.values()])).toBe(before);
 });

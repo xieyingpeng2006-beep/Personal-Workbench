@@ -34,7 +34,7 @@ export function AgentSessionHistory({ current, sessions, disabled, refresh, sele
     setBusy(true); setError("");
     try { await action(); done?.(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
-  const values = [...sessions.filter(s => s.id !== current.id), current].filter(s => s.mode === current.mode && s.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned) || b.updated-a.updated);
+  const values = sessions.map(s => s.id === current.id ? current : s).filter(s => s.mode === current.mode && s.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned) || b.updated-a.updated);
   const groups = ["置顶", "今天", "昨天", "7 天内", "30 天内", "更早"];
   return <div className="agent-history" ref={root} onBlur={e => { if (!busy && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) close(); }}>
     <button className="agent-history-trigger" ref={trigger} aria-label="历史会话" aria-expanded={open} disabled={disabled} title={current.title} onClick={() => {
