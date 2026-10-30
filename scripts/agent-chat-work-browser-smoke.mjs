@@ -107,6 +107,10 @@ try {
       assert.equal(await page.locator('.agent-model-popover').getAttribute('data-max'),'false');
       assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>el.getAnimations()[0]?.playbackRate),1);
       await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-'+level+'-lit.png');
+      assert.equal(await page.locator('.agent-power-fill').evaluate(el=>getComputedStyle(el).backgroundColor),level==='low'?'rgb(50, 143, 244)':'rgb(62, 99, 245)');
+      assert.equal(await bolt.evaluate(el=>getComputedStyle(el).color),level==='low'?(dark?'rgb(113, 197, 255)':'rgb(50, 143, 244)'):(dark?'rgb(144, 169, 255)':'rgb(75, 118, 255)'));
+      assert.match(await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).backgroundImage),level==='low'?/rgb\(85, 185, 247\)/:/rgb\(86, 136, 255\)/);
+      assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>getComputedStyle(el,'::before').backgroundColor),level==='low'?'rgb(234, 248, 255)':'rgb(237, 243, 255)');
       await bolt.click();
       assert.equal(await page.locator('.agent-power-stars').evaluate(el=>getComputedStyle(el).display),'none');
       assert.equal(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1')),saved);
@@ -151,6 +155,8 @@ try {
     assert.equal(await bolt.getAttribute('aria-pressed'),'true');
     assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1'))).effort,'max');
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-max-lit.png');
+    assert.equal(await bolt.evaluate(el=>getComputedStyle(el).color),'rgb(169, 101, 245)');
+    assert.match(await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).backgroundImage),/rgb\(147, 98, 235\)/);
     if(process.env.WB_UI_MOTION && !dark && width===1440) {
       for(let frame=0;frame<8;frame++) {
         await page.locator('.agent-model-popover').screenshot({path:output+'/motion-'+frame+'.png'});
