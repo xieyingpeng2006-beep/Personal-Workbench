@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { MEDIA_TOOLS, retainWorkFile, runMediaTool } from "../../lib/agentMedia";
 import { RequestScope } from "../../lib/requests";
 import { AgentStream, type ToolCallRaw, type ToolDoneResp } from "../../lib/agentStream";
 import { AppState, todayStr, addDays, monthStr, fmtCn, money, RecordInput } from "../../lib/types";
@@ -118,6 +119,7 @@ export function AgentView(props: {
   const recogRef = useRef<unknown>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const balanceRequests = useRef(new RequestScope());
+  const mediaRequests = useRef(new RequestScope());
   const actionEpoch = useRef(0);
   const confirming = useRef(false);
   const streamRef = useRef<AgentStream | null>(null);
@@ -172,7 +174,7 @@ export function AgentView(props: {
   useEffect(() => subscribeSessionChanges((ids, removed) => {
     const current = sessionRef.current;
     if (removed && ids.includes(current.id)) {
-      actionEpoch.current++; streamRef.current?.cancel(); loadingRef.current = false;
+      actionEpoch.current++; mediaRequests.current.cancel(); streamRef.current?.cancel(); loadingRef.current = false;
       setLoading(false); setPending(null); setStreamingText("");
       selectSession(newSession(current.mode), true);
     } else if (ids.includes(current.id)) {
@@ -301,12 +303,35 @@ export function AgentView(props: {
           updateSession({ plan: parsePlan(args) });
           return { undo_payload: null, result: "任务计划已更新" };
         }
+        if (MEDIA_TOOLS.some(tool => tool.function.name === name)) {
+          if (sessionRef.current.artifacts.length > 27) throw Error("本会话产物数量已达上限，请新建任务");
+          setWorkStatus(name === "generate_music" ? "正在生成歌曲…" : name === "transcribe_audio" ? "正在转录音频…" : "正在处理文件…");
+          const sources = [...sessionRef.current.chat.flatMap(m => m.attachments || []), ...sessionRef.current.artifacts];
+          const artifacts = await runMediaTool(name, args, sources, mediaRequests.current, current);
+          if (!current()) return { undo_payload: null, result: "任务已停止，未提交产物" };
+          updateSession({ artifacts: [...sessionRef.current.artifacts, ...artifacts] });
+          await saveConversation();
+          for (const artifact of artifacts) {
+            if (!current()) return { undo_payload: null, result: "任务已停止，已生成文件保留在产物卡" };
+            if (sessionRef.current.workspace) {
+              const bytes = await generateArtifact(artifact);
+              if (!current()) return { undo_payload: null, result: "任务已停止，未写入工作区" };
+              const path = await invoke<string | null>("agent_artifact_save", { workspaceId: sessionRef.current.workspace.id, name: artifact.name, data: bytesBase64(bytes) });
+              if (path && current()) { artifact.path = path; updateSession({ artifacts: sessionRef.current.artifacts.map(a => a.id === artifact.id ? artifact : a) }); }
+            }
+          }
+          if (current()) { await saveConversation(); setWorkStatus("文件已生成"); }
+          return { undo_payload: null, result: JSON.stringify(artifacts.map(a => ({ id: a.id, sourceId: a.sourceId, name: a.name, bytes: a.bytes, path: a.path, text: a.content.slice(0, 60000) }))) };
+        }
         if (name === "create_artifact") {
           if (sessionRef.current.artifacts.length >= 30) throw Error("本会话已有 30 个产物，请新建任务");
           const artifact = parseArtifact(args);
           setWorkStatus("正在生成 " + artifact.name);
           const bytes = await generateArtifact(artifact);
           artifact.bytes = bytes.length;
+          if (!current()) return { undo_payload: null, result: "任务已停止，产物未提交" };
+          const retained = await invoke<{ id: string }>("agent_file_store", { data: bytesBase64(bytes) });
+          artifact.sourceId = retained.id;
           if (!current()) return { undo_payload: null, result: "任务已停止，产物未提交" };
           updateSession({ artifacts: [...sessionRef.current.artifacts, artifact] });
           await saveConversation();
@@ -316,7 +341,7 @@ export function AgentView(props: {
             if (path && current()) { artifact.path = path; updateSession({ artifacts: sessionRef.current.artifacts.map(a => a.id === artifact.id ? artifact : a) }); }
           }
           if (current()) setWorkStatus("已生成 " + artifact.name);
-          return { undo_payload: null, result: JSON.stringify({ id: artifact.id, name: artifact.name, bytes: artifact.bytes, path: artifact.path, status: artifact.path ? "已保存到工作区" : "已生成，可在产物卡保存" }) };
+          return { undo_payload: null, result: JSON.stringify({ id: artifact.id, sourceId: artifact.sourceId, name: artifact.name, bytes: artifact.bytes, path: artifact.path, status: artifact.path ? "已保存到工作区" : "已生成，可在产物卡保存" }) };
         }
         const workspace = sessionRef.current.workspace;
         if (!workspace) return { undo_payload: null, result: "尚未连接工作区，请用户点击选择工作区。" };
@@ -325,7 +350,9 @@ export function AgentView(props: {
         if (name === "workspace_list") return { undo_payload: null, result: JSON.stringify(await invoke("agent_workspace_list", { workspaceId: workspace.id, path: args.path })) };
         const file = await invoke<{ name: string; data: string }>("agent_workspace_read", { workspaceId: workspace.id, path: args.path });
         const bytes = Uint8Array.from(atob(file.data), c => c.charCodeAt(0));
-        const attachment = await processAttachment(new File([bytes], file.name));
+        const attachment = await retainWorkFile(new File([bytes], file.name));
+        if (!current()) return { undo_payload: null, result: "任务已停止" };
+        setChat(messages => [...messages, { role: "assistant", content: "已读取工作区文件", attachments: [attachment] }]);
         // Tool messages use text only. Images can be attached explicitly through the composer.
         return { undo_payload: null, result: String(attachmentContent("工作区文件资料", [{ ...attachment, dataUrl: undefined, note: attachment.kind === "image" ? "此工具仅返回图片信息，请上传图片进行视觉分析" : attachment.note }])) };
       } catch (e) { if (current()) setWorkStatus("工具未完成：" + String(e)); return { undo_payload: null, result: "工具失败：" + String(e) }; }
@@ -442,7 +469,7 @@ export function AgentView(props: {
   };
 
   const stopStream = () => {
-    actionEpoch.current++;
+    actionEpoch.current++; mediaRequests.current.cancel();
     streamRef.current?.cancel();
     loadingRef.current = false;
     historyRef.current = settleInterrupted(historyRef.current);
@@ -460,7 +487,7 @@ export function AgentView(props: {
     streamRef.current = stream;
     return () => {
       mountedRef.current = false;
-      actionEpoch.current++;
+      actionEpoch.current++; mediaRequests.current.cancel();
       stream.dispose();
       loadingRef.current = false;
       const value = { ...sessionRef.current, history: settleInterrupted(historyRef.current) };
@@ -481,11 +508,11 @@ export function AgentView(props: {
       if (selected.length < files.length) showToast("每条消息最多 5 个附件");
       const results: ChatAttachment[] = [];
       for (const file of selected) {
-        results.push(await processAttachment(file));
+        results.push(await (sessionRef.current.mode === "work" ? retainWorkFile(file) : processAttachment(file)));
         if (fileEpoch.current !== epoch || !mountedRef.current) return;
       }
       setAttachments(a => [...a, ...results]);
-    } finally { if (fileEpoch.current === epoch && mountedRef.current) setFileBusy(false); }
+    } catch (error) { if (fileEpoch.current === epoch && mountedRef.current) showToast("附件添加失败：" + String(error)); } finally { if (fileEpoch.current === epoch && mountedRef.current) setFileBusy(false); }
   };
 
   const toggleVoice = () => {
@@ -760,9 +787,9 @@ export function AgentView(props: {
           {session.plan.length > 0 && <ol className="agent-work-plan">{session.plan.map((step,i) => <li key={i} data-status={step.status}><span>{step.status === "done" ? "✓" : step.status === "running" ? "●" : "○"}</span>{step.title}<small>{step.status === "done" ? "完成" : step.status === "running" ? "进行中" : "待处理"}</small></li>)}</ol>}
           {workStatus && <p role="status">{workStatus}</p>}
           {session.artifacts.map(artifact => <div className="agent-artifact" key={artifact.id}>
-            <div><strong>{artifact.name}</strong><small>{artifact.format.toUpperCase()} · {(artifact.bytes / 1024).toFixed(1)} KB{artifact.path ? " · 已写入工作区" : " · 可保存"}</small>{artifact.path && <small title={artifact.path}>{artifact.path}</small>}</div>
+            <div><strong>{artifact.name}</strong><small>{(artifact.format === "file" ? artifact.name.split(".").pop() || "文件" : artifact.format).toUpperCase()} · {(artifact.bytes / 1024).toFixed(1)} KB{artifact.path ? " · 已写入工作区" : " · 可保存"}</small>{artifact.path && <small title={artifact.path}>{artifact.path}</small>}</div>
             <button className="btn btn-sm btn-soft" onClick={() => void saveArtifact(artifact)}>另存为</button>
-            <details><summary>查看内容</summary><pre>{artifact.content}</pre></details>
+            {artifact.content && <details><summary>查看内容</summary><pre>{artifact.content}</pre></details>}
           </div>)}
         </section>}
         {pending && (

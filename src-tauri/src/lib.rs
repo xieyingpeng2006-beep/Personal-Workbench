@@ -1,5 +1,6 @@
 mod app_icons;
 mod agent_workspace;
+mod agent_media;
 mod agent_web;
 mod backgrounds;
 mod deepseek;
@@ -78,6 +79,11 @@ pub fn run() {
             agent_workspace::agent_workspace_list,
             agent_workspace::agent_workspace_read,
             agent_workspace::agent_artifact_save,
+            agent_media::agent_file_store,
+            agent_media::agent_file_read,
+            agent_media::agent_audio_key,
+            agent_media::agent_audio_request,
+            agent_media::agent_audio_info,
             backgrounds::backgrounds_read,
             backgrounds::backgrounds_pick,
             backgrounds::backgrounds_commit,

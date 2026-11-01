@@ -178,7 +178,7 @@ pub async fn agent_workspace_read(
 }
 fn artifact_bytes(name: &str, data: &str) -> Result<Vec<u8>, String> {
     if name.is_empty()
-        || name.len() > 240
+        || name.encode_utf16().count() > 240
         || name
             .chars()
             .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
@@ -194,14 +194,7 @@ fn artifact_bytes(name: &str, data: &str) -> Result<Vec<u8>, String> {
     {
         return Err("保留文件名不可用".into());
     }
-    let extension = Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-    if !["pptx", "docx", "xlsx", "txt", "md", "csv", "html"].contains(&extension) {
-        return Err("不支持保存该格式".into());
-    }
-    if data.len() > 32 * 1024 * 1024 {
+    if data.len() > (32usize * 1024 * 1024).div_ceil(3) * 4 {
         return Err("文件超过保存上限".into());
     }
     base64::engine::general_purpose::STANDARD
@@ -213,10 +206,13 @@ fn create_output(root: &Path, name: &str, bytes: &[u8]) -> Result<String, String
     let candidate = root.join(name);
     let path = if candidate.exists() {
         root.join(format!(
-            "{}-{}.{}",
+            "{}-{}{}",
             Path::new(name).file_stem().unwrap().to_string_lossy(),
             uuid::Uuid::new_v4(),
-            Path::new(name).extension().unwrap().to_string_lossy()
+            Path::new(name)
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy()))
+                .unwrap_or_default()
         ))
     } else {
         candidate
@@ -285,14 +281,20 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(fs::read(first).unwrap(), b"first");
         assert_eq!(fs::read(second).unwrap(), b"second");
+        let raw = create_output(&root, "README", b"original").unwrap();
+        let copy = create_output(&root, "README", b"copy").unwrap();
+        assert_ne!(raw, copy);
+        assert!(!copy.ends_with('.'));
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn validates_artifact_names_and_encoding() {
-        for name in ["../a.txt", "CON.txt", "a.ps1", "a.txt:secret", "a.txt."] {
+        for name in ["../a.txt", "CON.txt", "a.txt:secret", "a.txt.", ".."] {
             assert!(artifact_bytes(name, "eA==").is_err());
         }
         assert_eq!(artifact_bytes("报告.docx", "eA==").unwrap(), b"x");
+        assert_eq!(artifact_bytes("音频.mp3", "AP8=").unwrap(), b"\0\xff");
+        assert_eq!(artifact_bytes("README", "eA==").unwrap(), b"x");
         assert!(artifact_bytes("a.txt", "!").is_err());
     }
 }

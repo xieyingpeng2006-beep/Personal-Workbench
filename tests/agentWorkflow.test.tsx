@@ -26,7 +26,7 @@ const props = {state:{ schedule:[],todo:[],txn:[],accounts:[],settings:{budget:0
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   fixture.sessions.clear(); fixture.start.mockClear(); fixture.failSave=false; fixture.failDelete=false; localStorage.clear(); HTMLElement.prototype.scrollTo=vi.fn();
-  vi.mocked(invoke).mockImplementation(async name => name === "has_api_key" ? true : name === "deepseek_models" ? FALLBACK_MODELS : name === "agent_workspace_pick" ? {id:"grant",path:"D:\\Fixture"} : name === "agent_artifact_save" ? "D:\\Fixture\\成果.md" : null);
+  vi.mocked(invoke).mockImplementation(async name => name === "has_api_key" ? true : name === "deepseek_models" ? FALLBACK_MODELS : name === "agent_workspace_pick" ? {id:"grant",path:"D:\\Fixture"} : name === "agent_file_store" ? {id:"a".repeat(64)} : name === "agent_artifact_save" ? "D:\\Fixture\\成果.md" : null);
 });
 afterEach(async () => { cleanup(); await act(async () => {}); });
 async function ready() { await waitFor(() => expect((screen.getByRole("button",{name:"发送",exact:true}) as HTMLButtonElement).disabled).toBe(false)); }

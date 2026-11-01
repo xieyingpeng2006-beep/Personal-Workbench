@@ -13,6 +13,9 @@ try {
       localStorage.setItem('wb_dark', dark ? '1' : '0'); localStorage.setItem('wb_agent_open', '1');
       localStorage.setItem('wb_chat_drawer_channel', 'api');
       const callbacks = new Map(), listeners = new Map(); let sequence = 0;
+      const fileDb = new Promise((resolve,reject)=>{const request=indexedDB.open('work-fixture-files',1);request.onupgradeneeded=()=>request.result.createObjectStore('files');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+      window.__fileAction=async(id,data)=>{const db=await fileDb;return new Promise((resolve,reject)=>{const tx=db.transaction('files',data===undefined?'readonly':'readwrite');const store=tx.objectStore('files');const request=data===undefined?store.get(id):store.put(data,id);tx.oncomplete=()=>resolve(request.result);tx.onerror=()=>reject(tx.error);});};
+
       window.__web=[]; window.__saved=[]; window.isTauri = true; window.__requests = []; window.__badCatalog = false;
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
@@ -32,6 +35,12 @@ try {
           if (command.startsWith('agent_web_')) { window.__web.push({command,args}); return null; }
           if(command==='agent_workspace_pick') return {id:'fixture',path:'D:\\Fixture'};
           if(command==='agent_artifact_save') { window.__saved.push({name:args.name,bytes:atob(args.data).length}); return 'D:\\Fixture\\'+args.name; }
+          if (command === 'agent_file_store') { const files=JSON.parse(localStorage.getItem('_fixture_files')||'{}'); const id=String(Object.keys(files).length+1).padStart(64,'0'); files[id]=true; await window.__fileAction(id,args.data); localStorage.setItem('_fixture_files',JSON.stringify(files)); return {id,bytes:atob(args.data).length}; }
+          if (command === 'agent_file_read') return window.__fileAction(args.id);
+          if (command === 'agent_audio_info') throw Error('Synthetic audio has no metadata');
+          if (command === 'agent_audio_key') return false;
+          if (command === 'agent_audio_request') { const files=JSON.parse(localStorage.getItem('_fixture_files')||'{}'); const id='f'.repeat(64); files[id]=true; await window.__fileAction(id,btoa('ID3synthetic audio bytes')); localStorage.setItem('_fixture_files',JSON.stringify(files)); return args.operation==='generate_music' ? {id,bytes:23} : {text:'合成测试歌词',words:[{text:'合成测试歌词',start:0,end:2,type:'word'}]}; }
+
           if (command === 'has_api_key') return true;
           if (command === 'deepseek_models') {
             if (window.__badCatalog) throw Error('synthetic unavailable');
@@ -41,6 +50,18 @@ try {
             window.__requests.push(args);
             if (!args.tools?.some(tool => tool.function.name === 'create_artifact')) {
               setTimeout(() => callbacks.get(listeners.get('agent-done'))?.({event:'agent-done',id:1,payload:{requestId:args.requestId,content:'自定义 Chat 已保留上下文。',tool_calls:[],usage:{token_in:40,token_out:12}}}),100);
+              return;
+            }
+            if (args.messages.some(m=>m.role==='user' && String(m.content).includes('验证多格式输出'))) {
+              const done=args.messages.at(-1).role==='tool';
+              const files=JSON.parse(localStorage.getItem('_fixture_files')||'{}'); const sourceId=Object.keys(files)[0];
+              const calls=done?[]:[
+                {id:'pdf',function:{name:'create_artifact',arguments:JSON.stringify({name:'中文报告.pdf',format:'pdf',title:'中文报告',content:'# 中文报告\n这是真正可阅读的中文 PDF。\nEnglish 123'})}},
+                {id:'song',function:{name:'generate_music',arguments:JSON.stringify({name:'测试歌曲',prompt:'中文人声歌曲',seconds:30,instrumental:false})}},
+                {id:'transcribe',function:{name:'transcribe_audio',arguments:JSON.stringify({sourceId})}},
+                {id:'original',function:{name:'export_source',arguments:JSON.stringify({sourceId})}},
+              ];
+              setTimeout(()=>callbacks.get(listeners.get('agent-done'))?.({event:'agent-done',id:1,payload:{requestId:args.requestId,content:done?'多格式文件处理完成':'',tool_calls:calls,usage:{token_in:80,token_out:30}}}),100);
               return;
             }
             setTimeout(() => callbacks.get(listeners.get('agent-done'))?.({ event: 'agent-done', id: 1, payload: { requestId: args.requestId, content: args.messages.at(-1).role==='tool' ? '任务完成，三份文件已生成。' : '', reasoning_content: 'synthetic context', tool_calls: args.messages.at(-1).role==='tool' ? [] : [{id:'plan',function:{name:'update_work_plan',arguments:JSON.stringify({steps:[{title:'整理附件内容',status:'done'},{title:'制作办公文件',status:'running'}]})}}, ...['pptx','docx','xlsx'].map(format=>({id:format,function:{name:'create_artifact',arguments:JSON.stringify({name:'测试成果.'+format,format,title:'工作区交付测试',content:format==='pptx'?JSON.stringify([{title:'项目计划',body:'目标与范围\n验证实际文件输出'},{title:'下一步',body:'检查成果并完成交付'}]):format==='docx'?'# 项目计划\n这是一份可编辑的 Word 文档。':JSON.stringify([['项目','数量'],['已完成',3]])})}}))], usage: { token_in: 80, token_out: 30 } } }), 200);
@@ -239,7 +260,18 @@ try {
     await page.getByLabel('上下文使用情况').click();
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-work.png');
     const workOverflow=await page.locator('.agent-panel').evaluate(el=>el.scrollWidth>el.clientWidth+1); assert.equal(workOverflow,false);
+    await page.getByRole('textbox').fill('验证多格式输出：生成 PDF、带人声歌曲、转录和原文件导出');
+    await page.getByRole('button',{name:'发送',exact:true}).click();
+    await page.getByText('多格式文件处理完成',{exact:true}).waitFor({timeout:60000});
+    assert.equal(await page.locator('.agent-artifact').count(),9);
+    await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-work-media.png');
+    const pdfBase64=await page.evaluate(()=>{const sessions=Object.values(JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'));const a=sessions.find(s=>s.mode==='work').artifacts.find(a=>a.name==='中文报告.pdf');return window.__fileAction(a.sourceId);});
+    await writeFile(output+'/'+(dark?'dark':'light')+'-'+width+'-report.pdf',Buffer.from(pdfBase64,'base64'));
+
     await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'设置',exact:true}).click();
+    await page.getByText('ElevenLabs 音频服务',{exact:true}).scrollIntoViewIfNeeded();
+    assert.equal(await page.getByLabel('ElevenLabs API Key').getAttribute('type'),'password');
+    await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-audio-settings.png'});
     await page.getByTitle('Agent 抽屉',{exact:true}).click();
     const drawer=page.locator('.agent-drawer'); assert.equal(await drawer.getByRole('button',{name:'Work',exact:true}).count(),0);
     await drawer.getByRole('button',{name:'自定义版 · API',exact:true}).click();
@@ -284,7 +316,8 @@ try {
     await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'Agent',exact:true}).click();
     await page.locator('.agent-panel-head').getByRole('button',{name:'Work',exact:true}).click();
     await page.getByText('任务完成，三份文件已生成。',{exact:true}).waitFor();
-    assert.equal(await page.locator('.agent-artifact').count(),3);
+    assert.equal(await page.locator('.agent-artifact').count(),9);
+    await page.locator('.agent-artifact').filter({hasText:'测试歌曲.mp3'}).getByRole('button',{name:'另存为'}).click();
     report.scenarios.push({width,height,dark,workOverflow,saved,restored:true,webAndLocalApiCalls:0,customChatApiCalls:1,channelSwitch:true});
     await context.close();
   }

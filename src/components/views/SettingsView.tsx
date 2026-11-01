@@ -1,3 +1,4 @@
+import { AgentMediaSettings } from "../AgentMediaSettings";
 import { BackgroundSettings } from "../Backgrounds";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -222,6 +223,7 @@ export function SettingsView(props: { state: AppState; setBudget: (v: number) =>
       <div className="card">
         <div className="card-h"><h2><Icon name="chat" size={20} />AI（DeepSeek）</h2></div>
         <DeepSeekSettings />
+        <AgentMediaSettings />
       </div>
       <div className="card">
         <div className="card-h"><h2><Icon name="wallet" size={20} />用量统计</h2></div>
