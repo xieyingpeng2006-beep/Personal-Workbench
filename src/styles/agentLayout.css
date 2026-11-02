@@ -10,7 +10,7 @@
 .agent-channel-switch button { padding:6px 10px; font-size:11px; }
 .agent-channel-info { color:var(--text-2); font-size:13px; cursor:help; }
 .agent-channel-busy { font-size:11px; color:var(--text-2); padding:6px 20px; }
-.agent-panel>.agent-chat { background:transparent; border:0; box-shadow:none; border-radius:0; padding:0 24px 22px; }
+.agent-panel>.agent-chat { background:transparent; border:0; box-shadow:none; border-radius:0; padding:0 18px 12px; }
 .agent-panel .agent-controls { display:flex; flex-wrap:wrap; align-items:center; gap:0 12px; max-height:none; overflow:visible; padding:10px 0; border-bottom:1px solid var(--line-soft); position:relative; z-index:3; }
 .agent-panel .agent-head { order:2; margin:0 0 0 auto; border:0; padding:0; flex:none; }
 .agent-panel .agent-session-bar { order:1; padding:0; min-width:0; flex:1; gap:8px; }
@@ -27,8 +27,8 @@
 .agent-more-menu>.tag { margin:4px 6px 8px; font-size:10px; }
 .agent-more-menu>button { display:block; text-align:left; width:100%; padding:8px; border-radius:8px; color:var(--text); font-size:12px; }
 .agent-more-menu>button:hover { background:var(--accent-soft); }
-.agent-panel .chat-list { width:100%; padding:20px max(0px,calc((100% - 860px)/2)); gap:16px; overscroll-behavior:contain; scrollbar-width:thin; }
-.agent-panel .chat-bubble { flex-shrink:0; max-width:90%; line-height:1.75; }
+.agent-panel .chat-list { width:100%; padding:14px 0; gap:16px; overscroll-behavior:contain; scrollbar-width:thin; }
+.agent-panel .chat-bubble { flex-shrink:0; max-width:96%; line-height:1.75; }
 .agent-panel .agent-work-panel { flex-shrink:0; }
 .agent-panel .agent-welcome { flex:1 0 auto; min-height:min-content; padding:22px 12px; gap:8px; }
 .agent-panel .pet-stage { gap:4px; margin:0; }
@@ -38,7 +38,7 @@
 .agent-panel .welcome-sub { font-size:12px; line-height:1.7; }
 .agent-panel .welcome-chips { gap:8px; margin-top:16px; max-width:640px; }
 .agent-panel .welcome-chip { background:transparent; border-color:var(--line); font-size:12px; padding:8px 12px; }
-.agent-composer { position:relative; flex:none; width:100%; max-width:860px; align-self:center; border:1px solid var(--line); border-radius:20px; background:var(--color-surface); box-shadow:0 6px 22px rgba(15,42,64,.06); }
+.agent-composer { position:relative; flex:none; width:100%; max-width:none; align-self:center; border:1px solid var(--line); border-radius:20px; background:var(--color-surface); box-shadow:0 6px 22px rgba(15,42,64,.06); }
 .agent-composer:focus-within { border-color:var(--accent); }
 .agent-composer .agent-workspace-bar { margin:0; padding:8px 16px; gap:8px; border-bottom:1px solid var(--line-soft); background:var(--accent-soft); border-radius:19px 19px 0 0; }
 .agent-workspace-bar .btn { background:transparent; padding:4px 0; font-size:11px; color:var(--text); }
@@ -109,7 +109,7 @@
   .agent-panel .welcome-title { font-size:20px; }
 }
 @media(max-height:720px) {
-  .agent-panel .chat-list:has(>.agent-welcome) { padding-block:6px; }
+  .agent-panel .chat-list:has(.agent-welcome) { padding-block:6px; }
   .agent-panel .agent-welcome { padding-block:6px; gap:4px; }
   .agent-panel .pet-stand-wrap { width:40px; height:50px; }
   .agent-panel .pet-bubble { display:none; }
@@ -280,3 +280,81 @@ body.reduce-motion .agent-panel *,body.reduce-motion .agent-panel *::before,body
 .agent-model-entry small { display:block; margin-top:3px; font-size:10px; color:var(--text-2); overflow-wrap:anywhere; }
 .agent-model-entry>.icon-btn { flex:0 0 28px; justify-content:center; padding:6px; }
 .agent-add-model { width:100%; margin-top:6px; }
+
+/* Assistant identity, local personalization and memory manager. */
+.agent-profile-trigger { max-width:160px; }
+.agent-profile-trigger img,.agent-message-author img { width:22px; height:22px; object-fit:contain; border-radius:50%; flex:none; }
+.agent-profile-trigger span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.agent-message-author { display:flex; align-items:center; gap:7px; font-size:11px; color:var(--text-2); margin-bottom:5px; }
+.agent-model-list small { white-space:normal; }
+.agent-profile-dialog { width:min(620px,calc(100vw - 28px)); max-height:calc(100dvh - 40px); display:flex; flex-direction:column; padding:20px; color:var(--text); }
+.agent-profile-dialog header,.agent-profile-dialog footer { display:flex; align-items:center; gap:10px; flex:none; }
+.agent-profile-dialog header h3 { flex:1; margin:0; }
+.agent-profile-dialog footer { justify-content:flex-end; padding-top:14px; border-top:1px solid var(--line); }
+.agent-profile-body { overflow:auto; min-height:0; padding:4px 3px 12px; }
+.agent-profile-tabs { display:flex; gap:8px; padding:16px 0; }
+.agent-profile-tabs button { padding:8px 12px; border-radius:10px; color:var(--text-2); }
+.agent-profile-tabs button[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent); }
+.agent-profile-avatar { display:flex; gap:16px; align-items:center; margin-bottom:18px; }
+.agent-profile-avatar>img { width:84px; height:96px; object-fit:contain; }
+.agent-profile-avatar>div { display:flex; flex-wrap:wrap; gap:8px; align-items:center; min-width:0; }
+.agent-profile-avatar label { position:relative; overflow:hidden; cursor:pointer; }
+.agent-profile-avatar input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
+.agent-profile-avatar small { flex-basis:100%; font-size:11px; color:var(--text-2); }
+.agent-profile-dialog .field { display:flex; flex-direction:column; gap:7px; margin-bottom:14px; font-size:13px; }
+.agent-profile-dialog .textarea { width:100%; resize:vertical; min-height:70px; max-height:240px; }
+.agent-profile-dialog .field small,.agent-profile-note { font-size:11px; line-height:1.7; color:var(--text-2); }
+.agent-memory-toggle { display:flex; align-items:center; gap:8px; font-size:13px; }
+.agent-memory-toggle input { width:16px; height:16px; }
+.agent-memory-list { display:flex; flex-direction:column; gap:10px; margin-top:14px; }
+.agent-memory-list article { border:1px solid var(--line); border-radius:12px; padding:10px; }
+.agent-memory-list p { font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 6px; }
+.agent-memory-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.agent-profile-dialog [role="alert"] { color:var(--danger,#d44); font-size:12px; }
+.agent-profile-dialog [role="status"] { color:var(--accent); font-size:12px; }
+.agent-drawer .agent-profile-trigger { max-width:95px; }
+@media(max-width:600px) { .agent-profile-dialog { padding:14px; } .agent-profile-avatar { gap:10px; } }
+
+.agent-scroll-area { position:relative; flex:1; min-height:0; display:flex; }
+.agent-panel .agent-scroll-area>.chat-list { display:block; height:100%; overflow-anchor:none; scroll-behavior:auto; }
+.agent-transcript { min-height:100%; display:flex; flex-direction:column; gap:14px; }
+.agent-scroll-bottom { position:absolute; bottom:12px; right:16px; padding:8px 14px; border-radius:20px; border:1px solid var(--line); background:var(--color-surface); color:var(--text); box-shadow:var(--shadow); font-size:12px; z-index:2; }
+.agent-panel .chat-bubble { overflow-wrap:anywhere; }
+.agent-drawer .agent-transcript { gap:10px; }
+
+/* Reading column and optional artifact workspace. */
+.agent-panel>.agent-chat { position:relative; flex-direction:row; padding:0; overflow:hidden; }
+.agent-chat-column { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; padding:0 18px 12px; }
+.agent-panel .agent-transcript { width:100%; max-width:960px; margin-inline:auto; }
+.agent-panel .agent-composer { max-width:960px; }
+.agent-artifact-preview { width:48%; min-width:320px; display:flex; flex-direction:column; flex:none; border-left:1px solid var(--line); background:var(--color-surface); min-height:0; }
+.agent-artifact-preview header { display:flex; align-items:center; gap:6px; padding:12px; border-bottom:1px solid var(--line-soft); }
+.agent-artifact-preview header strong { flex:1; min-width:0; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.agent-artifact-preview>select { width:calc(100% - 24px); margin:10px 12px; flex:none; font-size:12px; }
+.agent-preview-body { flex:1; min-height:0; overflow:auto; padding:14px; overscroll-behavior:contain; }
+.agent-preview-note { color:var(--text-2); font-size:11px; line-height:1.6; }
+.agent-preview-text { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; line-height:1.8; margin:0; }
+.agent-preview-image,.agent-preview-pdf,.agent-preview-body video { display:block; width:100%; height:auto; object-fit:contain; }
+.agent-preview-body audio { width:100%; }
+.agent-preview-slide { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin:12px 0; }
+.agent-preview-slide p { white-space:pre-wrap; font-size:13px; line-height:1.7; }
+.agent-preview-slide h3 { font-size:18px; }
+.agent-preview-slide small { color:var(--text-2); }
+.agent-preview-table { overflow:auto; }
+.agent-preview-table table { border-collapse:collapse; min-width:100%; font-size:12px; }
+.agent-preview-table td { border:1px solid var(--line); padding:8px; white-space:pre-wrap; min-width:90px; }
+.agent-preview-table tr:first-child { font-weight:600; background:var(--accent-soft); }
+.agent-pdf-pages { display:flex; align-items:center; justify-content:center; gap:10px; font-size:12px; margin-bottom:12px; }
+.agent-drawer .agent-panel>.agent-chat { padding:0; }
+.agent-drawer .agent-chat-column { padding:0 12px 12px; }
+.agent-drawer .agent-artifact-preview { position:absolute; inset:0; width:100%; min-width:0; z-index:15; }
+@media(max-width:1100px) {
+  .agent-chat-column { padding:0 14px 12px; }
+  .agent-artifact-preview { position:absolute; inset:0 0 0 auto; width:min(680px,100%); min-width:0; z-index:15; box-shadow:var(--shadow-lg); }
+}
+
+.agent-profile-dialog { --accent:#82bce5; --accent-soft:var(--wb-island-selected); }
+.agent-profile-dialog .btn-ghost,.agent-profile-tabs button[aria-pressed="true"] { color:var(--wb-on-island); }
+.agent-artifact-preview:focus { outline:none; }
+.agent-preview-pdf[data-rendered="false"] { visibility:hidden; }
+.agent-profile-dialog .btn-primary { background:#3276af; color:#fff; }

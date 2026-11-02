@@ -1,5 +1,7 @@
 # 多服务商 API、自动模型目录与统一选择器
 
+> 2026-11-02 最新助手资料、默认 low、模型身份回答、960px 阅读列、跟随滚动和右侧产物预览，见 [AGENT_PERSONALIZATION_PREVIEW.md](AGENT_PERSONALIZATION_PREVIEW.md)。下文为此前实现记录。
+
 更新：2026-11-01。参考 AIQuotaCenter 的服务商与地域划分；只读取其源码，不迁移其账号、数据库或密钥。
 
 ## 使用方式

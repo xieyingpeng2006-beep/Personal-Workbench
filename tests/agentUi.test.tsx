@@ -8,7 +8,7 @@ import type { AppState } from "../src/lib/types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-vi.mock("../src/lib/db", () => ({
+vi.mock("../src/lib/db", () => ({ readAgentProfile: vi.fn().mockResolvedValue(null),
   recordAgentAction: vi.fn(), markActionUndone: vi.fn(), saveMemory: vi.fn(), recordUsage: vi.fn().mockResolvedValue(undefined),
   loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]), getUsageDashboard: vi.fn().mockResolvedValue({ total: { calls: 0, token_in: 0, token_out: 0 }, week: { calls: 0, token_in: 0, token_out: 0 }, month: { calls: 0, token_in: 0, token_out: 0 }, days: [] }), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }),
 }));
@@ -16,6 +16,7 @@ vi.mock("../src/components/PetOverlay", () => ({ PetOverlay: () => null, PetMenu
 const handlers = new Map<string, (event: { payload: unknown }) => void>();
 const state: AppState = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   handlers.clear(); vi.mocked(invoke).mockClear(); vi.mocked(saveMemory).mockClear();
   HTMLElement.prototype.scrollTo = vi.fn();
   vi.mocked(listen).mockImplementation(async (name, handler) => {

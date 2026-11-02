@@ -1,5 +1,7 @@
 # Chat / Work 与工作区（2026-10-27）
 
+> 2026-11-02 最新助手资料、默认 low、模型身份回答、960px 阅读列、跟随滚动和右侧产物预览，见 [AGENT_PERSONALIZATION_PREVIEW.md](AGENT_PERSONALIZATION_PREVIEW.md)。下文为此前实现记录。
+
 ## 2026-10-28：布局与动效更新
 
 按 Codex 参考图收整顶部、会话阅读列和一体化输入区，模型与思考强度改为带跟手拖动、吸附和最高档流光的浮层滑轨；周报、用量、操作记录收进会话工具。主页面、Work 与抽屉亮暗双尺寸检查及 459 项回归通过；详见 [AGENT_LAYOUT.md](AGENT_LAYOUT.md)。本条更新呈现方式，不改变下述 API、官网、附件、会话与执行边界。

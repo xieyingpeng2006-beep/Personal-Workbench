@@ -318,9 +318,28 @@ export async function getUsageDashboard(now = new Date()): Promise<UsageDashboar
 }
 
 /* ---------- 语义记忆 ---------- */
+export async function readAgentProfile(): Promise<string | null> {
+  const rows = await requireDb().select<{ value: string }[]>("SELECT value FROM meta WHERE key=$1", ["agent_profile"]);
+  return rows[0]?.value ?? null;
+}
+export async function writeAgentProfile(value: string): Promise<void> {
+  await requireDb().execute("INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=$2", ["agent_profile", value]);
+  window.dispatchEvent(new Event("wb-agent-profile-changed"));
+}
+export async function editMemory(id: string, content: string): Promise<void> {
+  if (!content.trim() || content.length > 2000) throw Error("记忆需为 1–2000 字");
+  await requireDb().execute("UPDATE memory SET content=$2 WHERE id=$1", [id, content.trim()]);
+  window.dispatchEvent(new Event("wb-agent-memory-changed"));
+}
+export async function deleteMemory(id: string): Promise<void> {
+  await requireDb().execute("DELETE FROM memory WHERE id=$1", [id]);
+  window.dispatchEvent(new Event("wb-agent-memory-changed"));
+}
 export async function saveMemory(content: string): Promise<void> {
+  if (!content.trim() || content.length > 2000) throw Error("记忆需为 1–2000 字");
   const db = requireDb();
   await db.execute("INSERT INTO memory (id, content, created_at) VALUES ($1,$2,$3)", ["m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), content, Date.now()]);
+  window.dispatchEvent(new Event("wb-agent-memory-changed"));
 }
 
 export async function listMemory(): Promise<{ id: string; content: string; created_at: number }[]> {

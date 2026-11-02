@@ -1,3 +1,4 @@
+import { installAgentFixture } from "./agent-browser-fixture.mjs";
 // Isolated Edge, synthetic IPC and usage. No credentials or personal database.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -9,78 +10,7 @@ const report = { scenarios: [], errors: [] };
 try {
   for (const [width, height] of [[1440, 900], [960, 640]]) for (const dark of [false, true]) {
     const context = await browser.newContext({ viewport: { width, height } });
-    await context.addInitScript(({ dark }) => {
-      localStorage.setItem('wb_dark', dark ? '1' : '0'); localStorage.setItem('wb_agent_open', '1');
-      localStorage.setItem('wb_chat_drawer_channel', 'api');
-      const callbacks = new Map(), listeners = new Map(); let sequence = 0;
-      const fileDb = new Promise((resolve,reject)=>{const request=indexedDB.open('work-fixture-files',1);request.onupgradeneeded=()=>request.result.createObjectStore('files');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
-      window.__fileAction=async(id,data)=>{const db=await fileDb;return new Promise((resolve,reject)=>{const tx=db.transaction('files',data===undefined?'readonly':'readwrite');const store=tx.objectStore('files');const request=data===undefined?store.get(id):store.put(data,id);tx.oncomplete=()=>resolve(request.result);tx.onerror=()=>reject(tx.error);});};
-
-      window.__web=[]; window.__saved=[]; window.isTauri = true; window.__requests = []; window.__badCatalog = false;
-      window.__TAURI_INTERNALS__ = {
-        metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-        transformCallback: callback => { const id = ++sequence; callbacks.set(id, callback); return id; }, unregisterCallback: id => callbacks.delete(id),
-        invoke: async (command, args = {}) => {
-          if (command === 'plugin:sql|load') { await new Promise(resolve=>setTimeout(resolve,180)); return args.db; }
-          if (command === 'plugin:sql|select') {
-            if(args.query.includes('FROM agent_session')) { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); if(args.query.includes('WHERE id=')) return sessions[args.values[0]] ? [{payload:JSON.stringify(sessions[args.values[0]])}] : []; return Object.values(sessions).sort((a,b)=>b.updated-a.updated); }
-            if (args.query.includes('AS week_in')) return [{ calls: 80, token_in: 420000, token_out: 180000, week_in: 70000, week_out: 30000, week_calls: 12, month_in: 210000, month_out: 90000, month_calls: 40 }];
-            if (args.query.includes('GROUP BY day')) return Array.from({ length: 30 }, (_, i) => { const day = new Date(); day.setDate(day.getDate() - 29 + i); const label = `${day.getFullYear()}-${String(day.getMonth()+1).padStart(2,'0')}-${String(day.getDate()).padStart(2,'0')}`; return { day: label, token_in: (i % 6 + 1) * 800, token_out: (i % 4 + 1) * 300, calls: 2 }; });
-            return [];
-          }
-          if (command === 'plugin:sql|execute') { if(args.query.includes('INSERT INTO agent_session')) { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); sessions[args.values[0]]=JSON.parse(args.values[3]); localStorage.setItem('_fixture_sessions',JSON.stringify(sessions)); } return [1,1]; }
-          if (command === 'execute_transaction') { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); for(const s of args.statements) if(s.query==='DELETE FROM agent_session WHERE id=$1') delete sessions[s.values[0]]; localStorage.setItem('_fixture_sessions',JSON.stringify(sessions)); return null; }
-          if (command === 'plugin:event|listen') { listeners.set(args.event, args.handler); return ++sequence; }
-          if (command === 'backgrounds_read') return { app: null, player: null };
-          if (command.startsWith('agent_web_')) { window.__web.push({command,args}); return null; }
-          if(command==='agent_workspace_pick') return {id:'fixture',path:'D:\\Fixture'};
-          if(command==='agent_artifact_save') { window.__saved.push({name:args.name,bytes:atob(args.data).length}); return 'D:\\Fixture\\'+args.name; }
-          if (command === 'agent_file_store') { const files=JSON.parse(localStorage.getItem('_fixture_files')||'{}'); const id=String(Object.keys(files).length+1).padStart(64,'0'); files[id]=true; await window.__fileAction(id,args.data); localStorage.setItem('_fixture_files',JSON.stringify(files)); return {id,bytes:atob(args.data).length}; }
-          if (command === 'agent_file_read') return window.__fileAction(args.id);
-          if (command === 'agent_audio_info') throw Error('Synthetic audio has no metadata');
-          if (command === 'agent_audio_key') return false;
-          if (command === 'agent_audio_request') { const files=JSON.parse(localStorage.getItem('_fixture_files')||'{}'); const id='f'.repeat(64); files[id]=true; await window.__fileAction(id,btoa('ID3synthetic audio bytes')); localStorage.setItem('_fixture_files',JSON.stringify(files)); return args.operation==='generate_music' ? {id,bytes:23} : {text:'合成测试歌词',words:[{text:'合成测试歌词',start:0,end:2,type:'word'}]}; }
-
-          if (command === 'has_api_key') return !args?.provider || args.provider==='deepseek' || !!JSON.parse(localStorage.getItem('_fixture_provider_keys')||'{}')[args.provider];
-          if (command === 'llm_provider_config') return JSON.parse(localStorage.getItem('_fixture_provider_config')||'{}')[args.provider] || {region:args.provider==='qwen'?'qianwen':'cn',workspace:''};
-          if (command === 'save_api_key' || command === 'delete_api_key') {
-            if(window.__failProviderSave) throw Error('合成保存失败');
-            const keys=JSON.parse(localStorage.getItem('_fixture_provider_keys')||'{}'); keys[args.provider]=command==='save_api_key'; localStorage.setItem('_fixture_provider_keys',JSON.stringify(keys));
-            if(command==='save_api_key') { const configs=JSON.parse(localStorage.getItem('_fixture_provider_config')||'{}'); configs[args.provider]={region:args.region,workspace:args.workspace}; localStorage.setItem('_fixture_provider_config',JSON.stringify(configs)); }
-            return null;
-          }
-          if (command === 'test_connection') return '合成连接测试完成（不是实际 API 验收）';
-          if (command === 'deepseek_models') {
-            if(args?.provider && args.provider!=='deepseek') return [{id:({kimi:'kimi-k3.1-pro',glm:'glm-5.3-flash',qwen:'qwen3.8-flash'})[args.provider],input_modalities:['text']}];
-            if (window.__badCatalog) throw Error('synthetic unavailable');
-            return [ { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash', input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'] } }, { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', input_modalities: ['text'], effort: { supported_levels: ['low', 'high', 'max'] } } ];
-          }
-          if (command === 'chat_stream') {
-            window.__requests.push(args);
-            if (!args.tools?.some(tool => tool.function.name === 'create_artifact')) {
-              setTimeout(() => callbacks.get(listeners.get('agent-done'))?.({event:'agent-done',id:1,payload:{requestId:args.requestId,content:'自定义 Chat 已保留上下文。',tool_calls:[],usage:{token_in:40,token_out:12}}}),100);
-              return;
-            }
-            if (args.messages.some(m=>m.role==='user' && String(m.content).includes('验证多格式输出'))) {
-              const done=args.messages.at(-1).role==='tool';
-              const files=JSON.parse(localStorage.getItem('_fixture_files')||'{}'); const sourceId=Object.keys(files)[0];
-              const calls=done?[]:[
-                {id:'pdf',function:{name:'create_artifact',arguments:JSON.stringify({name:'中文报告.pdf',format:'pdf',title:'中文报告',content:'# 中文报告\n这是真正可阅读的中文 PDF。\nEnglish 123'})}},
-                {id:'song',function:{name:'generate_music',arguments:JSON.stringify({name:'测试歌曲',prompt:'中文人声歌曲',seconds:30,instrumental:false})}},
-                {id:'transcribe',function:{name:'transcribe_audio',arguments:JSON.stringify({sourceId})}},
-                {id:'original',function:{name:'export_source',arguments:JSON.stringify({sourceId})}},
-              ];
-              setTimeout(()=>callbacks.get(listeners.get('agent-done'))?.({event:'agent-done',id:1,payload:{requestId:args.requestId,content:done?'多格式文件处理完成':'',tool_calls:calls,usage:{token_in:80,token_out:30}}}),100);
-              return;
-            }
-            setTimeout(() => callbacks.get(listeners.get('agent-done'))?.({ event: 'agent-done', id: 1, payload: { requestId: args.requestId, content: args.messages.at(-1).role==='tool' ? '任务完成，三份文件已生成。' : '', reasoning_content: 'synthetic context', tool_calls: args.messages.at(-1).role==='tool' ? [] : [{id:'plan',function:{name:'update_work_plan',arguments:JSON.stringify({steps:[{title:'整理附件内容',status:'done'},{title:'制作办公文件',status:'running'}]})}}, ...['pptx','docx','xlsx'].map(format=>({id:format,function:{name:'create_artifact',arguments:JSON.stringify({name:'测试成果.'+format,format,title:'工作区交付测试',content:format==='pptx'?JSON.stringify([{title:'项目计划',body:'目标与范围\n验证实际文件输出'},{title:'下一步',body:'检查成果并完成交付'}]):format==='docx'?'# 项目计划\n这是一份可编辑的 Word 文档。':JSON.stringify([['项目','数量'],['已完成',3]])})}}))], usage: { token_in: 80, token_out: 30 } } }), 200);
-          }
-          if (command === 'system_player_connect') return [];
-          return null;
-        },
-      };
-      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-    }, { dark });
+    await context.addInitScript(installAgentFixture, {dark});
     const page = await context.newPage(); page.on('pageerror', error => report.errors.push(error.message));
     const capture = async path => {
       await page.locator('.agent-panel').evaluate(async el => {
@@ -291,6 +221,7 @@ try {
     assert.equal(await page.getByText('（图片）',{exact:true}).count(),0);
     const saved=await page.evaluate(()=>window.__saved); assert.equal(saved.length,3); assert(saved.every(s=>s.bytes>1000));
     const request=await page.evaluate(()=>window.__requests.find(r=>r.tools.some(t=>t.function.name==='create_artifact'))); assert(JSON.stringify(request.messages).includes('song.flac')); assert(JSON.stringify(request.messages).includes('Synthetic project notes.'));
+    if(await page.getByRole('button',{name:'关闭产物预览'}).count()) await page.getByRole('button',{name:'关闭产物预览'}).click();
     await page.getByLabel('上下文使用情况').click();
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-work.png');
     const workOverflow=await page.locator('.agent-panel').evaluate(el=>el.scrollWidth>el.clientWidth+1); assert.equal(workOverflow,false);
@@ -298,6 +229,7 @@ try {
     await page.getByRole('button',{name:'发送',exact:true}).click();
     await page.getByText('多格式文件处理完成',{exact:true}).waitFor({timeout:60000});
     assert.equal(await page.locator('.agent-artifact').count(),9);
+    if(await page.getByRole('button',{name:'关闭产物预览'}).count()) await page.getByRole('button',{name:'关闭产物预览'}).click();
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-work-media.png');
     const pdfBase64=await page.evaluate(()=>{const sessions=Object.values(JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'));const a=sessions.find(s=>s.mode==='work').artifacts.find(a=>a.name==='中文报告.pdf');return window.__fileAction(a.sourceId);});
     await writeFile(output+'/'+(dark?'dark':'light')+'-'+width+'-report.pdf',Buffer.from(pdfBase64,'base64'));
@@ -399,7 +331,7 @@ try {
       await page.getByRole('textbox').fill('验证服务商 '+provider);
       await page.getByRole('button',{name:'发送',exact:true}).click();
       await page.waitForFunction(p=>window.__requests.at(-1)?.options?.provider===p,provider);
-      assert.equal(await page.evaluate(()=>window.__requests.at(-1).options.effort),'none');
+      assert.equal(await page.evaluate(()=>window.__requests.at(-1).options.effort),'low');
       await page.waitForFunction(()=>!document.querySelector('button[aria-label="停止生成"]'));
       await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'设置',exact:true}).click();
     }

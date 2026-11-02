@@ -3,7 +3,7 @@ import type { ThinkingEffort } from "../lib/agentModels";
 import type { useAgentModels } from "../hooks/useAgentModels";
 import { Icon } from "../lib/icons";
 import { AGENT_PROVIDERS, isAgentProvider } from "../lib/agentProviders";
-import { validModelId, loadProviderOptions, knownModel, modelOptions } from "../lib/agentModels";
+import { validModelId, loadProviderOptions, knownModel, modelOptions, defaultModelOptions } from "../lib/agentModels";
 
 type PowerLevel = "default" | Exclude<ThinkingEffort, "none">;
 const effortName = (value: PowerLevel) => ({ default:"默认（low）", low:"low", high:"high", max:"Max" })[value];
@@ -34,7 +34,7 @@ export function AgentModelPicker({ settings, disabled }: {
   const model = models.find(value => value.id === options.model);
   const name = model?.name ?? options.model;
   const levels = (["default", "low", "high", "max"] as PowerLevel[]).filter(value => value === "default" ? external || !model?.effort.supported_levels.length || model.effort.supported_levels.includes("low") : model?.effort.supported_levels.includes(value));
-  const powerName = (value: PowerLevel) => value === "default" ? external ? model?.effort.default_level ? `默认（${model.effort.default_level}）` : "模型默认" : !model?.effort.supported_levels.length ? "模型默认" : effortName(value) : model?.effort.wire_levels?.[value] ? value === "max" ? `Max（${model.effort.wire_levels[value]}）` : model.effort.wire_levels[value] : effortName(value);
+  const powerName = (value: PowerLevel) => value === "default" ? model?.effort.supported_levels.includes("low") ? "默认（low）" : "默认（low 不可用）" : model?.effort.wire_levels?.[value] ? value === "max" ? `Max（${model.effort.wire_levels[value]}）` : model.effort.wire_levels[value] : effortName(value);
   const selected: PowerLevel = options.preset === "default" || options.effort === "none" ? "default" : options.effort;
   const effort = preview ?? selected;
   const lightningSupported = selected !== "default" && levels.includes(selected);
@@ -42,7 +42,7 @@ export function AgentModelPicker({ settings, disabled }: {
   const animated = effort === "max" || lightningActive;
   const chooseLevel = (value: PowerLevel) => {
     const base = {model:options.model,...(options.provider ? {provider:options.provider} : {})};
-    choose(value === "default" ? external ? {...base,effort:"none",preset:"default"} : model?.effort.supported_levels.includes("low") ? {...base,effort:"low",preset:"default"} : {...base,effort:"none"} : {...base,effort:value});
+    choose(value === "default" ? defaultModelOptions(model ?? knownModel(options.model,provider),provider) : {...base,effort:value});
   };
   const index = Math.max(0, levels.indexOf(effort));
   const cancelDrag = () => { dragValue.current = null; setPreview(null); setPosition(null); };
@@ -94,7 +94,7 @@ export function AgentModelPicker({ settings, disabled }: {
     observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
     return () => { reduced?.removeEventListener("change", syncSpeed); document.removeEventListener("visibilitychange", syncSpeed); observer.disconnect(); };
   }, [open, showModels, effort, lightningActive, animated]);
-  return <div className="agent-model-picker" ref={root} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}>
+  return <div className="agent-model-picker" ref={root} onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) close(); }}>
     <button ref={trigger} className="agent-model-trigger" aria-label="模型与思考强度" aria-expanded={open} aria-controls={id} disabled={disabled}
       title={`${name} · ${powerName(selected)}`} onClick={() => { if (open) close(); else { setOpen(true); setShowModels(false); } }}>
       <span>{name}</span><small>{selected === "default" ? "默认" : powerName(selected)}</small><span className="agent-picker-chevron" aria-hidden="true">⌄</span>
@@ -128,7 +128,7 @@ export function AgentModelPicker({ settings, disabled }: {
         <div className="agent-power-heading">
           <button className="agent-power-bolt" aria-label="切换闪电动效" aria-pressed={lightningActive} disabled={disabled || !lightningSupported || preview !== null} title={!lightningSupported ? "选择可用思考档位后可点亮闪电" : `${lightningActive ? "熄灭" : "点亮"}闪电，思考强度仍为 ${powerName(selected)}`} onClick={() => setLightningOn(value => !value)}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><path d="m13 2-10 12h8l-1 8L21 9h-8l1-7Z"/></svg></button>
           <strong key={effort} className="agent-power-label">{powerName(effort)}</strong>
-          <button className="icon-btn agent-power-reset" aria-label="重置思考强度" title={external ? "恢复模型默认" : "恢复默认：low"} disabled={disabled || !model} onClick={() => { cancelDrag(); chooseLevel("default"); }}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 10a8 8 0 1 1 0 5M4 4v6h6"/></svg></button>
+          <button className="icon-btn agent-power-reset" aria-label="重置思考强度" title="恢复默认：low（支持时）" disabled={disabled || !model} onClick={() => { cancelDrag(); chooseLevel("default"); }}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 10a8 8 0 1 1 0 5M4 4v6h6"/></svg></button>
         </div>
         <button ref={modelButton} className="agent-picker-model" onClick={() => setShowModels(true)} aria-label="选择模型"><span>{name}</span><span aria-hidden="true">›</span></button>
         {<div className="agent-power-slider" data-dragging={preview !== null} data-keyboard={keyboardFocus} style={{ "--power": position ?? index / Math.max(1, levels.length - 1) } as CSSProperties}>

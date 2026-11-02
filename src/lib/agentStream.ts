@@ -70,9 +70,7 @@ export class AgentStream {
     const active: Active = { id: crypto.randomUUID(), phase: "streaming", remote: false, callbacks };
     this.active = active;
     // UI preset distinguishes Default from explicit low; only real provider options cross IPC.
-    const requestOptions = options.provider && options.provider !== "deepseek"
-      ? {provider:options.provider, model:options.model, effort:options.preset === "default" ? "none" : options.effort}
-      : { model: options.model, effort: options.preset === "default" ? "low" : options.effort };
+    const requestOptions = { ...(options.provider ? {provider:options.provider} : {}), model:options.model, effort:options.effort };
     // Subscribe first, then invoke: even a very fast backend cannot beat listeners.
     void this.ready.then(async () => {
       if (this.disposed || this.active !== active) return;

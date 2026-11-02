@@ -8,13 +8,14 @@ vi.mock("../src/lib/agentStream", () => ({ AgentStream: class {
   start(history: unknown, tools: unknown, callbacks: { done: typeof stream.done }) { stream.start(history, tools); stream.done = callbacks.done; }
   cancel() {} dispose() {}
 } }));
-vi.mock("../src/lib/db", () => ({
+vi.mock("../src/lib/db", () => ({ readAgentProfile:vi.fn().mockResolvedValue(null),
   loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]),
   getUsageDashboard: vi.fn().mockResolvedValue({ total: { calls: 0, token_in: 0, token_out: 0 }, week: { calls: 0, token_in: 0, token_out: 0 }, month: { calls: 0, token_in: 0, token_out: 0 }, days: [] }), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }), recordUsage: vi.fn().mockResolvedValue(undefined),
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 it("a partial Agent batch stops, reports committed operations, and completes tool history without retrying", async () => {
   HTMLElement.prototype.scrollTo = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const action = vi.fn().mockResolvedValueOnce({ result: "已创建第一项", undo_payload: { kind: "todo", op: "create", id: "one" }, actionId: "action" }).mockRejectedValueOnce(Error("disk full"));
   render(<AgentView state={{ schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } }} createRecord={vi.fn()} removeRecord={vi.fn()} showToast={vi.fn()} runAgentAction={action} undoAgentAction={vi.fn()} />);
   await screen.findByText("已连接");

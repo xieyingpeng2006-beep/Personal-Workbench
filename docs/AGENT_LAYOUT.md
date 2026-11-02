@@ -1,5 +1,7 @@
 # Chat / Work 布局与思考滑轨（2026-10-28）
 
+> 2026-11-02 最新助手资料、默认 low、模型身份回答、960px 阅读列、跟随滚动和右侧产物预览，见 [AGENT_PERSONALIZATION_PREVIEW.md](AGENT_PERSONALIZATION_PREVIEW.md)。下文为此前实现记录。
+
 > 后续会话管理、工作区与闪电交互已更新，见 [AGENT_SESSIONS_WORKSPACES.md](AGENT_SESSIONS_WORKSPACES.md)。四档现为默认（low）/ low / high / Max；闪电仅在已选择 Max 后可手动点亮，亮灭都保持 Max。
 
 本轮按用户提供的 Codex 截图重整主页面、自定义 API Chat、Work 与 Chat 抽屉。官网页面保留原生 WebView；只整理其外层入口，不改官网内容或登录环境。

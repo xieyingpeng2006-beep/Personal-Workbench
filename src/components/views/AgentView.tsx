@@ -10,7 +10,11 @@ import type { ToolExecution } from "../../lib/agentMutations";
 import { executeAgentQuery } from "../../lib/agentQueries";
 import { listAgentActions, AgentAction, listMemory } from "../../lib/db";
 import { supportsOptions, type AgentOptions } from "../../lib/agentModels";
+import { useTranscriptScroll } from "../../hooks/useTranscriptScroll";
 import { useAgentModels } from "../../hooks/useAgentModels";
+import { useAgentProfile, profileSystem, type AgentProfile } from "../../lib/agentProfile";
+import { AgentArtifactPreview } from "../AgentArtifactPreview";
+import { AgentProfileSettings } from "../AgentProfileSettings";
 import { AgentUsage } from "../AgentUsage";
 import { AgentModelPicker } from "../AgentModelPicker";
 import { AgentSessionHistory } from "../AgentSessionHistory";
@@ -23,10 +27,11 @@ import { TOOL_DEFS, L2_TOOLS, toolPreview, UndoPayload } from "../../lib/tools";
 import { Tag } from "../ui";
 import { PetOverlay, PetMenuPanel, petAnim, WHISPERS, ActionItem } from "../PetOverlay";
 
-const ChatHistory = memo(function ChatHistory({ chat }: { chat: ChatMessage[] }) {
+const ChatHistory = memo(function ChatHistory({ chat, profile }: { chat: ChatMessage[]; profile: AgentProfile }) {
   return <>{chat.map((m, i) => (
     <div className={"chat-bubble " + m.role} key={i}>
-      {m.img && <img src={m.img} className="chat-state-img" alt="" />}
+      {m.role === "assistant" && <div className="agent-message-author"><img src={profile.avatar || "/whale/avatar.png"} alt=""/><span>{profile.name}</span></div>}
+      {m.img && <img src={profile.avatar || m.img} className="chat-state-img" alt="" />}
       {m.attachments?.map((a, j) => <div className="chat-attachment" key={j}>
         {a.kind === "image" && a.dataUrl && <img src={a.dataUrl} className="chat-img" alt={a.name} />}
         <strong>{ATTACHMENT_LABELS[a.kind]} · {a.name}</strong><small>{(a.size / 1024).toFixed(1)} KB · {a.note || "图片已附加"}</small>
@@ -67,6 +72,9 @@ export function AgentView(props: {
   initializing?: boolean;
 }) {
   const { state, createRecord, removeRecord, showToast, showPet, runAgentAction, undoAgentAction, chatOnly = false, workOnly = false, localOnly = false, embedded = false } = props;
+  const { profile, ready: profileReady, error: profileError, retry: retryProfile } = useAgentProfile(props.initializing);
+  const profileRef = useRef(profile); profileRef.current = profile;
+  const [showProfile, setShowProfile] = useState(false);
   const sessionAllowed = (s: AgentSessionSummary) => (!chatOnly || s.mode === "chat") && (!workOnly || s.mode === "work");
   const [session, setSession] = useState<AgentSession>(() => newSession(workOnly ? "work" : "chat"));
   const sessionRef = useRef(session);
@@ -80,9 +88,11 @@ export function AgentView(props: {
   const switching = useRef(false);
   const fileEpoch = useRef(0);
   const [workStatus, setWorkStatus] = useState("");
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewArtifact = session.artifacts.find(a => a.id === previewId);
   const chat = session.chat;
   const mode = session.mode;
-  const availableTools = useMemo(() => mode === "work" ? [...TOOL_DEFS, ...WORK_TOOLS] : TOOL_DEFS, [mode]);
+  const availableTools = useMemo(() => (mode === "work" ? [...TOOL_DEFS, ...WORK_TOOLS] : TOOL_DEFS).filter(tool => profile.memoryEnabled || !["save_memory", "search_memory"].includes(tool.function.name)), [mode, profile.memoryEnabled]);
   const updateSession = (patch: Partial<AgentSession>) => {
     sessionRef.current = { ...sessionRef.current, ...patch, updated: Date.now() };
     setSession(sessionRef.current);
@@ -115,9 +125,11 @@ export function AgentView(props: {
   const hasKey = keyState.provider === provider && keyState.configured;
   const selectedModel = models.find(model => model.id === options.model);
   const turnOptions = useRef<AgentOptions>(options);
+  const turnProfile = useRef(profile);
+  const turnModel = useRef(selectedModel);
   const [streamingText, setStreamingText] = useState("");
   const historyRef = useRef<Record<string, unknown>[]>([]);
-  const listRef = useRef<HTMLDivElement | null>(null);
+  const transcriptScroll = useTranscriptScroll(session.id);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recogRef = useRef<unknown>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -137,7 +149,7 @@ export function AgentView(props: {
     catch (e) { if (mountedRef.current) setSaveError("会话尚未保存：" + String(e)); throw e; }
   };
   const selectSession = (value: AgentSession, preserveDraft = false) => {
-    fileEpoch.current++; setFileBusy(false);
+    fileEpoch.current++; setFileBusy(false); setPreviewId(null);
     if (!preserveDraft) { setAttachments([]); setInput(""); }
     historyRef.current = settleInterrupted(value.history);
     sessionRef.current = { ...value, history: historyRef.current };
@@ -279,17 +291,11 @@ export function AgentView(props: {
     window.addEventListener("wb-api-keys-changed", changed);
     return () => window.removeEventListener("wb-api-keys-changed", changed);
   }, []);
-  useEffect(() => {
-    const list = listRef.current;
-    if (!list) return;
-    const empty = chat.length === 0 && !loading && !pending;
-    const reduced = document.body.classList.contains("reduce-motion") || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    list.scrollTo({ top: empty ? 0 : list.scrollHeight, behavior: empty || reduced ? "instant" : "smooth" });
-  }, [chat, loading, pending, streamingText]);
+  useEffect(() => { transcriptScroll.schedule(); }, [chat, loading, pending, streamingText, session.plan, session.artifacts, workStatus]);
 
   const buildSystem = (): Record<string, unknown> => ({
     role: "system",
-    content: agentSystem(sessionRef.current.mode),
+    content: agentSystem(sessionRef.current.mode) + profileSystem(turnProfile.current, turnOptions.current, turnModel.current),
   });
 
   const buildContextMsg = (): Record<string, unknown> => {
@@ -299,11 +305,12 @@ export function AgentView(props: {
     const mt = state.txn.filter((x) => (x.日期 || "").slice(0, 7) === monthStr());
     const inc = mt.filter((x) => x.类型 === "收入").reduce((s, x) => s + (+x.金额 || 0), 0);
     const exp = mt.filter((x) => x.类型 === "支出").reduce((s, x) => s + (+x.金额 || 0), 0);
-    const mems = memoriesRef.current.slice(0, 3);
+    const mems = turnProfile.current.memoryEnabled ? memoriesRef.current.slice(0, 12).map(m => m.slice(0, 1000)) : [];
     return { role: "user", content: `当前状态快照——今天 ${fmtCn(today)}；今日日程：${todays}；逾期待办：${overdue}；本月收入 ${money(inc)}，支出 ${money(exp)}，预算 ${money(state.settings.budget)}。${mems.length ? "用户记忆：" + mems.join("；") + "。" : ""}` };
   };
 
   const executeTool = async (name: string, args: Record<string, unknown>): Promise<ToolExecution> => {
+    if (["save_memory", "search_memory"].includes(name) && !profileRef.current.memoryEnabled) return { undo_payload: null, result: "长期记忆已关闭" };
     const epoch = actionEpoch.current;
     const current = () => mountedRef.current && actionEpoch.current === epoch;
     if (WORK_TOOLS.some(tool => tool.function.name === name)) {
@@ -320,6 +327,7 @@ export function AgentView(props: {
           const artifacts = await runMediaTool(name, args, sources, mediaRequests.current, current);
           if (!current()) return { undo_payload: null, result: "任务已停止，未提交产物" };
           updateSession({ artifacts: [...sessionRef.current.artifacts, ...artifacts] });
+          setPreviewId(id => id ?? artifacts[0]?.id ?? null);
           await saveConversation();
           for (const artifact of artifacts) {
             if (!current()) return { undo_payload: null, result: "任务已停止，已生成文件保留在产物卡" };
@@ -344,6 +352,7 @@ export function AgentView(props: {
           artifact.sourceId = retained.id;
           if (!current()) return { undo_payload: null, result: "任务已停止，产物未提交" };
           updateSession({ artifacts: [...sessionRef.current.artifacts, artifact] });
+          setPreviewId(id => id ?? artifact.id);
           await saveConversation();
           if (!current()) return { undo_payload: null, result: "产物已生成，任务已停止，未写入工作区" };
           if (sessionRef.current.workspace) {
@@ -461,7 +470,7 @@ export function AgentView(props: {
     setLoading(true); loadingRef.current = true;
     setStreamingText("");
     firePet("thinking");
-    streamRef.current.start(structuredClone(historyRef.current), sessionRef.current.mode === "work" ? [...TOOL_DEFS, ...WORK_TOOLS] : TOOL_DEFS, {
+    streamRef.current.start(structuredClone(historyRef.current), (sessionRef.current.mode === "work" ? [...TOOL_DEFS, ...WORK_TOOLS] : TOOL_DEFS).filter(tool => turnProfile.current.memoryEnabled && profileRef.current.memoryEnabled || !["save_memory", "search_memory"].includes(tool.function.name)), {
       delta: (text) => setStreamingText((value) => value + text),
       done: (result, current) => handleDoneRef.current(result, current),
       error: (error) => {
@@ -550,14 +559,16 @@ export function AgentView(props: {
     const hasImages = attachments.some(a => a.kind === "image" && a.dataUrl) || historyRef.current.some(m => Array.isArray(m.content) && m.content.some(p => p.type === "image_url"));
     if (hasImages && !selectedModel?.input_modalities.includes("image")) { showToast("当前会话包含图片，请选择已确认支持图片的模型"); return false; }
     turnOptions.current = { ...options };
+    turnProfile.current = { ...profile }; turnModel.current = selectedModel;
     return true;
   };
 
   const send = async () => {
     const q = input.trim();
-    if ((!q && attachments.length === 0) || loading || pending || fileBusy || !sessionReady || loadingRef.current || managementLock.current || workspaceBusy) return;
+    if ((!q && attachments.length === 0) || !profileReady || loading || pending || fileBusy || !sessionReady || loadingRef.current || managementLock.current || workspaceBusy) return;
     if (props.requireApi && !hasKey) { showToast(keyReady ? "请先在设置中配置 API Key；当前不会自动切换官网或本地规则" : "正在检查 API 配置，请稍后重试"); return; }
     if (hasKey && !prepareTurn()) return;
+    transcriptScroll.jumpToBottom();
     const selected = attachments;
     const content = attachmentContent(q, selected);
     if (JSON.stringify([sessionRef.current, content, selected]).length > 27 * 1024 * 1024) { showToast("会话附件容量已接近上限，请减少附件或新建会话；草稿已保留"); return; }
@@ -653,8 +664,21 @@ export function AgentView(props: {
 
   useEffect(() => {
     loadAudit();
-    listMemory().then((ms) => { memoriesRef.current = ms.map((m) => m.content); }).catch(() => {});
+
   }, []);
+
+  useEffect(() => {
+    if (props.initializing) return;
+    let active = true, generation = 0;
+    const refresh = () => {
+      const id = ++generation;
+      memoriesRef.current = [];
+      if (!profile.memoryEnabled) return;
+      void listMemory().then(rows => { if (active && id === generation) memoriesRef.current = rows.map(m => m.content); }).catch(() => {});
+    };
+    refresh(); window.addEventListener("wb-agent-memory-changed", refresh);
+    return () => { active = false; window.removeEventListener("wb-agent-memory-changed", refresh); };
+  }, [props.initializing, profile.memoryEnabled]);
 
   const rollbackAction = async (a: AgentAction) => {
     if (!a.undo_payload) return;
@@ -668,7 +692,7 @@ export function AgentView(props: {
   };
 
   const genWeekly = async () => {
-    if (loading || pending || !sessionReady || fileBusy) return;
+    if (loading || pending || !sessionReady || !profileReady || fileBusy) return;
     if (props.requireApi && !hasKey) { showToast("请先在设置中配置 API Key"); return; }
     toolRounds.current = 0;
     if (hasKey && !prepareTurn()) return;
@@ -688,10 +712,8 @@ export function AgentView(props: {
       } catch (error) { showToast("执行失败：" + String(error)); }
       return;
     }
-    if (historyRef.current.length === 0) {
-      historyRef.current.push(buildSystem());
-      historyRef.current.push(buildContextMsg());
-    }
+    if (historyRef.current.length === 0) historyRef.current.push(buildSystem(), buildContextMsg());
+    else { historyRef.current[0] = buildSystem(); historyRef.current[1] = buildContextMsg(); }
     historyRef.current.push({ role: "user", content: prompt });
     runStream();
   };
@@ -708,15 +730,18 @@ export function AgentView(props: {
       if (path) showToast("已保存：" + path);
     } catch (e) { showToast("文件保存失败：" + String(e)); }
   };
-  const controlsBusy = loading || !!pending || fileBusy || managementBusy || workspaceBusy || !sessionReady;
+  const controlsBusy = loading || !!pending || fileBusy || managementBusy || workspaceBusy || !sessionReady || !profileReady;
   return (
-    <div className="card agent-chat">
+    <div className="card agent-chat" data-preview={!!previewArtifact}>
+      <div className="agent-chat-column">
       <div className="agent-controls">
       <div className="card-h agent-head">
         {!embedded && <div className="agent-mode-switch" role="group" aria-label="Agent 模式">
           {(chatOnly ? ["chat"] as const : ["chat", "work"] as const).map(value => <button key={value} className={mode === value ? "active" : ""} aria-pressed={mode === value} disabled={controlsBusy} onClick={() => void switchSession(value)}>{value === "chat" ? "Chat" : "Work"}</button>)}
         </div>}
         <div className="agent-head-tools">
+          <button className="btn btn-sm btn-ghost agent-profile-trigger" aria-label="助手设置" title="自定义名字、形象、默认要求与记忆" disabled={controlsBusy} onClick={() => setShowProfile(true)}><img src={profile.avatar || "/whale/avatar.png"} alt=""/><span>{profile.name}</span></button>
+          {session.artifacts.length > 0 && <button className="btn btn-sm btn-ghost" aria-label="打开产物预览" onClick={() => setPreviewId(id => id ? null : session.artifacts[0].id)}>产物 {session.artifacts.length}</button>}
           <button className="btn btn-sm btn-ghost" disabled={controlsBusy} onClick={() => void switchSession(mode, undefined, true)}><Icon name="plus" size={15}/>新会话</button>
           <details className="agent-more" ref={moreRef} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}><summary aria-label="会话工具" title="会话工具">···</summary><div className="agent-more-menu" onClick={e => { if ((e.target as HTMLElement).closest("button") && moreRef.current) moreRef.current.open = false; }}>
             <span className={"tag " + (hasKey ? "tag-income" : "tag-soft")}>{hasKey ? props.requireApi ? "API Key 已配置" : "已连接" : localOnly ? "本地助手 · 不调用 API" : props.requireApi ? keyReady ? "未配置 API Key" : "检查 API 配置…" : "规则模式"}</span>
@@ -730,9 +755,10 @@ export function AgentView(props: {
         <AgentSessionHistory current={session} sessions={sessions} disabled={controlsBusy} refresh={refreshSessions}
           select={s => switchSession(s.mode, s.id)} create={() => switchSession(mode, undefined, true)}
           edit={(id, patch) => manageSession(() => editSession(id, patch))} remove={ids => manageSession(() => removeSessions(ids))}
-          copy={id => manageSession(async () => { const value = await readSession(id); await navigator.clipboard.writeText(`# ${value.title}\n\n` + value.chat.map(m => `${m.role === "user" ? "我" : "助手"}：\n${m.content}${m.attachments?.length ? "\n附件：" + m.attachments.map(a => a.name).join("、") : ""}`).join("\n\n")); showToast("对话文本已复制"); })}/>
+          copy={id => manageSession(async () => { const value = await readSession(id); await navigator.clipboard.writeText(`# ${value.title}\n\n` + value.chat.map(m => `${m.role === "user" ? "我" : profile.name}：\n${m.content}${m.attachments?.length ? "\n附件：" + m.attachments.map(a => a.name).join("、") : ""}`).join("\n\n")); showToast("对话文本已复制"); })}/>
         <span title={sessionReady ? saveError ? "未保存" : "会话自动保存" : "正在读取会话"}>{sessionReady ? saveError ? "未保存" : "自动保存" : "读取中"}</span>
       </div>
+      {profileError && <div role="alert" className="agent-session-error">{profileError}<button className="btn btn-sm" onClick={retryProfile}>重试助手设置</button></div>}
       {saveError && <div className="agent-session-error" role="alert">{saveError}<button className="btn btn-sm" onClick={() => { if (sessionReady) void saveConversation().catch(() => {}); else void loadConversations(); }}>重试保存/读取</button></div>}
       {props.requireApi && keyReady && !hasKey && <p className="agent-api-note" role="status">请在设置中配置所选服务商的 API Key。官网账号登录不会自动提供 API 额度。</p>}
       {showUsage && !localOnly && <AgentUsage revision={usageRevision} defaultOpen />}
@@ -760,7 +786,9 @@ export function AgentView(props: {
         </div>
       )}
       </div>
-      <div className="chat-list" ref={listRef}>
+      <div className="agent-scroll-area">
+      <div className="chat-list" ref={transcriptScroll.viewport} tabIndex={0} aria-label="对话内容">
+      <div className="agent-transcript" ref={transcriptScroll.content}>
         {chat.length === 0 && !pending && !loading && (
           <div className="agent-welcome">
             <div className="pet-stage">
@@ -768,14 +796,14 @@ export function AgentView(props: {
                 {wBubble ?? petBubbles[bubbleIdx % petBubbles.length]}
               </div>
               <div className="pet-stand-wrap" onClick={() => { setWBubble(null); setBubbleIdx((i) => i + 1); }} title="点我说话 / 右键打开菜单">
-                <video
+                {profile.avatar ? <img className="pet-stand-video" src={profile.avatar} alt={profile.name}/> : <video
                   key={wVideo}
                   src={petAnim(wVideo)}
                   className="pet-stand-video"
                   autoPlay muted loop={wLoop} playsInline
                   onEnded={() => { if (!wLoop) { setWLoop(true); setWVideo("idle"); } }}
                   onContextMenu={(e) => { e.preventDefault(); setPetMenu({ x: e.clientX, y: e.clientY }); }}
-                />
+                />}
               </div>
             </div>
             <div className="welcome-title">欢迎回来，想从哪里开始？</div>
@@ -792,14 +820,14 @@ export function AgentView(props: {
             </div>
           </div>
         )}
-        <ChatHistory chat={chat} />
+        <ChatHistory chat={chat} profile={profile} />
         {mode === "work" && (session.plan.length > 0 || session.artifacts.length > 0 || workStatus) && <section className="agent-work-panel" aria-label="Work 执行与产物">
           {session.plan.length > 0 && <ol className="agent-work-plan">{session.plan.map((step,i) => <li key={i} data-status={step.status}><span>{step.status === "done" ? "✓" : step.status === "running" ? "●" : "○"}</span>{step.title}<small>{step.status === "done" ? "完成" : step.status === "running" ? "进行中" : "待处理"}</small></li>)}</ol>}
           {workStatus && <p role="status">{workStatus}</p>}
           {session.artifacts.map(artifact => <div className="agent-artifact" key={artifact.id}>
             <div><strong>{artifact.name}</strong><small>{(artifact.format === "file" ? artifact.name.split(".").pop() || "文件" : artifact.format).toUpperCase()} · {(artifact.bytes / 1024).toFixed(1)} KB{artifact.path ? " · 已写入工作区" : " · 可保存"}</small>{artifact.path && <small title={artifact.path}>{artifact.path}</small>}</div>
             <button className="btn btn-sm btn-soft" onClick={() => void saveArtifact(artifact)}>另存为</button>
-            {artifact.content && <details><summary>查看内容</summary><pre>{artifact.content}</pre></details>}
+            <button className="btn btn-sm btn-ghost" aria-label={`预览 ${artifact.name}`} onClick={() => setPreviewId(artifact.id)}>预览</button>
           </div>)}
         </section>}
         {pending && (
@@ -814,11 +842,14 @@ export function AgentView(props: {
         )}
         {loading && (
           <div className="chat-bubble assistant">
-            {!streamingText && <img src="/whale/thinking.png" className="chat-state-img" alt="" />}
+            {!streamingText && <img src={profile.avatar || "/whale/thinking.png"} className="chat-state-img" alt="" />}
             {!streamingText && <div className="agent-tsundere">呜哇，人家在思考啦～</div>}
             <div className="chat-content">{streamingText}</div>
           </div>
         )}
+      </div>
+      </div>
+      {transcriptScroll.detached && <button className="agent-scroll-bottom" aria-label="回到底部" onClick={transcriptScroll.jumpToBottom}>↓ 回到底部</button>}
       </div>
       <div className="agent-composer">
       {mode === "work" && <div className="agent-workspace-bar">
@@ -864,10 +895,13 @@ export function AgentView(props: {
         </div>
       </div>
       </div>
+      </div>
+      {previewArtifact && <AgentArtifactPreview artifacts={session.artifacts} selected={previewArtifact} select={setPreviewId} close={() => setPreviewId(null)} save={saveArtifact}/>}
       {showPet && createPortal(
-        <PetOverlay state={state} petEvent={petEvent} onChatFocus={() => inputRef.current?.focus()} />,
+        <PetOverlay profile={profile} state={state} petEvent={petEvent} onChatFocus={() => inputRef.current?.focus()} />,
         document.body,
       )}
+      {showProfile && <AgentProfileSettings profile={profile} onClose={() => setShowProfile(false)}/>}
       {petMenu && createPortal(
         <PetMenuPanel x={petMenu.x} y={petMenu.y} onCommand={onWelcomeCommand} />,
         document.body,

@@ -26,16 +26,16 @@ function parseOptions(v: unknown): AgentOptions | null {
   if(!v || typeof v!=="object") return null;
   const x=v as AgentOptions;
   if((x.provider!==undefined && !isAgentProvider(x.provider)) || !validModelId(x.model) || !Object.prototype.hasOwnProperty.call(EFFORT_LABELS,x.effort)) return null;
-  if(x.provider && x.provider!=="deepseek") return {provider:x.provider,model:x.model,effort:x.preset==="default"?"none":x.effort,...(x.preset==="default"?{preset:"default" as const}:{})};
-  if (x.effort === "none" && x.preset!=="default" && !knownModel(x.model,"deepseek").effort.supported_levels.length) return {model:x.model,effort:"none"};
-  return x.effort === "none" || (x.effort === "low" && x.preset === "default") ? {model:x.model,effort:"low",preset:"default"} : {model:x.model,effort:x.effort};
+  const provider=x.provider??"deepseek", model=knownModel(x.model,provider);
+  if(x.preset==="default" || (x.effort==="none" && model.effort.supported_levels.includes("low"))) return defaultModelOptions(model,provider);
+  return {...(provider==="deepseek"?{}:{provider}),model:x.model,effort:x.effort};
 }
 export function loadAgentOptions(): AgentOptions {
   try { return parseOptions(JSON.parse(localStorage.getItem(AGENT_OPTIONS_KEY)||"null")) ?? {...DEFAULT_AGENT_OPTIONS}; } catch { return {...DEFAULT_AGENT_OPTIONS}; }
 }
 export function loadProviderOptions(provider: AgentProvider): AgentOptions {
   try { const v=parseOptions(JSON.parse(localStorage.getItem(PROVIDER_OPTIONS_KEY)||"{}")[provider]); if(v && (v.provider??"deepseek")===provider) return v; } catch { /* Keep default available. */ }
-  return provider === "deepseek" ? {...DEFAULT_AGENT_OPTIONS} : {provider,model:AGENT_PROVIDERS.find(p=>p.id===provider)!.model,effort:"none",preset:"default"};
+  return provider === "deepseek" ? {...DEFAULT_AGENT_OPTIONS} : defaultModelOptions(knownModel(AGENT_PROVIDERS.find(p=>p.id===provider)!.model,provider),provider);
 }
 export function loadCustomModels(provider: AgentProvider): AgentModel[] {
   try { const rows=JSON.parse(localStorage.getItem(CUSTOM_MODELS_KEY)||"{}")[provider]; if(Array.isArray(rows)) return rows.slice(0,32).filter(v=>validModelId(v?.id) && typeof v.name==="string").map(v=>({...knownModel(v.id,provider),name:v.name.slice(0,100),custom:true,source:"custom"})); } catch { /* Malformed preferences are ignored. */ }
@@ -61,18 +61,19 @@ export function parseAgentModels(value: unknown, provider: AgentProvider = "deep
   if (!result.length) throw Error("模型目录为空");
   return result;
 }
+export function defaultModelOptions(model: AgentModel, provider: AgentProvider = "deepseek"): AgentOptions {
+  return { ...(provider === "deepseek" ? {} : {provider}), model:model.id, effort:model.effort.supported_levels.includes("low") ? "low" : "none", preset:"default" };
+}
 export function supportsOptions(model: AgentModel | undefined, options: AgentOptions): boolean {
   if(!model) return false;
-  if(options.provider && options.provider!=="deepseek" && (options.effort==="none" || options.preset==="default")) return true;
-  if(options.effort==="none") return true;
-  return model.effort.supported_levels.includes(options.preset==="default"?"low":options.effort);
+  return options.effort === "none" || model.effort.supported_levels.includes(options.effort);
 }
 export function modelOptions(options: AgentOptions, model: AgentModel): AgentOptions {
+  // A different model starts at low; preserve an explicit choice for the same model.
+  if(options.model !== model.id || options.preset === "default") return defaultModelOptions(model,options.provider);
   const next={...options,model:model.id};
-  if(supportsOptions(model,next)) return next;
-  return options.provider && options.provider!=="deepseek" ? {provider:options.provider,model:model.id,effort:"none",preset:"default"} : {model:model.id,effort:"none"};
+  return supportsOptions(model,next) ? next : defaultModelOptions(model,options.provider);
 }
-
 /** Only these documented text-model families form the managed built-in list. */
 export function modelFamily(id: string, provider: AgentProvider): string | null {
   const value=id.toLowerCase();
@@ -114,5 +115,6 @@ export function upgradedOptions(options:AgentOptions,rows:AgentModel[],custom:Ag
   const previous=knownModel(options.model,provider);
   // Partial/older catalogs must not downgrade a selection to an earlier generation.
   if(replacement.id!=="deepseek-flash" && compareVersion(replacement,previous)<0) return options;
-  return modelOptions(options,replacement);
+  const next={...options,model:replacement.id};
+  return options.preset!=="default" && supportsOptions(replacement,next) ? next : defaultModelOptions(replacement,provider);
 }

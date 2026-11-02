@@ -1,3 +1,4 @@
+import type { AgentProfile } from "../lib/agentProfile";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -112,6 +113,7 @@ function loadPos() {
 }
 
 export function PetOverlay(props: {
+  profile?: AgentProfile;
   state: AppState;
   petEvent: { type: "thinking" | "success" | "error"; seq: number } | null;
   onChatFocus: () => void;
@@ -297,11 +299,12 @@ export function PetOverlay(props: {
 
   return (
     <div className={"pet-wrap" + (dragging ? " dragging" : "")} style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}>
-      {bubble && <div className="pet-bubble pet-bubble-live" key={bubble}>{bubble}</div>}
-      <div className="pet-nameplate">鲸鱼娘</div>
+      {bubble && <div className="pet-bubble pet-bubble-live" key={bubble}>{props.profile?.name ? bubble.split("鲸鱼娘").join(props.profile.name) : bubble}</div>}
+      <div className="pet-nameplate">{props.profile?.name || "鲸鱼娘"}</div>
       <video
+        hidden={!!props.profile?.avatar}
         key={video}
-        className={"pet-video" + (flip ? " flipped" : "") + (squish ? " pet-squish" : "") + (videoBroken ? " hidden" : "")}
+        className={"pet-video" + (flip ? " flipped" : "") + (squish ? " pet-squish" : "") + (videoBroken || props.profile?.avatar ? " hidden" : "")}
         src={petAnim(video)}
         autoPlay
         muted
@@ -315,16 +318,16 @@ export function PetOverlay(props: {
         onContextMenu={onContextMenu}
         draggable={false}
       />
-      {videoBroken && (
+      {(videoBroken || props.profile?.avatar) && (
         <img
-          src="/whale/stand.png"
+          src={props.profile?.avatar || "/whale/stand.png"}
           className={"pet-video fallback" + (flip ? " flipped" : "") + (squish ? " pet-squish" : "")}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onContextMenu={onContextMenu}
           draggable={false}
-          alt="鲸鱼娘"
+          alt={props.profile?.name || "鲸鱼娘"}
         />
       )}
       {menu && createPortal(

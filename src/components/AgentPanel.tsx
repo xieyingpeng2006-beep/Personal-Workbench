@@ -5,7 +5,7 @@ import { AgentView, type AgentDraft } from "./views/AgentView";
 
 type ChatChannel = "web" | "api";
 function savedChannel(key: string): ChatChannel {
-  try { return localStorage.getItem(key) === "api" ? "api" : "web"; } catch { return "web"; }
+  try { return localStorage.getItem(key) === "web" ? "web" : "api"; } catch { return "api"; }
 }
 
 function DeepSeekWeb() {
@@ -69,7 +69,7 @@ export function AgentPanel(props: ComponentProps<typeof AgentView>) {
   };
   return <section className="agent-panel">
     <div className="agent-panel-head">
-      <div className="agent-mode-switch" role="group" aria-label="Chat / Work 模式"><button className={mode === "chat" ? "active" : ""} aria-pressed={mode === "chat"} disabled={busy} onClick={() => setMode("chat")}>Chat</button>{!props.chatOnly && <button className={mode === "work" ? "active" : ""} aria-pressed={mode === "work"} disabled={busy} onClick={() => setMode("work")}>Work</button>}</div>
+      <div className="agent-mode-switch" role="group" aria-label="Chat / Work 模式"><button className={mode === "chat" ? "active" : ""} aria-pressed={mode === "chat"} disabled={busy} onClick={() => { setMode("chat"); chooseChannel("api"); }}>Chat</button>{!props.chatOnly && <button className={mode === "work" ? "active" : ""} aria-pressed={mode === "work"} disabled={busy} onClick={() => { setMode("work"); setLocal(false); }}>Work</button>}</div>
       <span>{mode === "work" ? "API · 任务与文件" : local ? "本地规则 · 不调用 API" : channel === "web" ? "官网账号 · 网页服务" : "自定义界面 · API 按量计费"}</span>
       {mode === "chat" && channel === "web" && <button className="btn btn-sm btn-soft" disabled={busy} onClick={() => setLocal(v => !v)}>{local ? "返回网页" : "本地助手"}</button>}
     {mode === "chat" && <div className="agent-channel-bar">

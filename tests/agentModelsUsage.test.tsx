@@ -15,11 +15,12 @@ vi.mock("../src/lib/agentStream", () => ({ AgentStream: class {
   start(history: unknown, tools: unknown, callbacks: { done: typeof stream.done }, options: unknown) { stream.start(history, tools, options); stream.done = callbacks.done; }
   cancel() {} dispose() {}
 } }));
-vi.mock("../src/lib/db", () => ({ loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]), getUsageDashboard: vi.fn() }));
+vi.mock("../src/lib/db", () => ({ readAgentProfile: vi.fn().mockResolvedValue(null), loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]), getUsageDashboard: vi.fn() }));
 vi.mock("../src/components/PetOverlay", () => ({ PetOverlay: () => null, PetMenuPanel: () => null, petAnim: () => "", WHISPERS: [] }));
 const state = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
 const dashboard = () => ({ week: { calls: 2, token_in: 100, token_out: 20 }, month: { calls: 4, token_in: 300, token_out: 40 }, total: { calls: 9, token_in: 1000, token_out: 500 }, days: fillUsageDays([{ day: "2026-10-26", calls: 2, token_in: 100, token_out: 20 }], "2026-10-26") });
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   localStorage.clear(); vi.clearAllMocks(); HTMLElement.prototype.scrollTo = vi.fn();
   vi.mocked(invoke).mockImplementation(async command => command === "deepseek_models" ? FALLBACK_MODELS : command === "has_api_key");
   vi.mocked(getUsageDashboard).mockResolvedValue(dashboard());
@@ -204,4 +205,13 @@ it("uses official names for every model without a manual refresh or instructiona
   fireEvent.click(screen.getByRole("button",{name:"选择模型"}));
   expect(screen.getByRole("button",{name:"DeepSeek-New-Flash"})).toBeTruthy();
   expect(screen.getByRole("button",{name:"DeepSeek-New-Pro"})).toBeTruthy();
+});
+
+it("keeps the picker open across native select focus loss and closes on keyboard focus outside",()=>{
+  render(<><AgentModelPicker settings={{options:loadAgentOptions(),models:FALLBACK_MODELS,choose:vi.fn(),refresh:vi.fn(),refreshing:false,error:""}} disabled={false} hasKey/><button>outside</button></>);
+  fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));fireEvent.click(screen.getByRole("button",{name:"选择模型"}));
+  fireEvent.blur(screen.getByLabelText("API 服务商"),{relatedTarget:null});
+  expect(screen.getByRole("dialog",{name:"模型与思考设置"}).getAttribute("aria-hidden")).toBe("false");
+  fireEvent.blur(screen.getByLabelText("API 服务商"),{relatedTarget:screen.getByRole("button",{name:"outside"})});
+  expect(screen.queryByRole("dialog",{name:"模型与思考设置"})).toBeNull();
 });

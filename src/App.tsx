@@ -1,3 +1,4 @@
+import { useAgentProfile } from "./lib/agentProfile";
 import { BackgroundSurface } from "./components/Backgrounds";
 import { memo, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -55,6 +56,7 @@ export default function App() {
     setBudget, toggleReduce, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup, repairLegacyData,
   } = useAppState();
   useSystemControls(showToast);
+  const { profile: agentProfile } = useAgentProfile(initializing);
 
   const navigation = useNavigation();
   const { view, setView, calCursor, setCalCursor, calSelected, setCalSelected, todoFilter, setTodoFilter, txnCat, setTxnCat, qType, setQType, agentOpen, toggleAgent } = navigation;
@@ -95,7 +97,7 @@ export default function App() {
             <button className="icon-btn" onClick={() => openModal("todo")} title="快速添加待办"><Icon name="plus" size={20} /></button>
             {view !== "agent" && (
               <button className={"agent-toggle" + (agentOpen ? " on" : "")} onClick={toggleAgent} title="Agent 抽屉">
-                <img src="/whale/avatar.png" alt="鲸鱼娘" />
+                <img src={agentProfile.avatar || "/whale/avatar.png"} alt={agentProfile.name} />
                 <Icon name="chat" size={16} />
               </button>
             )}

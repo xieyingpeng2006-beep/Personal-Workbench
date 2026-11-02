@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({ sessions: new Map<string, AgentSession>(), f
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("../src/lib/db", () => ({
+  readAgentProfile: vi.fn().mockResolvedValue(null), writeAgentProfile: vi.fn().mockResolvedValue(undefined),
   loadAgentSessions: vi.fn(async () => [...fixture.sessions.values()].sort((a,b) => b.updated - a.updated)),
   loadAgentSession: vi.fn(async (id: string) => fixture.sessions.get(id)),
   saveAgentSession: vi.fn(async (s: AgentSession) => { if (fixture.failSave) throw Error("disk full"); fixture.sessions.set(s.id, structuredClone(s)); }),
@@ -25,7 +26,7 @@ vi.mock("../src/components/PetOverlay", () => ({ PetOverlay: () => null, PetMenu
 const props = {state:{ schedule:[],todo:[],txn:[],accounts:[],settings:{budget:0,reduceTransparency:false,taskFile:""}},createRecord:vi.fn(),removeRecord:vi.fn(),runAgentAction:vi.fn(),undoAgentAction:vi.fn(),showToast:vi.fn()};
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  fixture.sessions.clear(); fixture.start.mockClear(); fixture.failSave=false; fixture.failDelete=false; localStorage.clear(); HTMLElement.prototype.scrollTo=vi.fn();
+  fixture.sessions.clear(); fixture.start.mockClear(); fixture.failSave=false; fixture.failDelete=false; localStorage.clear(); localStorage.setItem("wb_chat_channel","web"); localStorage.setItem("wb_chat_drawer_channel","web"); HTMLElement.prototype.scrollTo=vi.fn();
   vi.mocked(invoke).mockImplementation(async name => name === "has_api_key" ? true : name === "deepseek_models" ? FALLBACK_MODELS : name === "agent_workspace_pick" ? {id:"grant",path:"D:\\Fixture"} : name === "agent_file_store" ? {id:"a".repeat(64)} : name === "agent_artifact_save" ? "D:\\Fixture\\成果.md" : null);
 });
 afterEach(async () => { cleanup(); await act(async () => {}); });
@@ -56,7 +57,7 @@ it("Work runs plan and generation tools, persists artifacts and saves to selecte
   await send("创建项目方案");
   expect(JSON.stringify(fixture.start.mock.calls[0][1])).toContain("create_artifact");
   await done("",[{id:"plan",function:{name:"update_work_plan",arguments:JSON.stringify({steps:[{title:"制作方案",status:"running"}]})}},{id:"file",function:{name:"create_artifact",arguments:JSON.stringify({name:"成果.md",format:"md",title:"项目方案",content:"# 项目\n具体方案"})}}]);
-  expect(screen.getByText("成果.md")).toBeTruthy(); expect(invoke).toHaveBeenCalledWith("agent_artifact_save", expect.objectContaining({workspaceId:"grant",name:"成果.md"}));
+  expect(screen.getByText("成果.md",{selector:".agent-artifact strong"})).toBeTruthy(); expect(invoke).toHaveBeenCalledWith("agent_artifact_save", expect.objectContaining({workspaceId:"grant",name:"成果.md"}));
   await done("方案已生成");
   const stored=[...fixture.sessions.values()].find(s=>s.mode==="work")!; expect(stored.artifacts[0].content).toContain("具体方案"); expect(stored.artifacts[0].path).toContain("Fixture");
   fireEvent.click(screen.getByLabelText("上下文使用情况")); expect(screen.getByText(/上次接口实测：输入 120/)).toBeTruthy();
@@ -271,4 +272,25 @@ it("waits for app initialization before loading sessions and then preserves a re
   render(<AgentView {...props} initializing={false}/>);
   await waitFor(()=>expect(screen.getByRole("alert").textContent).toContain("database unavailable"));
   expect(screen.getByRole("button",{name:"重试保存/读取"})).toBeTruthy();
+});
+
+it("keeps model selection visible on default API Chat, Work return, and panel remount", async () => {
+  localStorage.removeItem("wb_chat_channel");
+  const view=render(<AgentPanel {...props}/>); await ready();
+  expect(screen.getByRole("button",{name:"模型与思考强度"})).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Work",exact:true})); await ready();
+  fireEvent.click(screen.getByRole("button",{name:"Chat",exact:true})); await ready();
+  expect(screen.getByRole("button",{name:"模型与思考强度"})).toBeTruthy();
+  view.unmount(); render(<AgentPanel {...props}/>); await ready();
+  expect(screen.getByRole("button",{name:"模型与思考强度"})).toBeTruthy();
+});
+it("injects saved personality and runtime model information and excludes disabled memory tools", async () => {
+  const db=await import("../src/lib/db");
+  vi.mocked(db.readAgentProfile).mockResolvedValueOnce(JSON.stringify({name:"小蓝",avatar:"",instructions:"先结论",memoryEnabled:false}));
+  vi.mocked(db.listMemory).mockResolvedValueOnce([{id:"m1",content:"不应注入的记忆",created_at:1}]);
+  render(<AgentView {...props}/>); await send("详细介绍你现在的模型");
+  const [history,tools]=fixture.start.mock.calls.at(-1)!;
+  expect(JSON.stringify(history)).toContain("deepseek-flash"); expect(JSON.stringify(history)).toContain("小蓝");
+  expect(JSON.stringify(history)).toContain("先结论"); expect(JSON.stringify(history)).not.toContain("不应注入的记忆");
+  expect(JSON.stringify(tools)).not.toContain("save_memory"); expect(JSON.stringify(tools)).not.toContain("search_memory");
 });
