@@ -1,0 +1,13 @@
+/* The content paints to the window edge; only the small control group is opaque. */
+.window-chrome { position:fixed; inset:0 0 auto; height:30px; z-index:1200; display:flex; pointer-events:none; user-select:none; }
+.window-drag-region { flex:1; height:18px; pointer-events:auto; }
+.window-controls { display:flex; flex:none; background:#fff; color:#2c3e50; border-radius:0 0 0 10px; pointer-events:auto; }
+.window-controls button { width:42px; height:30px; display:grid; place-items:center; color:inherit; }
+.window-controls svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.2; }
+.window-controls button:hover { background:#e7f0f8; }
+.window-controls .window-close:hover { background:#c42b1c; color:white; }
+[data-theme="dark"] .window-controls { background:#122c41; color:#eaf3fa; }
+[data-theme="dark"] .window-controls button:not(.window-close):hover { background:#254962; }
+.window-error { position:absolute; top:34px; right:8px; padding:8px 12px; border-radius:8px; color:var(--text); background:var(--color-surface); pointer-events:auto; font-size:12px; }
+.desktop-window .topbar { padding-right:130px; }
+.desktop-window .agent-drawer { top:36px; }

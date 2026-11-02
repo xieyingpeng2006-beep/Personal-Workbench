@@ -26,6 +26,15 @@ beforeEach(() => {
   vi.mocked(getUsageDashboard).mockResolvedValue(dashboard());
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+it("offers a plain default when low is unavailable without changing wire effort", () => {
+  const choose=vi.fn();
+  render(<AgentModelPicker disabled={false} hasKey settings={{options:{model:"legacy",effort:"none",preset:"default"},models:[{...FALLBACK_MODELS[0],id:"legacy",effort:{supported_levels:["high","max"]}}],choose,refresh:vi.fn(),refreshing:false,error:""}}/>);
+  fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));
+  expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("默认");
+  expect(screen.queryByText(/low 不可用|支持时/)).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"重置思考强度"}));
+  expect(choose).toHaveBeenLastCalledWith({model:"legacy",effort:"none",preset:"default"});
+});
 it("uses only supported slider levels, commits a drag on release and cancels interrupted drags", async () => {
   const choose = vi.fn();
   const settings = { options: { model: "deepseek-flash", effort: "low" as const, preset: "default" as const }, models: [{ ...FALLBACK_MODELS[0], effort: { supported_levels: ["low", "max"] } }], choose, refresh: vi.fn(), refreshing: false, error: "" };

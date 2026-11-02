@@ -51,7 +51,7 @@ export function AgentProfileSettings({ profile, onClose }: { profile: AgentProfi
         <button aria-pressed={tab === "profile"} disabled={busy} onClick={() => setTab("profile")}>名字与形象</button>
         <button aria-pressed={tab === "memory"} disabled={busy} onClick={() => setTab("memory")}>记忆管理</button>
       </div>
-      <div className="agent-profile-body">
+      <div className="agent-profile-body" key={tab}>
         {tab === "profile" ? <>
           <div className="agent-profile-avatar"><img src={draft.avatar || "/whale/avatar.png"} alt="助手形象预览"/><div>
             <label className="btn btn-sm">上传形象<input type="file" accept="image/png,image/jpeg,image/webp" aria-label="上传助手形象" disabled={busy} onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void run(async () => { const avatar = await importAgentAvatar(file); setDraft(p => ({ ...p, avatar })); }); }}/></label>
