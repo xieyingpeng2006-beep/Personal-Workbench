@@ -80,7 +80,7 @@ export function AgentModelPicker({ settings, disabled }: {
     const syncSpeed = () => {
       for (const animation of effects.current?.getAnimations?.({ subtree: true }) ?? []) {
         if (["agent-meteor", "agent-aurora"].includes((animation as CSSAnimation).animationName)) {
-          animation.updatePlaybackRate(lightningActive && effort === "max" ? 1.8 : 1);
+          animation.updatePlaybackRate(lightningActive ? effort === "max" ? 2.2 : 1.4 : 1);
           if (document.hidden) animation.pause();
           else if (animation.playState === "paused") animation.play();
         }
@@ -132,7 +132,7 @@ export function AgentModelPicker({ settings, disabled }: {
         </div>
         <button ref={modelButton} className="agent-picker-model" onClick={() => setShowModels(true)} aria-label="选择模型"><span>{name}</span><span aria-hidden="true">›</span></button>
         {<div className="agent-power-slider" data-dragging={preview !== null} data-keyboard={keyboardFocus} style={{ "--power": position ?? index / Math.max(1, levels.length - 1) } as CSSProperties}>
-          <div className="agent-power-track" aria-hidden="true"><div className="agent-power-fill" ref={effects}><div className="agent-power-aurora"/><div className="agent-power-stars">{Array.from({length:10}, (_,i) => <i key={i} style={{ top:`${16+(i*29)%69}%`, animationDuration:`${7.6+i%4*1.3}s`, animationDelay:`${-(i*.97+.6)}s`, "--star-size":`${i%3===0?1.8:1.2}px`, "--star-rest":`${6+i*9}%` } as CSSProperties}/>)}</div></div></div>
+          <div className="agent-power-track" aria-hidden="true"><div className="agent-power-fill" ref={effects}><div className="agent-power-aurora"/><div className="agent-power-stars">{Array.from({length:lightningActive ? 15 : 10}, (_,i) => <i key={i} style={{ top:`${16+(i*29)%69}%`, animationDuration:`${7.6+i%4*1.3}s`, animationDelay:`${-(i*.97+.6)}s`, "--star-size":`${i%3===0?1.8:1.2}px`, "--star-rest":`${i<10 ? 6+i*9 : 11+(i-10)*17}%` } as CSSProperties}/>)}</div></div></div>
           <div className="agent-power-stops" aria-hidden="true">{levels.map(value => <i key={value}/>)}</div>
           <span className="agent-power-thumb" aria-hidden="true"/>
           <input ref={slider} type="range" min={0} max={Math.max(0,levels.length-1)} step={1} value={index} aria-label="思考强度" aria-valuetext={powerName(effort)} disabled={disabled || !model || levels.length<2}
