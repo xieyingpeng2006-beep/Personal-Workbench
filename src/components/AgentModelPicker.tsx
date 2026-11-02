@@ -81,15 +81,18 @@ export function AgentModelPicker({ settings, disabled }: {
       for (const animation of effects.current?.getAnimations?.({ subtree: true }) ?? []) {
         if (["agent-meteor", "agent-aurora"].includes((animation as CSSAnimation).animationName)) {
           animation.updatePlaybackRate(lightningActive && effort === "max" ? 1.8 : 1);
+          if (document.hidden) animation.pause();
+          else if (animation.playState === "paused") animation.play();
         }
       }
     };
     syncSpeed();
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     reduced?.addEventListener("change", syncSpeed);
+    document.addEventListener("visibilitychange", syncSpeed);
     const observer = new MutationObserver(syncSpeed);
     observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
-    return () => { reduced?.removeEventListener("change", syncSpeed); observer.disconnect(); };
+    return () => { reduced?.removeEventListener("change", syncSpeed); document.removeEventListener("visibilitychange", syncSpeed); observer.disconnect(); };
   }, [open, showModels, effort, lightningActive, animated]);
   return <div className="agent-model-picker" ref={root} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}>
     <button ref={trigger} className="agent-model-trigger" aria-label="模型与思考强度" aria-expanded={open} aria-controls={id} disabled={disabled}

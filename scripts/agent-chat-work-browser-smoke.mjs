@@ -137,10 +137,10 @@ try {
       assert.equal(await page.locator('.agent-model-popover').getAttribute('data-max'),'false');
       assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>el.getAnimations()[0]?.playbackRate),1);
       await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-'+level+'-lit.png');
-      assert.equal(await page.locator('.agent-power-fill').evaluate(el=>getComputedStyle(el).backgroundColor),level==='low'?'rgb(50, 143, 244)':'rgb(62, 99, 245)');
-      assert.equal(await bolt.evaluate(el=>getComputedStyle(el).color),level==='low'?(dark?'rgb(113, 197, 255)':'rgb(50, 143, 244)'):(dark?'rgb(144, 169, 255)':'rgb(75, 118, 255)'));
-      assert.match(await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).backgroundImage),level==='low'?/rgb\(85, 185, 247\)/:/rgb\(86, 136, 255\)/);
-      assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>getComputedStyle(el,'::before').backgroundColor),level==='low'?'rgb(234, 248, 255)':'rgb(237, 243, 255)');
+      assert.equal(await page.locator('.agent-power-fill').evaluate(el=>getComputedStyle(el).backgroundColor),level==='low'?'rgb(56, 186, 255)':'rgb(82, 126, 255)');
+      assert.equal(await bolt.evaluate(el=>getComputedStyle(el).color),level==='low'?(dark?'rgb(149, 237, 255)':'rgb(19, 159, 234)'):(dark?'rgb(181, 211, 255)':'rgb(76, 117, 245)'));
+      assert.match(await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).backgroundImage),level==='low'?/rgb\(122, 232, 255\)/:/rgb\(117, 189, 255\)/);
+      assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>getComputedStyle(el,'::before').backgroundColor),level==='low'?'rgb(242, 255, 255)':'rgb(245, 250, 255)');
       await bolt.click();
       assert.equal(await page.locator('.agent-power-stars').evaluate(el=>getComputedStyle(el).display),'none');
       assert.equal(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1')),saved);
@@ -185,8 +185,23 @@ try {
     assert.equal(await bolt.getAttribute('aria-pressed'),'true');
     assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1'))).effort,'max');
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-max-lit.png');
-    assert.equal(await bolt.evaluate(el=>getComputedStyle(el).color),'rgb(169, 101, 245)');
-    assert.match(await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).backgroundImage),/rgb\(147, 98, 235\)/);
+    assert.equal(await page.locator('.agent-power-stars>i').count(),10);
+    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true}); document.dispatchEvent(new Event('visibilitychange'));});
+    assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>el.getAnimations()[0]?.playState),'paused');
+    await page.evaluate(()=>{delete document.hidden; document.dispatchEvent(new Event('visibilitychange'));});
+    await page.waitForFunction(()=>document.querySelector('.agent-power-stars>i').getAnimations()[0]?.playState==='running');
+    assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>el.getAnimations()[0]?.playbackRate),1.8);
+    if(process.env.WB_UI_PERF && width===1440 && !dark) {
+      const cdp=await context.newCDPSession(page); await cdp.send('Performance.enable');
+      const before=await cdp.send('Performance.getMetrics');
+      const frames=await page.evaluate(()=>new Promise(resolve=>{const samples=[];let last=performance.now();const tick=now=>{samples.push(now-last);last=now;if(samples.length<120)requestAnimationFrame(tick);else resolve(samples.slice(1));};requestAnimationFrame(tick);}));
+      const after=await cdp.send('Performance.getMetrics');const metric=(r,n)=>r.metrics.find(m=>m.name===n)?.value??0;
+      frames.sort((a,b)=>a-b);
+      report.motionSample={frames:frames.length,medianMs:frames[Math.floor(frames.length*.5)],p95Ms:frames[Math.floor(frames.length*.95)],over34ms:frames.filter(n=>n>34).length,layoutCount:metric(after,'LayoutCount')-metric(before,'LayoutCount'),layoutSeconds:metric(after,'LayoutDuration')-metric(before,'LayoutDuration'),animatedParticles:10};
+      await cdp.detach();
+    }
+    assert.equal(await bolt.evaluate(el=>getComputedStyle(el).color),dark?'rgb(228, 174, 255)':'rgb(182, 92, 255)');
+    assert.match(await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).backgroundImage),/rgb\(234, 166, 255\)/);
     if(process.env.WB_UI_MOTION && !dark && width===1440) {
       for(let frame=0;frame<8;frame++) {
         await page.locator('.agent-model-popover').screenshot({path:output+'/motion-'+frame+'.png'});
