@@ -24,6 +24,17 @@ beforeEach(() => {
 const requestIds = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === "chat_stream").map(([, args]) => (args as { requestId: string }).requestId);
 
 describe("Agent stream ownership", () => {
+  it("routes an external provider through every tool round without DeepSeek effort parameters", async () => {
+    const stream = new AgentStream();
+    const options = {provider:"kimi" as const,model:"kimi-k3.1-pro",effort:"none" as const};
+    stream.start([{role:"user",content:"hello"}],[],callbacks(),options); await flush();
+    const id=requestIds()[0]; emit("agent-done",complete(id)); await flush();
+    stream.start([{role:"tool",content:"result",tool_call_id:"test"}],[],callbacks(),options); await flush();
+    const requests=vi.mocked(invoke).mock.calls.filter(([name])=>name==="chat_stream");
+    expect(requests).toHaveLength(2);
+    for(const [,args] of requests) expect(args).toEqual(expect.objectContaining({options}));
+    stream.dispose();
+  });
   it("isolates simultaneous views and rejects stale events after replacement", async () => {
     const left = new AgentStream(), right = new AgentStream();
     const first = callbacks(), second = callbacks(), replacement = callbacks();

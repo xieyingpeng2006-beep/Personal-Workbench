@@ -15,7 +15,7 @@ export function AgentContextUsage({ session, model, draft, tools }: { session: A
       <div>{percent !== null ? `约 ${percent.toFixed(1)}% 已用，剩余 ${(100 - percent).toFixed(1)}%` : "模型未提供窗口上限，无法计算剩余比例"}</div>
       <div>含历史、工具定义、附件和草稿；图片为粗估。</div>
       {actual && <div>上次接口实测：输入 {actual.input.toLocaleString()}，输出 {actual.output.toLocaleString()} Token（{actual.model}）。</div>}
-      {limit && <div>上限来源：{model?.context_source === "catalog" ? "官方模型目录" : "官方文档（2026-10-27，1M）"}；输出也占窗口。</div>}
+      {limit && <div>上限来源：{model?.context_source === "catalog" ? "官方模型目录" : "官方文档（2026-11-01）"}；输出也占窗口。</div>}
       {(percent ?? 0) >= 80 && <strong>上下文接近上限，建议新建会话；旧会话仍保留。</strong>}
     </div>
   </details>;

@@ -4,6 +4,8 @@ mod agent_media;
 mod agent_web;
 mod backgrounds;
 mod deepseek;
+mod llm_providers;
+mod llm_catalog;
 mod files;
 mod launcher;
 mod library;
@@ -139,6 +141,7 @@ pub fn run() {
             launcher::launch_app,
             deepseek::chat_stream,
             deepseek::deepseek_models,
+            llm_providers::llm_provider_config,
             music::music_search,
             music::qqmusic_search_artists,
             music::qqmusic_get_artist_detail,

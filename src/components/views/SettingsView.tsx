@@ -1,13 +1,12 @@
 import { AgentMediaSettings } from "../AgentMediaSettings";
 import { BackgroundSettings } from "../Backgrounds";
-import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useRef, useState } from "react";
 import { AppState, RecordInput, todayStr } from "../../lib/types";
 import { Icon } from "../../lib/icons";
 import { AgentUsage } from "../AgentUsage";
 import { exportCsv, exportIcal, exportMarkdown, exportJsonLd } from "../../lib/export";
 import { importCsvBill, importIcs, importJsonLd } from "../../lib/import";
-import { Tag } from "../ui";
+import { AgentProviderSettings } from "../AgentProviderSettings";
 import { LockSettings } from "../LockScreen";
 import { clearAndReload } from "../../lib/dataActions";
 import { decodeBackup, encodeBackup } from "../../lib/backup";
@@ -34,51 +33,6 @@ async function handleImport(file: File, format: "csv" | "ics" | "jsonld", import
   } catch (error) {
     showToast("导入失败，原数据已保留：" + String(error));
   }
-}
-
-function DeepSeekSettings() {
-  const [key, setKey] = useState("");
-  const [hasKey, setHasKey] = useState(false);
-  const [msg, setMsg] = useState("");
-  useEffect(() => {
-    invoke<boolean>("has_api_key").then(setHasKey).catch((error) => { setHasKey(false); setMsg("密钥读取失败：" + String(error)); });
-  }, []);
-  const save = async () => {
-    if (!key.trim()) { setMsg("请输入 Key"); return; }
-    try { await invoke("save_api_key", { key }); setHasKey(true); setKey(""); setMsg("已保存到本机"); }
-    catch (e) { setMsg(String(e)); }
-  };
-  const del = async () => {
-    try { await invoke("delete_api_key"); setHasKey(false); setMsg("已删除"); }
-    catch (e) { setMsg(String(e)); }
-  };
-  const test = async () => {
-    setMsg("测试中…");
-    try { const r = await invoke<string>("test_connection"); setMsg(r); }
-    catch (e) { setMsg(String(e)); }
-  };
-  return (
-    <div className="settings-list">
-      <div className="setting-row">
-        <div>
-          <div className="t">DeepSeek API Key <Tag cls={hasKey ? "tag-income" : "tag-soft"}>{hasKey ? "已配置" : "未配置"}</Tag></div>
-          <div className="d">Key 仅存于本机 Rust 侧，前端与日志不落 Key；模型与思考强度可在 Agent 中选择</div>
-        </div>
-        {hasKey ? (
-          <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn btn-soft btn-sm" onClick={test}>测试连接</button>
-            <button className="btn btn-danger btn-sm" onClick={del}>删除</button>
-          </div>
-        ) : (
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <input className="input" type="password" placeholder="sk-…" style={{ width: 200, minHeight: 40 }} value={key} onChange={(e) => setKey(e.target.value)} />
-            <button className="btn btn-primary btn-sm" onClick={save}>保存</button>
-          </div>
-        )}
-      </div>
-      {msg && <div className="setting-row"><div className="d">{msg}</div></div>}
-    </div>
-  );
 }
 
 export function SettingsView(props: { state: AppState; setBudget: (v: number) => void; toggleReduce: () => void; showToast: (m: string) => void; importRecords: ImportRecords; clearData: () => Promise<void>; restoreBackup: (state: AppState) => Promise<void>; repairLegacyData: (expected: AppState) => Promise<void>; darkMode: boolean; setDarkMode: (v: boolean) => void }) {
@@ -221,8 +175,8 @@ export function SettingsView(props: { state: AppState; setBudget: (v: number) =>
         <LockSettings />
       </div>
       <div className="card">
-        <div className="card-h"><h2><Icon name="chat" size={20} />AI（DeepSeek）</h2></div>
-        <DeepSeekSettings />
+        <div className="card-h"><h2><Icon name="chat" size={20} />AI 服务商</h2></div>
+        <AgentProviderSettings />
         <AgentMediaSettings />
       </div>
       <div className="card">

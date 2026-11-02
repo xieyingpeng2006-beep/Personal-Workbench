@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { useAgentModels } from "../src/hooks/useAgentModels";
-import { FALLBACK_MODELS } from "../src/lib/agentModels";
+import { FALLBACK_MODELS, builtInModels, knownModel, upgradedOptions, CUSTOM_MODELS_KEY, AGENT_OPTIONS_KEY } from "../src/lib/agentModels";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 afterEach(()=>{vi.useRealTimers();vi.clearAllMocks();localStorage.clear();});
 it("automatically updates all official names, retains selection on failure and cleans up timers",async()=>{
@@ -32,4 +32,32 @@ it("does not fetch without a key or overlap an in-flight catalog request",async(
   await act(async()=>{window.dispatchEvent(new Event("online"));window.dispatchEvent(new Event("focus"));});
   expect(invoke).toHaveBeenCalledTimes(1);
   await act(async()=>{finish(FALLBACK_MODELS);});unmount();
+});
+it("automatically replaces outdated built-ins but never replaces a custom old model or downgrades",()=>{
+  const rows=builtInModels([knownModel("glm-5.2","glm"),knownModel("glm-5.3","glm"),knownModel("glm-4.7-flash","glm"),knownModel("glm-5.3-flash","glm")],"glm");
+  expect(rows.map(m=>m.id)).toEqual(["glm-5.3","glm-5.3-flash"]);
+  const before={provider:"glm" as const,model:"glm-4.7-flash",effort:"none" as const};
+  expect(upgradedOptions(before,rows,[]).model).toBe("glm-5.3-flash");
+  expect(upgradedOptions(before,rows,[{...knownModel(before.model,"glm"),custom:true}])).toBe(before);
+  const newer={...before,model:"glm-5.4-flash"}; expect(upgradedOptions(newer,rows,[])).toBe(newer);
+});
+it("an hourly sync updates an active built-in selection and persists custom names through reopening",async()=>{
+  vi.useFakeTimers(); localStorage.setItem(AGENT_OPTIONS_KEY,JSON.stringify({provider:"glm",model:"glm-5.3-flash",effort:"none"}));
+  vi.mocked(invoke).mockResolvedValue([{id:"glm-5.3-flash"},{id:"glm-5.3"}]);
+  const {result,unmount}=renderHook(()=>useAgentModels(true,vi.fn())); await act(async()=>{});
+  act(()=>{expect(result.current.addCustom("glm-4.7-flash","旧版专用")).toBe(true);});
+  vi.mocked(invoke).mockResolvedValue([{id:"glm-5.3-flash"},{id:"glm-5.4-flash"},{id:"glm-5.4"}]);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(3600000);});
+  expect(result.current.options.model).toBe("glm-5.4-flash");
+  expect(result.current.models.some(m=>m.id==="glm-5.3-flash")).toBe(false);
+  expect(result.current.models.find(m=>m.id==="glm-4.7-flash")?.name).toBe("旧版专用");
+  expect(JSON.parse(localStorage.getItem(CUSTOM_MODELS_KEY)!).glm[0].id).toBe("glm-4.7-flash");
+  act(()=>result.current.choose({provider:"glm",model:"glm-4.7-flash",effort:"none"}));
+  await act(async()=>{await result.current.refresh();});expect(result.current.options.model).toBe("glm-4.7-flash");
+  act(()=>result.current.removeCustom("glm-4.7-flash"));
+  expect(result.current.models.some(m=>m.id==="glm-4.7-flash")).toBe(false);
+  expect(result.current.options.model).toBe("glm-5.4-flash");
+  act(()=>{result.current.addCustom("glm-4.7-flash","旧版专用");});
+  unmount();const again=renderHook(()=>useAgentModels(false,vi.fn()));
+  expect(again.result.current.models.find(m=>m.id==="glm-4.7-flash")?.name).toBe("旧版专用");again.unmount();
 });

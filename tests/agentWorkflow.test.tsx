@@ -121,7 +121,27 @@ it("custom Chat with no key does not silently execute local rules or erase the d
   await send("建待办 不应执行");
   expect(fixture.start).not.toHaveBeenCalled();
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("建待办 不应执行");
-  expect(screen.getByText(/请在设置中配置 DeepSeek API Key/)).toBeTruthy();
+  expect(screen.getByText(/请在设置中配置所选服务商的 API Key/)).toBeTruthy();
+});
+it("switching to an unconfigured provider keeps the draft and ignores a stale key result", async () => {
+  let finishKimi!: (value:boolean)=>void;
+  vi.mocked(invoke).mockImplementation(async (name,args) => {
+    const provider=(args as {provider?:string}|undefined)?.provider;
+    if(name === "has_api_key") return provider === "kimi" ? new Promise<boolean>(resolve=>{finishKimi=resolve;}) : !provider;
+    return name === "deepseek_models" ? FALLBACK_MODELS : null;
+  });
+  render(<AgentView {...props} chatOnly requireApi/>); await ready();
+  fireEvent.change(screen.getByRole("textbox"),{target:{value:"保留草稿"}});
+  fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));
+  fireEvent.click(screen.getByRole("button",{name:"选择模型",exact:true}));
+  fireEvent.change(screen.getByLabelText("API 服务商"),{target:{value:"kimi"}});
+  fireEvent.change(screen.getByLabelText("API 服务商"),{target:{value:"qwen"}});
+  await act(async()=>{finishKimi(true);});
+  fireEvent.keyDown(document,{key:"Escape"}); fireEvent.keyDown(document,{key:"Escape"});
+  await act(async()=>fireEvent.click(screen.getByRole("button",{name:"发送",exact:true})));
+  expect(fixture.start).not.toHaveBeenCalled();
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("保留草稿");
+  expect(screen.getByText(/请在设置中配置所选服务商/)).toBeTruthy();
 });
 it("serializes rename and pin against stale autosaves and prevents deleted session resurrection", async () => {
   const value=newSession("chat"); await persistSession(value);

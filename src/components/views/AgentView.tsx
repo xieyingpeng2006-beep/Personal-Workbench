@@ -93,7 +93,8 @@ export function AgentView(props: {
   const [loading, setLoading] = useState(false);
   const loadingRef = useRef(false);
   loadingRef.current = loading;
-  const [hasKey, setHasKey] = useState(false);
+  const [keyState, setKeyState] = useState({ provider: "", configured: false });
+  const [keyRevision, setKeyRevision] = useState(0);
   const [keyReady, setKeyReady] = useState(false);
   const [listening, setListening] = useState(false);
   const [pending, setPending] = useState<{ previews: string[]; toolCalls: ToolCallRaw[] } | null>(null);
@@ -108,8 +109,10 @@ export function AgentView(props: {
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
   }, []);
   const [usageRevision, setUsageRevision] = useState(0);
-  const modelSettings = useAgentModels(hasKey, showToast);
+  const modelSettings = useAgentModels(keyState, showToast);
   const { options, models } = modelSettings;
+  const provider = options.provider ?? "deepseek";
+  const hasKey = keyState.provider === provider && keyState.configured;
   const selectedModel = models.find(model => model.id === options.model);
   const turnOptions = useRef<AgentOptions>(options);
   const [streamingText, setStreamingText] = useState("");
@@ -265,10 +268,17 @@ export function AgentView(props: {
 
   useEffect(() => {
     let active = true;
-    if (localOnly) { setHasKey(false); setKeyReady(true); return; }
-    invoke<boolean>("has_api_key").then((value) => { if (active) setHasKey(value); }).catch((error) => { if (active) { setHasKey(false); showToast("密钥读取失败：" + String(error)); } }).finally(() => { if (active) setKeyReady(true); });
+    setKeyReady(false);
+    setKeyState({provider, configured:false});
+    if (localOnly) { setKeyReady(true); return; }
+    invoke<boolean>("has_api_key", provider === "deepseek" ? undefined : {provider}).then((value) => { if (active) setKeyState({provider,configured:value}); }).catch((error) => { if (active) showToast("密钥读取失败：" + String(error)); }).finally(() => { if (active) setKeyReady(true); });
     return () => { active = false; };
-  }, [localOnly]);
+  }, [localOnly, provider, keyRevision]);
+  useEffect(() => {
+    const changed = () => setKeyRevision(n => n + 1);
+    window.addEventListener("wb-api-keys-changed", changed);
+    return () => window.removeEventListener("wb-api-keys-changed", changed);
+  }, []);
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
@@ -538,7 +548,7 @@ export function AgentView(props: {
   const prepareTurn = () => {
     if (!supportsOptions(selectedModel, options)) { showToast("当前模型或思考强度暂不可用，请重新选择或刷新模型目录"); return false; }
     const hasImages = attachments.some(a => a.kind === "image" && a.dataUrl) || historyRef.current.some(m => Array.isArray(m.content) && m.content.some(p => p.type === "image_url"));
-    if (hasImages && !selectedModel?.input_modalities.includes("image")) { showToast("当前会话包含图片，请选择支持图片的 Flash 模型"); return false; }
+    if (hasImages && !selectedModel?.input_modalities.includes("image")) { showToast("当前会话包含图片，请选择已确认支持图片的模型"); return false; }
     turnOptions.current = { ...options };
     return true;
   };
@@ -673,7 +683,7 @@ export function AgentView(props: {
     setChat((m) => [...m, { role: "user", content: "📊 生成周报" }]);
     if (!hasKey) {
       try {
-        const reply = await ruleMode(prompt) || "规则模式暂不支持周报生成，请配置 DeepSeek Key 后使用。";
+        const reply = await ruleMode(prompt) || "规则模式暂不支持周报生成，请配置 API Key 后使用。";
         setChat((m) => [...m, { role: "assistant", content: reply }]);
       } catch (error) { showToast("执行失败：" + String(error)); }
       return;
@@ -724,7 +734,7 @@ export function AgentView(props: {
         <span title={sessionReady ? saveError ? "未保存" : "会话自动保存" : "正在读取会话"}>{sessionReady ? saveError ? "未保存" : "自动保存" : "读取中"}</span>
       </div>
       {saveError && <div className="agent-session-error" role="alert">{saveError}<button className="btn btn-sm" onClick={() => { if (sessionReady) void saveConversation().catch(() => {}); else void loadConversations(); }}>重试保存/读取</button></div>}
-      {props.requireApi && keyReady && !hasKey && <p className="agent-api-note" role="status">请在设置中配置 DeepSeek API Key。官网账号登录不会自动提供 API 额度。</p>}
+      {props.requireApi && keyReady && !hasKey && <p className="agent-api-note" role="status">请在设置中配置所选服务商的 API Key。官网账号登录不会自动提供 API 额度。</p>}
       {showUsage && !localOnly && <AgentUsage revision={usageRevision} defaultOpen />}
       {showAudit && (
         <div className="audit-panel">

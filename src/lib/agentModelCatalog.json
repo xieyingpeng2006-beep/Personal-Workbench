@@ -1,0 +1,29 @@
+{
+  "verified": "2026-11-01",
+  "deepseek": [
+    {"id":"deepseek-flash","name":"DeepSeek-V4.1-Flash-1017","image":true,"context":1000000,"reasoning":"deepseek","default":"low"},
+    {"id":"deepseek-v4-pro","name":"DeepSeek-V4-Pro-0813","context":1000000,"reasoning":"deepseek","default":"low"}
+  ],
+  "kimi": [
+    {"id":"kimi-k3.1-pro-highspeed","name":"Kimi K3.1 Pro Highspeed","context":1000000,"reasoning":"effort","default":"max"},
+    {"id":"kimi-k3.1-pro","name":"Kimi K3.1 Pro","context":1000000,"reasoning":"effort","default":"max"},
+    {"id":"kimi-k3","name":"Kimi K3","context":1000000,"reasoning":"effort","default":"max"},
+    {"id":"kimi-k2.7-code","name":"Kimi K2.7 Code","context":262144},
+    {"id":"kimi-k2.7-code-highspeed","name":"Kimi K2.7 Code Highspeed","context":262144},
+    {"id":"kimi-k2.6","name":"Kimi K2.6","context":262144}
+  ],
+  "glm": [
+    {"id":"glm-5.3-flash","name":"GLM-5.3-Flash","image":true,"context":1000000,"reasoning":"glm","default":"max"},
+    {"id":"glm-5.3","name":"GLM-5.3","context":1000000,"reasoning":"glm","default":"max"},
+    {"id":"glm-5.3-flashx","name":"GLM-5.3-FlashX","image":true,"context":1000000,"reasoning":"glm","default":"max"},
+    {"id":"glm-5.2","name":"GLM-5.2","context":1000000,"reasoning":"glm-high-max","default":"max"},
+    {"id":"glm-4.7-flash","name":"GLM-4.7-Flash","context":200000}
+  ],
+  "qwen": [
+    {"id":"qwen3.8-flash","name":"Qwen3.8-Flash","image":true,"reasoning":"qwen38","default":"xhigh"},
+    {"id":"qwen3.8-max","name":"Qwen3.8-Max","image":true,"reasoning":"qwen38","default":"xhigh"},
+    {"id":"qwen3.7-plus","name":"Qwen3.7-Plus","image":true},
+    {"id":"qwen3.7-max","name":"Qwen3.7-Max"},
+    {"id":"qwen3.7-flash","name":"Qwen3.7-Flash"}
+  ]
+}

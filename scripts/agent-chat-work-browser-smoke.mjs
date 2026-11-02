@@ -41,8 +41,17 @@ try {
           if (command === 'agent_audio_key') return false;
           if (command === 'agent_audio_request') { const files=JSON.parse(localStorage.getItem('_fixture_files')||'{}'); const id='f'.repeat(64); files[id]=true; await window.__fileAction(id,btoa('ID3synthetic audio bytes')); localStorage.setItem('_fixture_files',JSON.stringify(files)); return args.operation==='generate_music' ? {id,bytes:23} : {text:'合成测试歌词',words:[{text:'合成测试歌词',start:0,end:2,type:'word'}]}; }
 
-          if (command === 'has_api_key') return true;
+          if (command === 'has_api_key') return !args?.provider || args.provider==='deepseek' || !!JSON.parse(localStorage.getItem('_fixture_provider_keys')||'{}')[args.provider];
+          if (command === 'llm_provider_config') return JSON.parse(localStorage.getItem('_fixture_provider_config')||'{}')[args.provider] || {region:args.provider==='qwen'?'qianwen':'cn',workspace:''};
+          if (command === 'save_api_key' || command === 'delete_api_key') {
+            if(window.__failProviderSave) throw Error('合成保存失败');
+            const keys=JSON.parse(localStorage.getItem('_fixture_provider_keys')||'{}'); keys[args.provider]=command==='save_api_key'; localStorage.setItem('_fixture_provider_keys',JSON.stringify(keys));
+            if(command==='save_api_key') { const configs=JSON.parse(localStorage.getItem('_fixture_provider_config')||'{}'); configs[args.provider]={region:args.region,workspace:args.workspace}; localStorage.setItem('_fixture_provider_config',JSON.stringify(configs)); }
+            return null;
+          }
+          if (command === 'test_connection') return '合成连接测试完成（不是实际 API 验收）';
           if (command === 'deepseek_models') {
+            if(args?.provider && args.provider!=='deepseek') return [{id:({kimi:'kimi-k3.1-pro',glm:'glm-5.3-flash',qwen:'qwen3.8-flash'})[args.provider],input_modalities:['text']}];
             if (window.__badCatalog) throw Error('synthetic unavailable');
             return [ { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash', input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'] } }, { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', input_modalities: ['text'], effort: { supported_levels: ['low', 'high', 'max'] } } ];
           }
@@ -313,13 +322,64 @@ try {
     await drawer.getByRole('button',{name:'关闭会话记录'}).click();
     assert.equal(await drawer.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
     await page.reload();
+    await page.addStyleTag({ content: '.pet-wrap{display:none!important}' });
     await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'Agent',exact:true}).click();
     await page.locator('.agent-panel-head').getByRole('button',{name:'Work',exact:true}).click();
     await page.getByText('任务完成，三份文件已生成。',{exact:true}).waitFor();
     assert.equal(await page.locator('.agent-artifact').count(),9);
     await page.locator('.agent-artifact').filter({hasText:'测试歌曲.mp3'}).getByRole('button',{name:'另存为'}).click();
-    report.scenarios.push({width,height,dark,workOverflow,saved,restored:true,webAndLocalApiCalls:0,customChatApiCalls:1,channelSwitch:true});
+    await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'设置',exact:true}).click();
+    const providerSettings=page.locator('.agent-provider-form');
+    for(const [provider,label,model] of [['kimi','Kimi','kimi-k3.1-pro'],['glm','智谱 GLM','glm-5.3-flash'],['qwen','千问','qwen3.8-flash']]) {
+      await page.getByRole('group',{name:'配置 API 服务商'}).getByRole('button',{name:label,exact:true}).click();
+      await providerSettings.getByLabel(label+' API Key',{exact:true}).fill('synthetic-browser-key');
+      if(provider==='qwen') {
+        assert.equal(await providerSettings.getByLabel('密钥地域').inputValue(),'qianwen');
+        await providerSettings.evaluate(el=>el.closest('.card').scrollIntoView({block:'start'}));
+        await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-qianwen-settings.png'});
+        await providerSettings.getByLabel('密钥地域').selectOption('sg');
+        await providerSettings.getByLabel('千问工作空间 ID').fill('ws-fixture');
+      }
+      await providerSettings.getByRole('button',{name:'保存密钥',exact:true}).click();
+      await providerSettings.getByText('已加密保存到本机',{exact:true}).waitFor();
+      assert.equal(await providerSettings.getByLabel(label+' API Key',{exact:true}).inputValue(),'');
+      assert.equal(await providerSettings.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+      await providerSettings.evaluate(el=>el.closest('.card').scrollIntoView({block:'start'}));
+      await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-'+provider+'-settings.png'});
+      await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'Agent',exact:true}).click();
+      await page.locator('.agent-panel-head').getByRole('button',{name:'Chat',exact:true}).click();
+      await page.getByRole('button',{name:'自定义版 · API',exact:true}).click();
+      await page.getByRole('button',{name:'模型与思考强度',exact:true}).click();
+      await page.getByRole('button',{name:'选择模型',exact:true}).click();
+      await page.getByLabel('API 服务商',{exact:true}).selectOption(provider);
+      await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-'+provider+'-models.png');
+      await page.locator('.agent-model-entry').filter({hasText:model}).getByRole('button').first().click();
+      const providerSlider=page.getByRole('slider',{name:'思考强度'});
+      assert.equal(await providerSlider.count(),1);
+      await providerSlider.focus(); await page.keyboard.press('End');
+      assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1'))).effort,'max');
+      await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-'+provider+'-effort.png');
+      await page.getByRole('button',{name:'选择模型',exact:true}).click();
+      await page.getByRole('button',{name:'添加自定义模型',exact:true}).click();
+      await page.getByLabel('自定义模型 ID',{exact:true}).fill('legacy-model-v1');
+      await page.getByLabel('自定义模型名称',{exact:true}).fill('保留的旧模型');
+      await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-'+provider+'-custom.png');
+      await page.getByRole('button',{name:'保存并使用',exact:true}).click();
+      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+      assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1'))).model,'legacy-model-v1');
+      await page.getByRole('button',{name:'选择模型',exact:true}).click();
+      await page.locator('.agent-model-entry').filter({hasText:model}).getByRole('button').first().click();
+      await page.getByRole('button',{name:'重置思考强度',exact:true}).click();
+      await page.keyboard.press('Escape');
+      await page.getByRole('textbox').fill('验证服务商 '+provider);
+      await page.getByRole('button',{name:'发送',exact:true}).click();
+      await page.waitForFunction(p=>window.__requests.at(-1)?.options?.provider===p,provider);
+      assert.equal(await page.evaluate(()=>window.__requests.at(-1).options.effort),'none');
+      await page.waitForFunction(()=>!document.querySelector('button[aria-label="停止生成"]'));
+      await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'设置',exact:true}).click();
+    }
+    report.scenarios.push({width,height,dark,workOverflow,saved,restored:true,webAndLocalApiCalls:0,customChatApiCalls:1,channelSwitch:true,providers:['kimi','glm','qwen']});
     await context.close();
   }
   assert.deepEqual(report.errors, []);
-} catch(error) { report.failure=String(error); const pages=browser.contexts().flatMap(c=>c.pages()); if(pages[0]) { await pages[0].screenshot({path:output+'/failure.png'}); report.visible=await pages[0].locator('.agent-panel').innerText(); } throw error; } finally { await writeFile(output+'/report.json',JSON.stringify(report,null,2)); await browser.close(); }
+} catch(error) { report.failure=String(error); const pages=browser.contexts().flatMap(c=>c.pages()); if(pages[0]) { await pages[0].screenshot({path:output+'/failure.png'}); report.visible=await pages[0].locator('body').innerText(); } throw error; } finally { await writeFile(output+'/report.json',JSON.stringify(report,null,2)); await browser.close(); }

@@ -96,7 +96,7 @@ it("persists manual model/effort and preserves thinking context through a tool c
   await screen.findByText("已连接");
   fireEvent.click(screen.getByRole("button", { name: "模型与思考强度" }));
   fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
-  fireEvent.click(screen.getByRole("button", { name: "DeepSeek-V4-Pro" }));
+  fireEvent.click(screen.getByRole("button", { name: "DeepSeek-V4-Pro-0813" }));
   fireEvent.change(screen.getByRole("slider", { name: "思考强度" }), { target: { value: "2" } });
   expect(loadAgentOptions()).toEqual({ model: "deepseek-v4-pro", effort: "high" });
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "查询今天的安排" } });
