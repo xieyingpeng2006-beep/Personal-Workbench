@@ -139,7 +139,7 @@ try {
       await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-'+level+'-lit.png');
       assert.equal(await page.locator('.agent-power-fill').evaluate(el=>getComputedStyle(el).backgroundColor),level==='low'?'rgb(56, 186, 255)':'rgb(82, 126, 255)');
       assert.equal(await bolt.evaluate(el=>getComputedStyle(el).color),level==='low'?(dark?'rgb(149, 237, 255)':'rgb(19, 159, 234)'):(dark?'rgb(181, 211, 255)':'rgb(76, 117, 245)'));
-      assert.match(await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).backgroundImage),level==='low'?/rgb\(122, 232, 255\)/:/rgb\(117, 189, 255\)/);
+      assert.match(await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).backgroundImage),level==='low'?/rgb\(53, 214, 255\)/:/rgb\(71, 156, 255\)/);
       assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>getComputedStyle(el,'::before').backgroundColor),level==='low'?'rgb(242, 255, 255)':'rgb(245, 250, 255)');
       await bolt.click();
       assert.equal(await page.locator('.agent-power-stars').evaluate(el=>getComputedStyle(el).display),'none');
@@ -201,7 +201,7 @@ try {
       await cdp.detach();
     }
     assert.equal(await bolt.evaluate(el=>getComputedStyle(el).color),dark?'rgb(228, 174, 255)':'rgb(182, 92, 255)');
-    assert.match(await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).backgroundImage),/rgb\(234, 166, 255\)/);
+    assert.match(await page.locator('.agent-power-aurora').evaluate(el=>getComputedStyle(el).backgroundImage),/rgb\(196, 99, 255\)/);
     if(process.env.WB_UI_MOTION && !dark && width===1440) {
       for(let frame=0;frame<8;frame++) {
         await page.locator('.agent-model-popover').screenshot({path:output+'/motion-'+frame+'.png'});
