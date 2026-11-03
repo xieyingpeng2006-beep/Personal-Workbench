@@ -2,7 +2,7 @@ import { act,cleanup,fireEvent,render,screen,within } from "@testing-library/rea
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { LocalPlaylist,PlaylistItem } from "../src/lib/music/playlists";
-vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
+vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),isTauri:()=>false}));
 vi.mock("../src/lib/db",()=>({isDbReady:()=>true}));
 class AudioStub extends EventTarget {src="";volume=1;currentTime=0;duration=120;paused=true;ended=false;error=null;removeAttribute(){this.src="";}load(){}play=vi.fn(async()=>{this.paused=false;});pause(){this.paused=true;}}
 let list:LocalPlaylist[],rows:PlaylistItem[],failure:string;

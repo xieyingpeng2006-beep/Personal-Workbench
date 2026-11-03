@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import type { AppState } from "../lib/types";
+import { clampPetPosition, getPetPosition, setPetPosition, PET_WIDTH } from "../lib/petPosition";
 
 export const petAnim = (k: string) => `/whale/anim/${k}.webm`;
 
@@ -91,26 +92,8 @@ const FESTIVALS: Record<string, { line: string; video: string }> = {
   "12-25": { line: "圣诞快乐～袜子挂好了吗？", video: "fest_pumpkin" },
 };
 
-const POS_KEY = "wb_pet_pos";
-const PET_W = 300;
+const PET_W = PET_WIDTH;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-
-function defaultPos() {
-  // 对话框右上角（Word APP1 需求3）
-  return { x: Math.max(8, window.innerWidth - PET_W - 28), y: 84 };
-}
-function loadPos() {
-  try {
-    const raw = localStorage.getItem(POS_KEY);
-    if (raw) {
-      const p = JSON.parse(raw);
-      if (typeof p.x === "number" && typeof p.y === "number") {
-        return { x: clamp(p.x, 8, Math.max(8, window.innerWidth - PET_W - 20)), y: clamp(p.y, 64, Math.max(64, window.innerHeight - 160)) };
-      }
-    }
-  } catch { /* ignore */ }
-  return defaultPos();
-}
 
 export function PetOverlay(props: {
   profile?: AgentProfile;
@@ -118,7 +101,7 @@ export function PetOverlay(props: {
   petEvent: { type: "thinking" | "success" | "error"; seq: number } | null;
   onChatFocus: () => void;
 }) {
-  const [pos, setPos] = useState(loadPos);
+  const [pos, setPos] = useState(() => getPetPosition());
   const [dragging, setDragging] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; panel: "main" | "actions" } | null>(null);
   const [bubble, setBubble] = useState<string | null>(null);
@@ -150,7 +133,12 @@ export function PetOverlay(props: {
   const backToIdle = useCallback(() => { setLoop(true); setVideo("idle"); }, []);
 
   const savePos = useCallback((x: number, y: number) => {
-    try { localStorage.setItem(POS_KEY, JSON.stringify({ x, y })); } catch { /* ignore */ }
+    setPetPosition({ x, y });
+  }, []);
+  useEffect(() => {
+    const resize = () => setPos(getPetPosition());
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
   }, []);
 
   /* —— 指针交互（FR-03）：拖拽跟手；<6px 判单击 → 点击回应动画 + 台词 —— */
@@ -169,7 +157,8 @@ export function PetOverlay(props: {
     if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 6) d.moved = true;
     if (d.moved) {
       setFlip(e.clientX - d.sx < -12);
-      setPos({ x: clamp(nx, 8, window.innerWidth - PET_W - 20), y: clamp(ny, 64, window.innerHeight - 100) });
+      const next = clampPetPosition({ x: nx, y: ny });
+      posRef.current = next; setPos(next); savePos(next.x, next.y);
     }
   };
   const onPointerUp = () => {
@@ -235,8 +224,8 @@ export function PetOverlay(props: {
       window.setTimeout(backToIdle, 4000);
     } else if (cmd === "chat") props.onChatFocus();
     else if (cmd === "home") {
-      const d = defaultPos();
-      setPos(d); savePos(d.x, d.y);
+      setPetPosition(null);
+      setPos(getPetPosition());
       showBubble("回到原位啦～", 4000);
     } else if (cmd === "item" && item) doAction(item);
   };
@@ -265,18 +254,13 @@ export function PetOverlay(props: {
     return () => window.clearTimeout(t);
   }, [showBubble]);
 
-  /* —— 自动动画链（自己动，FR-02）：每 ~25s 随机漫步 / 小动作 / 回待机 —— */
+  /* Keep idle actions in place: only explicit drag/menu actions change placement. */
   useEffect(() => {
     const pool = ACTION_GROUPS.flatMap((g) => g.items);
     const t = window.setInterval(() => {
       if (dragRef.current) return;
       const r = Math.random();
       if (r < 0.32) {
-        const nx = clamp(posRef.current.x + (Math.random() * 220 - 110), 8, window.innerWidth - PET_W - 20);
-        const ny = clamp(posRef.current.y + (Math.random() * 80 - 40), 64, window.innerHeight - 100);
-        setFlip(nx < posRef.current.x);
-        setPos({ x: nx, y: ny });
-        savePos(nx, ny);
         playLoop("move");
         window.setTimeout(backToIdle, 2400);
       } else if (r < 0.62) {
@@ -315,6 +299,7 @@ export function PetOverlay(props: {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
         onContextMenu={onContextMenu}
         draggable={false}
       />
@@ -325,6 +310,7 @@ export function PetOverlay(props: {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
           onContextMenu={onContextMenu}
           draggable={false}
           alt={props.profile?.name || "鲸鱼娘"}

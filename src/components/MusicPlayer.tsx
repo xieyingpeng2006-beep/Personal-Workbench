@@ -17,6 +17,7 @@ import type { SourceId } from "../lib/music/types";
 import { Icon } from "../lib/icons";
 import { usePlayerValue } from "../hooks/usePlayerValue";
 import { usePlayerKeyboard } from "../hooks/usePlayerKeyboard";
+import { usePlayerFullscreen } from "../hooks/usePlayerFullscreen";
 import { MusicControls, MusicError, MusicProgress, MusicQueue, MusicSong } from "./music/PlayerParts";
 import { LocalLibrary } from "./music/LocalLibrary";
 import { MusicDrawer } from "./music/MusicDrawer";
@@ -82,7 +83,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
 
 
   const [cookieInputs, setCookieInputs] = useState({ netease: "", kugou: "", qqmusic: "" });
-  const [lyricsMode, setLyricsMode] = useState(false);
+  const { fullscreen: lyricsMode, error: fullscreenError, change: changeFullscreen } = usePlayerFullscreen(props.open);
   const barHeight = useMeasuredHeight(bar, props.open);
   const topHeight = useMeasuredHeight(top, props.open);
   const dockHeight = useMeasuredHeight(dock, !props.open && !!song);
@@ -193,30 +194,17 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
     setSource(playlist.source ?? "netease"); setSelectedPlaylist(playlist); setDrawer(null);
   };
 
-  /* 真·软件全屏（APP9 需求2）：Fullscreen API，不只是换布局 */
-  const toggleFull = async () => {
-    const next = !lyricsMode;
-    setLyricsMode(next);
-    try {
-      if (next && !document.fullscreenElement) await document.documentElement.requestFullscreen();
-      if (!next && document.fullscreenElement) await document.exitFullscreen();
-    } catch { /* 用户拒绝或环境不支持时仅切布局 */ }
-  };
+  const toggleFull = () => changeFullscreen(!lyricsMode);
   useEffect(() => {
-    const sync = () => { if (!document.fullscreenElement) setLyricsMode(false); };
-    document.addEventListener("fullscreenchange", sync);
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented && !drawer
-        && !document.querySelector('[aria-modal="true"]')) setLyricsMode(false);
+        && props.open && !document.querySelector('[aria-modal="true"]')) void changeFullscreen(false);
     };
     window.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("fullscreenchange", sync); window.removeEventListener("keydown", escape); };
-  }, [drawer]);
+    return () => window.removeEventListener("keydown", escape);
+  }, [drawer, props.open, changeFullscreen]);
   const closePlayer = async () => {
-    if (lyricsMode) {
-      setLyricsMode(false);
-      try { if (document.fullscreenElement) await document.exitFullscreen(); } catch { /* ignore */ }
-    }
+    if (!await changeFullscreen(false)) return;
     searchRequests.current.cancel(); playlistRequests.current.cancel();
     setDrawer(null); setShowCookie(false);
     props.onClose();
@@ -233,6 +221,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
       <BackgroundSurface target="player" active={props.open} pure={lyricsMode} />
       {lyricsMode && !backgrounds.player?.url && <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
       <div className="mp-top" ref={top}>
+        {fullscreenError && <div role="alert">{fullscreenError}</div>}
         {accounts.error && !showCookie && <div role="alert" style={{ color: "var(--text-1)" }}>{accounts.error}</div>}
         <div className="mp-brand"><Icon name="star" size={18} />音乐</div>
         <div className="mp-tabs">

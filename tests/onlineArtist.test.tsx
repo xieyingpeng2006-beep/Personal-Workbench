@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => false }));
 class AudioStub extends EventTarget {
   src = ""; currentTime = 0; volume = 1; duration = 300; paused = true; ended = false; error = null;
   removeAttribute(name: string) { if (name === "src") this.src = ""; }

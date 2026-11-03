@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { PlayerKeyboard } from "../src/lib/playerKeyboard";
 import type { Song } from "../src/lib/player";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => false }));
 let keyboards: PlayerKeyboard[] = [];
 const controls = () => ({ toggle: vi.fn(), prev: vi.fn(), next: vi.fn() });
 const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };

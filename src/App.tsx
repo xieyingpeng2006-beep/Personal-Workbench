@@ -35,6 +35,7 @@ import "./styles/personalization.css";
 import "./styles/alignment.css";
 import "./styles/musicPolish.css";
 import "./styles/agentLayout.css";
+import "./styles/appHeader.css";
 
 // Dialog/search/toast/navigation state must not re-render unchanged page trees.
 // Defined outside App so memoization never remounts a page or its local state.
@@ -89,14 +90,14 @@ export default function App() {
 
       <main className="main">
         <div className="topbar">
-          <div>
+          <div className="topbar-identity chrome-surface">
             <h1>{VIEW_TITLES[view]}</h1>
-            <div className="today-sub">今天 · {fmtCn(today)}</div>
+            <time className="today-sub" dateTime={today} title={`今天 · ${fmtCn(today)}`}>{fmtCn(today)}</time>
           </div>
-          <div className="topbar-actions">
+          <div className="topbar-actions chrome-surface" role="group" aria-label="快捷操作">
             <button className="icon-btn" onClick={() => openModal("todo")} title="快速添加待办"><Icon name="plus" size={20} /></button>
             {view !== "agent" && (
-              <button className={"agent-toggle" + (agentOpen ? " on" : "")} onClick={toggleAgent} title="Agent 抽屉">
+              <button className={"agent-toggle" + (agentOpen ? " on" : "")} onClick={toggleAgent} title="Agent 抽屉" aria-label="Agent 抽屉" aria-pressed={agentOpen}>
                 <img src={agentProfile.avatar || "/whale/avatar.png"} alt={agentProfile.name} />
                 <Icon name="chat" size={16} />
               </button>

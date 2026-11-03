@@ -37,7 +37,7 @@ export function WindowChrome() {
       if (event.button !== 0) return;
       void run(() => event.detail === 2 ? native.toggleMaximize() : native.startDragging());
     }}/>
-    <div className="window-controls" role="group" aria-label="窗口控制">
+    <div className="window-controls chrome-surface" role="group" aria-label="窗口控制">
       <button aria-label="最小化窗口" title="最小化" onClick={() => void run(() => native.minimize())}><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
       <button aria-label={maximized ? "还原窗口" : "最大化窗口"} title={maximized ? "还原" : "最大化"} onClick={() => void run(() => native.toggleMaximize())}><svg viewBox="0 0 16 16">{maximized ? <path d="M5 5V3h8v8h-2M3 5h8v8H3z"/> : <path d="M3 3h10v10H3z"/>}</svg></button>
       <button className="window-close" aria-label="关闭窗口" title="关闭窗口" onClick={() => void run(() => native.close())}><svg viewBox="0 0 16 16"><path d="m3 3 10 10M3 13 13 3"/></svg></button>

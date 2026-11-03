@@ -1,0 +1,42 @@
+/* One 36px row for page identity, date and quick actions. */
+.app-shell .main { padding-top:12px; gap:12px; }
+.app-shell .topbar { height:36px; min-height:36px; flex:none; flex-wrap:nowrap; gap:12px; padding-block:0; }
+.app-shell .topbar-identity,
+.app-shell:has(>.custom-background-app) .topbar>.topbar-identity { display:flex; align-items:center; gap:12px; min-width:0; padding:0 12px; height:36px; border:1px solid var(--line-soft); border-radius:12px; background:var(--color-surface); }
+.topbar .topbar-identity h1 { flex:none; margin:0; font-size:18px; font-weight:750; line-height:1.25; letter-spacing:.2px; }
+.topbar-identity .today-sub { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; line-height:1.4; color:var(--text-2); }
+.topbar-actions { position:fixed; top:12px; right:24px; z-index:30; display:flex; align-items:center; gap:2px; flex:none; height:36px; padding:2px; border:1px solid var(--line-soft); border-radius:12px; background:var(--color-surface); }
+.desktop-window .topbar-actions { right:154px; }
+[data-theme] .topbar-actions :is(.icon-btn,.agent-toggle) { display:inline-flex; align-items:center; justify-content:center; height:30px; min-height:0; padding:0 8px; border-radius:9px; background:transparent; color:var(--text); box-shadow:none; }
+.topbar-actions>.icon-btn { width:32px; }
+.topbar-actions .agent-toggle img { width:22px; height:22px; }
+[data-theme] .topbar-actions :is(.icon-btn,.agent-toggle):hover,
+[data-theme] .topbar-actions .agent-toggle.on { background:var(--accent-soft); color:var(--accent); }
+.agent-drawer { top:60px; }
+/* Clear glyphs on arbitrary wallpaper; the shared engine owns refraction/tint. */
+body:not(.reduce-transparency) .chrome-surface[data-liquid-glass] { color:#f5f8fc; --text:#f5f8fc; --text-2:#e0e9f2; text-shadow:0 1px 2px #07111c,0 0 4px #07111c; }
+body:not(.reduce-transparency) .chrome-surface[data-liquid-glass] :is(button,time) { color:inherit; text-shadow:inherit; }
+body:not(.reduce-transparency) .chrome-surface[data-liquid-glass] svg { filter:drop-shadow(0 1px 1px #07111c); }
+.chrome-surface button:focus-visible { outline-offset:-3px; }
+@media(max-width:1100px) { .topbar-identity { gap:8px; } .topbar-identity .today-sub { font-size:10px; } }
+
+/* Shared record editor, including the global quick-todo entry. */
+.record-modal-mask.show { align-items:center; padding:60px 20px; }
+.record-modal { display:flex; flex-direction:column; width:min(560px,100%); max-width:560px; max-height:calc(100dvh - 120px); padding:22px; overflow:hidden; outline:none; }
+.record-modal-header { display:flex; align-items:center; justify-content:space-between; flex:none; gap:12px; padding-bottom:16px; }
+.record-modal-header h3 { margin:0; }
+.record-modal-body { min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; padding:3px 4px; }
+.record-modal .field-row { flex-wrap:wrap; }
+.record-modal .field-row>.field { min-width:140px; }
+.record-modal :is(.input,.select,.textarea) { min-width:0; width:100%; }
+.record-modal .textarea { resize:vertical; max-height:180px; }
+.record-modal .modal-actions { flex:none; align-items:center; flex-wrap:wrap; margin:0; padding-top:14px; border-top:1px solid var(--line); }
+.record-modal .modal-actions [role="alert"] { flex-basis:100%; order:-1; font-size:12px; color:var(--expense); overflow-wrap:anywhere; }
+[data-theme="light"] .record-modal { --text:#2c3e50; --text-2:#526b80; --wb-on-island:#2c3e50; --wb-island-muted:#526b80; --wb-island-hover:#f0f5fa; --wb-island-selected:#e7f0f8; background:#fff; border-color:var(--line); color:var(--text); }
+[data-theme="light"] .record-modal :is(input,textarea,select) { color:var(--text); background:#fff; border-color:var(--line); color-scheme:light; }
+[data-theme="light"] .record-modal select option { color:var(--text); background:#fff; }
+[data-theme="dark"] .record-modal :is(input,textarea,select) { color-scheme:dark; }
+[data-theme="light"] body.reduce-transparency .record-modal { background:#fff; }
+body.reduce-motion .record-modal { animation:none; }
+@media(prefers-reduced-motion:reduce) { .record-modal { animation:none; } }
+@media(max-height:700px) { .record-modal { padding:18px; } .record-modal .field { margin-bottom:12px; } }

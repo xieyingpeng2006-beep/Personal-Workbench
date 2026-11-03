@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AppState, ScheduleEvent, TodoItem, Txn, Priority, TodoStatus, TxnKind, todayStr, RecordInput, AttachmentMeta, EXP_CATS, INC_CATS, ACCOUNTS } from "../lib/types";
 import { Icon } from "../lib/icons";
 
@@ -45,6 +46,24 @@ export function Modal(props: {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [saveError, setSaveError] = useState("");
+  const dialog = useRef<HTMLDivElement>(null);
+  const headingId = useId();
+  const close = () => { if (!savingRef.current) onClose(); };
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    dialog.current?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll:true });
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
+      if (event.key !== "Tab") return;
+      const nodes = Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled):not([type="file"]),select:not(:disabled),textarea:not(:disabled)') ?? []);
+      const first = nodes[0], last = nodes[nodes.length - 1];
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", key, true);
+    return () => { document.removeEventListener("keydown", key, true); previous?.focus({ preventScroll:true }); };
+  }, []);
   const save = async () => {
     if (savingRef.current) return;
     savingRef.current = true; setSaving(true); setSaveError("");
@@ -71,10 +90,11 @@ export function Modal(props: {
     finally { savingRef.current = false; setSaving(false); }
   };
 
-  return (
-    <div className="modal-mask show" role="dialog" aria-modal="true" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal">
-        <h3>{id ? "编辑" : "新建"}{titleMap[type]}</h3>
+  return createPortal(
+    <div className="modal-mask show record-modal-mask" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+      <div className="modal record-modal" ref={dialog} role="dialog" aria-modal="true" aria-labelledby={headingId}>
+        <header className="record-modal-header"><h3 id={headingId}>{id ? "编辑" : "新建"}{titleMap[type]}</h3><button className="icon-btn" aria-label="关闭编辑窗口" disabled={saving} onClick={close}><Icon name="close" size={18}/></button></header>
+        <div className="record-modal-body">
         {type === "schedule" && (
           <>
             <div className="field"><label>标题</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例如：项目评审会" /></div>
@@ -143,12 +163,13 @@ export function Modal(props: {
             <div className="field"><label>备注</label><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="可选" /></div>
           </>
         )}
+        </div>
         <div className="modal-actions">
-          <button className="btn btn-soft" onClick={onClose}>取消</button>
+          <button className="btn btn-soft" disabled={saving} onClick={close}>取消</button>
           {saveError && <span role="alert">{saveError}</span>}
           <button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? "保存中…" : "保存"}</button>
         </div>
       </div>
-    </div>
+    </div>, document.body
   );
 }

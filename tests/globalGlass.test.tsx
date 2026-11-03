@@ -42,6 +42,30 @@ afterEach(() => {
 });
 const install = () => { dispose = installGlobalGlass(value => { published = value; }, "test"); return Intersection.all.at(-1)!; };
 
+it("discovers a chrome class added to an existing node and releases it when removed", async () => {
+  const el=surface();el.className="window-controls";
+  const bg=document.createElement("div");bg.className="custom-background custom-background-app";document.body.append(bg);
+  const io=install();expect(io.observe).not.toHaveBeenCalledWith(el);
+  el.classList.add("chrome-surface");await settle();expect(io.observe).toHaveBeenCalledWith(el);
+  io.show(el);await settle();expect(el.dataset.liquidGlass).toBe("ready");
+  el.classList.remove("chrome-surface");await settle();expect(el.dataset.liquidGlass).toBeUndefined();expect(published).toHaveLength(0);
+});
+
+it("enables compact chrome only over its visible wallpaper and restores theme surfaces on removal", async () => {
+  const controls=surface(); controls.className="window-controls chrome-surface";
+  const identity=surface(); identity.className="topbar-identity chrome-surface";
+  const io=install(); io.show(controls); io.show(identity); await settle();
+  expect(published).toHaveLength(0);
+  const app=document.createElement("div");app.className="custom-background custom-background-app";app.dataset.kind="image";document.body.append(app);await settle();
+  expect(controls.dataset.liquidGlass).toBe("ready");expect(identity.dataset.liquidGlass).toBe("ready");
+  expect(published[0].singleRefraction).toBe(false);
+  app.dataset.kind="video";await settle();expect(published[0].singleRefraction).toBe(true);
+  const player=document.createElement("div");player.className="mp-mask hidden";document.body.append(player);await settle();
+  player.classList.remove("hidden");await settle();expect(controls.dataset.liquidGlass).toBeUndefined();expect(identity.dataset.liquidGlass).toBe("ready");
+  player.classList.add("hidden");await settle();expect(controls.dataset.liquidGlass).toBe("ready");
+  app.remove();await settle();expect(published).toHaveLength(0);expect(controls.style.getPropertyValue("--liquid-filter")).toBe("");
+});
+
 it("selects moving-background refraction independently, reuses maps, and restores RGB after reset", async () => {
   const app = surface(), bar = surface(); bar.className = "mp-bar";
   const player = document.createElement("div"); player.className = "mp-mask"; player.append(bar); document.body.append(player);

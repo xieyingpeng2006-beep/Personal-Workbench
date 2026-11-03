@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 
 const mocks = vi.hoisted(() => ({ createRecord: vi.fn(), updateRecord: vi.fn(), showToast: vi.fn(), pageRender: vi.fn(), toast: null as { msg: string } | null }));
 const state: AppState = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async (command: string) => command === "music_account_status" ? {status:"unconfigured"} : false) }));
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false, invoke: vi.fn(async (command: string) => command === "music_account_status" ? {status:"unconfigured"} : false) }));
 vi.mock("@tauri-apps/plugin-notification", () => ({ isPermissionGranted: vi.fn(async () => false), requestPermission: vi.fn(async () => "denied"), sendNotification: vi.fn() }));
 vi.mock("../src/hooks/useAppState", () => ({ useAppState: () => ({ state, toast: mocks.toast, showToast: mocks.showToast, createRecord: mocks.createRecord, updateRecord: mocks.updateRecord }) }));
 vi.mock("../src/components/views/TodayView", () => ({ TodayView: () => { mocks.pageRender(); return <div>今日内容</div>; } }));

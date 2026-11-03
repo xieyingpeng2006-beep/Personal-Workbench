@@ -1,13 +1,13 @@
 import { createLensMap } from "./liquidGlass";
 import type { GlassGeometry } from "../components/ui/LiquidGlassFilter";
 
-const selector = ".sidebar-shell>.island-surface,.mp-mask>.mp-bar,.player-dock";
+const selector = ".sidebar-shell>.island-surface,.mp-mask>.mp-bar,.player-dock,.chrome-surface";
 const excluded = "[data-liquid-glass-off]";
 const backgrounds = ".custom-background";
 const dynamicBackground = '[data-kind="video"],[data-kind="gif"]';
 type Target = { visible: boolean; key: string | null };
 
-/** One observer pair for the whole app, including portals. Only navigation islands and playback capsules opt in. React continues to own all children.
+/** One observer pair for the whole app, including portals. Navigation, playback and compact chrome opt in. React continues to own all children.
  * Equal geometries share full-DPR maps; offscreen/unmounted surfaces release their filters.
  * No scroll/timeupdate polling, per-surface observers, screenshotting or animation loop.
  */
@@ -55,15 +55,20 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
   function flush() {
     frame = 0;
     if (disposed) return;
-    for (const el of targets.keys()) if (!el.isConnected || el.closest(excluded)) remove(el);
+    for (const el of targets.keys()) if (!el.isConnected || !el.matches(selector) || el.closest(excluded)) remove(el);
     const reduced = document.body.classList.contains("reduce-transparency");
     // Match each surface to its own background. Pausing a video keeps its material stable.
-    const appDynamic = !!document.querySelector(".custom-background-app")?.matches(dynamicBackground);
+    const appBackground = document.querySelector(".custom-background-app");
+    const activePlayer = document.querySelector(".mp-mask:not(.hidden)");
+    const backgroundFor = (el: HTMLElement) => {
+      const player = el.closest(".mp-mask") ?? (el.classList.contains("window-controls") ? activePlayer : null);
+      return player ? player.querySelector(".custom-background-player") : appBackground;
+    };
     // Read all geometry before changing styles. Keep expensive map generation spread across frames.
     const work = [...pending].map(el => {
       const target = targets.get(el);
       if (!target) return null;
-      if (!target.visible || reduced) return { el, target, width: 0, height: 0, radius: 0 };
+      if (!target.visible || reduced || el.classList.contains("chrome-surface") && !backgroundFor(el)) return { el, target, width: 0, height: 0, radius: 0 };
       // Layout dimensions ignore parent transforms and preserve the existing measured capsule geometry.
       const width = el.offsetWidth, height = el.offsetHeight;
       const css = getComputedStyle(el), corner = css.borderTopLeftRadius || css.borderRadius;
@@ -77,8 +82,7 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
       if (width <= 0 || height <= 0) { target.key = null; clear(el); pending.delete(el); continue; }
       const dpr = window.devicePixelRatio || 1, r = Math.min(radius, width / 2, height / 2);
       const geometryKey = `${width}:${height}:${r}:${dpr}`;
-      const player = el.closest(".mp-mask");
-      const singleRefraction = player ? !!player.querySelector(".custom-background-player")?.matches(dynamicBackground) : appDynamic;
+      const singleRefraction = !!backgroundFor(el)?.matches(dynamicBackground);
       const key = `${geometryKey}:${singleRefraction ? "single" : "rgb"}`;
       if (!pool.has(key)) {
         if (created >= 3) continue;
@@ -114,8 +118,12 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
         if ([...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element && (node.matches(backgrounds) || node.querySelector(backgrounds)))) refresh();
         // A music time label replaces text nodes frequently; that does not change material geometry.
         if ([...record.removedNodes].some(node => node instanceof Element && (node.matches(selector) || node.querySelector(selector)))) schedule();
-      } else if (record.target === document.body || record.target === document.documentElement || record.target instanceof Element && record.target.matches(backgrounds)) refresh();
-      else if (record.target instanceof HTMLElement && targets.has(record.target)) enqueue(record.target);
+      } else if (record.target === document.body || record.target === document.documentElement || record.target instanceof Element && record.target.matches(`${backgrounds},.mp-mask`)) refresh();
+      else if (record.target instanceof HTMLElement) {
+        // React/HMR can opt an existing element into chrome without replacing its node.
+        if (record.target.matches(selector)) discover(record.target);
+        if (targets.has(record.target)) enqueue(record.target);
+      }
     }
   });
   discover(document.body);

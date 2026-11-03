@@ -1,16 +1,16 @@
-/* SVG refraction is deliberately limited to navigation islands and playback capsules.
-   Buttons, dialogs and drawers keep their existing styles and sharp foregrounds. */
+/* Shared SVG refraction for navigation, playback and wallpaper-backed compact chrome.
+   Dialogs and drawers keep their own surfaces and sharp foregrounds. */
 :root { --liquid-blur:3px; --liquid-saturation:1; }
 .global-liquid-glass-defs { position:absolute; width:0; height:0; pointer-events:none; }
 /* Keep existing 24px island / full capsule shapes, measured heights and layout contracts. */
-body:not(.reduce-transparency) :is(.sidebar-shell>.island-surface,.mp-mask>.mp-bar,.player-dock)[data-liquid-glass] {
+body:not(.reduce-transparency) :is(.sidebar-shell>.island-surface,.mp-mask>.mp-bar,.player-dock,.chrome-surface)[data-liquid-glass] {
   background:linear-gradient(rgba(247,255,224,.07),rgba(247,255,224,.07)),rgba(16,37,55,.18);
   backdrop-filter:blur(var(--liquid-blur)) saturate(var(--liquid-saturation)) var(--liquid-filter,);
   -webkit-backdrop-filter:blur(var(--liquid-blur)) saturate(var(--liquid-saturation)) var(--liquid-filter,);
   border-color:rgba(237,249,245,.38);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.65),inset 1px 0 1px rgba(255,255,255,.2),inset 0 -1px 1px rgba(19,36,50,.25),0 18px 48px rgba(10,30,48,.22);
 }
-[data-theme="light"] body:not(.reduce-transparency) :is(.sidebar-shell>.island-surface,.mp-mask:not(.mp-pure)>.mp-bar,.player-dock)[data-liquid-glass] {
+[data-theme="light"] body:not(.reduce-transparency) :is(.sidebar-shell>.island-surface,.mp-mask:not(.mp-pure)>.mp-bar,.player-dock,.chrome-surface)[data-liquid-glass] {
   background:linear-gradient(rgba(247,255,224,.07),rgba(247,255,224,.07)),rgba(255,255,255,.1); border-color:rgba(255,255,255,.72);
   box-shadow:inset 0 1px 1px rgba(255,255,255,.9),inset 1px 0 1px rgba(255,255,255,.4),inset 0 -1px 1px rgba(35,45,56,.15),0 18px 48px rgba(23,31,40,.16);
 }
