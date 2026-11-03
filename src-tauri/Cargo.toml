@@ -20,6 +20,11 @@ tauri-build = { version = "2", features = [] }
 # 普通依赖的 feature 分开解析，故此处也要强制 std，否则 has_std 探测失败（E0107）。
 indexmap = { version = "1", features = ["std"] }
 
+# Keep fullscreen client bounds independent of the maximized taskbar work area.
+# See vendor/tao/WORKBENCH_PATCH.md; remove once the upstream fix is adopted.
+[patch.crates-io]
+tao = { path = "vendor/tao" }
+
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset", "tray-icon", "unstable"] }
 tauri-plugin-dialog = "2"

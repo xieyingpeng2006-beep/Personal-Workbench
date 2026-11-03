@@ -8,7 +8,7 @@ export function usePlayerFullscreen(open: boolean) {
   const [fullscreen, setFullscreen] = useState(false);
   const [error, setError] = useState("");
   const mounted = useRef(false), active = useRef(false);
-  const previous = useRef<{ fullscreen: boolean; maximized: boolean } | null>(null);
+  const previous = useRef<boolean | null>(null);
   const queue = useRef(Promise.resolve(true)), pending = useRef(0);
   const change = useCallback((next: boolean): Promise<boolean> => {
     pending.current++;
@@ -17,21 +17,13 @@ export function usePlayerFullscreen(open: boolean) {
         if (next !== active.current) {
           if (native) {
             if (next) {
-              const before = { fullscreen: await native.isFullscreen(), maximized: await native.isMaximized() };
-              if (!before.fullscreen) {
-                // Tao's Windows borderless maximized client area is limited to rcWork,
-                // even when the outer window is fullscreen. Leave maximized first.
-                if (before.maximized) await native.unmaximize();
-                try { await native.setFullscreen(true); }
-                catch (error) {
-                  if (before.maximized) await native.maximize();
-                  throw error;
-                }
-              }
+              const before = await native.isFullscreen();
+              // Native fullscreen preserves window placement. Do not unmaximize:
+              // the temporary restored window produces a visible resize flash.
+              if (!before) await native.setFullscreen(true);
               previous.current = before;
             } else if (previous.current !== null) {
-              await native.setFullscreen(previous.current.fullscreen);
-              if (!previous.current.fullscreen && previous.current.maximized) await native.maximize();
+              await native.setFullscreen(previous.current);
               previous.current = null;
             }
           } else {
@@ -57,7 +49,6 @@ export function usePlayerFullscreen(open: boolean) {
       if (pending.current || !active.current) return;
       const actual = native ? await native.isFullscreen() : !!document.fullscreenElement;
       if (mounted.current && !pending.current && !actual) {
-        if (native && previous.current?.maximized && !previous.current.fullscreen) await native.maximize();
         active.current = false; previous.current = null; setFullscreen(false);
       }
     };

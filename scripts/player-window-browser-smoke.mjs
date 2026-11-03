@@ -52,7 +52,7 @@ try {
     await page.getByLabel('收起播放器').click();await page.locator('.mp-mask.hidden').waitFor({state:'attached'});
     assert.equal(await page.evaluate(()=>window.__full),false);assert(await page.locator('.window-controls').isVisible());
     assert.deepEqual(await page.evaluate(()=>window.__fullCalls),[true,false,true,false]);await shot('restored');
-    assert.deepEqual(await page.evaluate(()=>window.__windowCalls),['unmaximize','full:true','full:false','maximize','unmaximize','full:true','full:false','maximize']);
+    assert.deepEqual(await page.evaluate(()=>window.__windowCalls),['full:true','full:false','full:true','full:false']);
     await nav.getByRole('button',{name:'Agent',exact:true}).click();await page.locator('.pet-wrap').waitFor();
     const initial=await page.locator('.pet-wrap').evaluate(el=>el.style.transform);
     assert.notEqual(initial,'translate(8px, 64px)');

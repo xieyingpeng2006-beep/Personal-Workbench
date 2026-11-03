@@ -34,22 +34,22 @@ it("does not undo fullscreen that existed before entering the player", async () 
   await act(async () => { await result.current.change(true); await result.current.change(false); });
   expect(actual).toBe(true); expect(native.setFullscreen.mock.calls).toEqual([[true]]);
 });
-it("leaves maximized before entering fullscreen and restores it on exit", async () => {
+it("enters and exits from maximized without a visible restore/maximize intermediate", async () => {
   native.isMaximized.mockResolvedValue(true);
   const { result } = renderHook(() => usePlayerFullscreen(true));
   await act(async () => { await result.current.change(true); });
-  expect(native.unmaximize).toHaveBeenCalledOnce();
-  expect(native.unmaximize.mock.invocationCallOrder[0]).toBeLessThan(native.setFullscreen.mock.invocationCallOrder[0]);
   await act(async () => { await result.current.change(false); });
-  expect(native.maximize).toHaveBeenCalledOnce();
-  expect(native.maximize.mock.invocationCallOrder[0]).toBeGreaterThan(native.setFullscreen.mock.invocationCallOrder[1]);
+  expect(native.setFullscreen.mock.calls).toEqual([[true], [false]]);
+  expect(native.unmaximize).not.toHaveBeenCalled();
+  expect(native.maximize).not.toHaveBeenCalled();
 });
-it("restores maximization when native fullscreen entry fails", async () => {
+it("does not change window placement when native fullscreen entry fails", async () => {
   native.isMaximized.mockResolvedValue(true);
   native.setFullscreen.mockRejectedValueOnce(new Error("failed"));
   const { result } = renderHook(() => usePlayerFullscreen(true));
   await act(async () => { expect(await result.current.change(true)).toBe(false); });
-  expect(native.maximize).toHaveBeenCalledOnce();
+  expect(native.maximize).not.toHaveBeenCalled();
+  expect(native.unmaximize).not.toHaveBeenCalled();
   expect(result.current.fullscreen).toBe(false);
 });
 it("queues close behind a delayed entry so it cannot leave the window fullscreen", async () => {
