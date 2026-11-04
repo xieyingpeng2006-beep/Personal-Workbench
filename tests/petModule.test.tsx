@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { DEFAULT_AGENT_PROFILE, parseAgentProfile, profileSystem } from "../src/lib/agentProfile";
 import { newPetModule, parsePetModule, petVisual, type PetAction } from "../src/lib/petModule";
 import { AgentProfileSettings } from "../src/components/AgentProfileSettings";
-import { PetOverlay } from "../src/components/PetOverlay";
+import { PetOverlay, PetMenuPanel } from "../src/components/PetOverlay";
 import { PetVisual } from "../src/components/PetVisual";
 import { writeAgentProfile } from "../src/lib/db";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
@@ -55,4 +55,14 @@ it("runs custom completion and menu operations on the floating pet without chang
   fireEvent.contextMenu(img,{clientX:300,clientY:300});fireEvent.click(screen.getByRole("button",{name:"动作 ▸"}));
   fireEvent.click(screen.getByRole("button",{name:"打开聊天",exact:true}));expect(focus).toHaveBeenCalledOnce();
   expect(view.container.firstElementChild?.getAttribute("style")).toBe(initial);
+});
+it("dismisses shared pet menus outside and with Escape while keeping action navigation open",()=>{
+  const dismiss=vi.fn(),command=vi.fn();
+  const view=render(<PetMenuPanel x={100} y={100} onCommand={command} onDismiss={dismiss}/>);
+  fireEvent.pointerDown(screen.getByRole("button",{name:"动作 ▸"}));
+  fireEvent.click(screen.getByRole("button",{name:"动作 ▸"}));
+  expect(screen.getByRole("button",{name:"◂ 返回"})).toBeTruthy();expect(dismiss).not.toHaveBeenCalled();
+  fireEvent.pointerDown(document.body);expect(dismiss).toHaveBeenCalledTimes(1);expect(command).not.toHaveBeenCalled();
+  fireEvent.keyDown(document,{key:"Escape"});expect(dismiss).toHaveBeenCalledTimes(2);
+  view.unmount();fireEvent.pointerDown(document.body);fireEvent.keyDown(document,{key:"Escape"});expect(dismiss).toHaveBeenCalledTimes(2);
 });

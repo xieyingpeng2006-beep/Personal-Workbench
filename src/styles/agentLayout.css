@@ -347,6 +347,7 @@ body.reduce-motion .agent-panel *,body.reduce-motion .agent-panel *::before,body
 
 .agent-scroll-area { position:relative; flex:1; min-height:0; display:flex; }
 .agent-panel .agent-scroll-area>.chat-list { display:block; height:100%; overflow-anchor:none; scroll-behavior:auto; }
+.agent-panel .chat-list[data-pointer-focus="true"]:focus { outline:none; }
 .agent-transcript { min-height:100%; display:flex; flex-direction:column; gap:14px; }
 .agent-scroll-bottom { position:absolute; bottom:12px; right:16px; padding:8px 14px; border-radius:20px; border:1px solid var(--line); background:var(--color-surface); color:var(--text); box-shadow:var(--shadow); font-size:12px; z-index:2; }
 .agent-panel .chat-bubble { overflow-wrap:anywhere; }
@@ -412,6 +413,9 @@ body.reduce-motion .agent-panel *,body.reduce-motion .agent-panel *::before,body
 [data-theme] .agent-panel .chat-bubble.user { background:#2e6da4; color:#fff; }
 [data-theme] .agent-drawer .agent-send { background:var(--text); color:var(--color-surface); }
 [data-theme] .agent-profile-dialog :is(input,textarea,select) { background:var(--color-surface); color:var(--text); border-color:var(--line); }
+[data-theme="light"] .agent-profile-dialog { color-scheme:light; }
+[data-theme="dark"] .agent-profile-dialog { color-scheme:dark; }
+[data-theme] .agent-profile-dialog select option { background:var(--color-surface); color:var(--text); }
 .agent-profile-dialog .btn-ghost,.agent-profile-tabs button[aria-pressed="true"] { color:var(--text); }
 .agent-profile-dialog .btn { min-height:36px; }
 .agent-profile-dialog footer { min-height:52px; }

@@ -214,14 +214,6 @@ export function PetOverlay(props: {
     return () => window.clearInterval(t);
   }, [playLoop, playOnce, backToIdle, savePos, showBubble, props.profile, props.petEvent]);
 
-  /* —— 点外部关闭菜单 —— */
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    const t = window.setTimeout(() => window.addEventListener("click", close), 0);
-    return () => { clearTimeout(t); window.removeEventListener("click", close); };
-  }, [menu]);
-
   return (
     <div className={"pet-wrap" + (moving ? " moving" : "") + (dragging ? " dragging" : "")} style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onContextMenu={onContextMenu}>
@@ -235,7 +227,7 @@ export function PetOverlay(props: {
         onEnded={onVideoEnded}
       />
       {menu && createPortal(
-        <PetMenuPanel profile={props.profile} x={menu.x} y={menu.y} onCommand={onMenuCommand} />,
+        <PetMenuPanel profile={props.profile} x={menu.x} y={menu.y} onCommand={onMenuCommand} onDismiss={()=>setMenu(null)} />,
         document.body,
       )}
     </div>
@@ -243,13 +235,21 @@ export function PetOverlay(props: {
 }
 
 /* —— 可复用宠物菜单（浮宠 / 欢迎页中心角色共用，Word APP3 需求1） —— */
-export function PetMenuPanel(props: { profile?:AgentProfile; x: number; y: number; onCommand: (cmd: string, item?: ActionItem) => void }) {
+export function PetMenuPanel(props: { profile?:AgentProfile; x: number; y: number; onCommand: (cmd: string, item?: ActionItem) => void; onDismiss:()=>void }) {
   const [panel, setPanel] = useState<"main" | "actions">("main");
+  const menuRef=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    const outside=(event:PointerEvent)=>{if(!menuRef.current?.contains(event.target as Node))props.onDismiss();};
+    const key=(event:KeyboardEvent)=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();props.onDismiss();}};
+    document.addEventListener("pointerdown",outside,true);
+    document.addEventListener("keydown",key,true);
+    return ()=>{document.removeEventListener("pointerdown",outside,true);document.removeEventListener("keydown",key,true);};
+  },[props.onDismiss]);
   const custom=props.profile?.pet?.actions??[];
   const groups=props.profile?.pet?.idle||props.profile?.avatar?[]:ACTION_GROUPS;
   const adapt=(it:ActionItem)=>{const action=custom.find(a=>a.id===it.video);return action?{name:action.name,line:action.line,loop:action.loop,video:action.id}:it;};
   return (
-    <div className="pet-menu" style={{ left: props.x, top: props.y }} onPointerDown={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()} onContextMenu={e=>{e.preventDefault();e.stopPropagation();}} onClick={(e) => e.stopPropagation()}>
+    <div ref={menuRef} className="pet-menu" style={{ left: props.x, top: props.y }} onPointerDown={e=>e.stopPropagation()} onPointerUp={e=>e.stopPropagation()} onContextMenu={e=>{e.preventDefault();e.stopPropagation();}} onClick={(e) => e.stopPropagation()}>
       {panel === "main" ? (
         <>
           <button className="pm-item" onClick={() => props.onCommand("balance")}>查看余额</button>

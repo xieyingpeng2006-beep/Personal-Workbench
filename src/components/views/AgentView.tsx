@@ -800,7 +800,10 @@ export function AgentView(props: {
       )}
       </div>
       <div className="agent-scroll-area">
-      <div className="chat-list" ref={transcriptScroll.viewport} tabIndex={0} aria-label="对话内容">
+      <div className="chat-list" ref={transcriptScroll.viewport} tabIndex={0} aria-label="对话内容"
+        onPointerDownCapture={e=>{e.currentTarget.dataset.pointerFocus="true";}}
+        onKeyDownCapture={e=>{delete e.currentTarget.dataset.pointerFocus;}}
+        onBlur={e=>{if(e.target===e.currentTarget)delete e.currentTarget.dataset.pointerFocus;}}>
       <div className="agent-transcript" ref={transcriptScroll.content}>
         {chat.length === 0 && !pending && !loading && (
           <div className="agent-welcome">
@@ -913,7 +916,7 @@ export function AgentView(props: {
       )}
       {showProfile && <AgentProfileSettings profile={profile} onClose={() => setShowProfile(false)}/>}
       {petMenu && createPortal(
-        <PetMenuPanel profile={profile} x={petMenu.x} y={petMenu.y} onCommand={onWelcomeCommand} />,
+        <PetMenuPanel profile={profile} x={petMenu.x} y={petMenu.y} onCommand={onWelcomeCommand} onDismiss={()=>setPetMenu(null)} />,
         document.body,
       )}
     </div>
