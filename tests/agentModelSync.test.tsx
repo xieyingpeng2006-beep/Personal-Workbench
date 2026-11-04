@@ -5,6 +5,16 @@ import { useAgentModels } from "../src/hooks/useAgentModels";
 import { FALLBACK_MODELS, builtInModels, knownModel, upgradedOptions, CUSTOM_MODELS_KEY, AGENT_OPTIONS_KEY } from "../src/lib/agentModels";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 afterEach(()=>{vi.useRealTimers();vi.clearAllMocks();localStorage.clear();});
+it("search catalog includes every provider, keeps colliding IDs distinct and deletes from the requested provider only",()=>{
+  localStorage.setItem(CUSTOM_MODELS_KEY,JSON.stringify({kimi:[{id:"my-model",name:"同名"}],qwen:[{id:"my-model",name:"同名"}]}));
+  const {result,unmount}=renderHook(()=>useAgentModels(false,vi.fn()));
+  expect(new Set(result.current.allModels.map(m=>m.provider))).toEqual(new Set(["deepseek","kimi","glm","qwen"]));
+  expect(result.current.allModels.filter(m=>m.id==="my-model").map(m=>m.provider)).toEqual(["kimi","qwen"]);
+  act(()=>result.current.removeCustom("my-model","qwen"));
+  expect(result.current.allModels.filter(m=>m.id==="my-model").map(m=>m.provider)).toEqual(["kimi"]);
+  expect(result.current.options.provider).toBeUndefined();
+  expect(invoke).not.toHaveBeenCalled();unmount();
+});
 it("automatically updates all official names, retains selection on failure and cleans up timers",async()=>{
   vi.useFakeTimers();
   vi.mocked(invoke).mockResolvedValue(FALLBACK_MODELS);

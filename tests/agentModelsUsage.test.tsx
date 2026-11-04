@@ -163,6 +163,16 @@ it("manual lightning at Max leaves effort unchanged; default and model switches 
   view.rerender(<AgentModelPicker settings={{...atMax,options:{model:"deepseek-v4-pro",effort:"max"}}} disabled={false} hasKey/>);
   expect(bolt.getAttribute("aria-pressed")).toBe("false");
 });
+it("searches across providers without changing the current model until a result is selected",()=>{
+  const choose=vi.fn();
+  const target={...FALLBACK_MODELS[0],id:"other-model",name:"其他服务商模型",provider:"qwen" as const,custom:true};
+  render(<AgentModelPicker settings={{options:{model:"deepseek-flash",effort:"high"},models:FALLBACK_MODELS,allModels:[...FALLBACK_MODELS.map(m=>({...m,provider:"deepseek" as const})),target],choose,refresh:vi.fn(),refreshing:false,error:""}} disabled={false} hasKey/>);
+  fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));fireEvent.click(screen.getByRole("button",{name:"选择模型",exact:true}));
+  fireEvent.change(screen.getByLabelText("搜索模型"),{target:{value:"other-model"}});
+  expect(choose).not.toHaveBeenCalled();expect(screen.getByText(/千问 · other-model/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"其他服务商模型",exact:true}));
+  expect(choose).toHaveBeenCalledWith({provider:"qwen",model:"other-model",effort:"low",preset:"default"});
+});
 it.each(["low", "high"] as const)("lightning enables Max-style animation at %s without changing effort even without Max support", effort => {
   const choose=vi.fn();
   const models=[{...FALLBACK_MODELS[0],effort:{supported_levels:["low", "high"] as ("low"|"high")[]}}];

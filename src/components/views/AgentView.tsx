@@ -25,7 +25,9 @@ import { agentSystem, WORK_TOOLS, parsePlan, parseArtifact, generateArtifact, by
 import { newSession, isBlankSession, listSessions, readSession, persistSession, editSession, removeSessions, saveSessionWorkspace, subscribeSessionChanges, settleInterrupted, type AgentSession, type AgentSessionSummary, type ChatMessage, type Workspace } from "../../lib/agentConversation";
 import { TOOL_DEFS, L2_TOOLS, toolPreview, UndoPayload } from "../../lib/tools";
 import { Tag } from "../ui";
-import { PetOverlay, PetMenuPanel, petAnim, WHISPERS, ActionItem } from "../PetOverlay";
+import { PetOverlay, PetMenuPanel, WHISPERS, ActionItem } from "../PetOverlay";
+import { PetVisual } from "../PetVisual";
+import { petAction, petVisual } from "../../lib/petModule";
 
 const ChatHistory = memo(function ChatHistory({ chat, profile }: { chat: ChatMessage[]; profile: AgentProfile }) {
   return <>{chat.map((m, i) => (
@@ -224,6 +226,7 @@ export function AgentView(props: {
   const [bubbleIdx, setBubbleIdx] = useState(0);
   const [wVideo, setWVideo] = useState("idle");
   const [wLoop, setWLoop] = useState(true);
+  const [wFlip,setWFlip]=useState(false);
   const [wBubble, setWBubble] = useState<string | null>(null);
   const [petMenu, setPetMenu] = useState<{ x: number; y: number } | null>(null);
   const wBubbleTimer = useRef<number | null>(null);
@@ -232,6 +235,12 @@ export function AgentView(props: {
     if (wBubbleTimer.current) clearTimeout(wBubbleTimer.current);
     wBubbleTimer.current = window.setTimeout(() => setWBubble(null), ms);
   }, []);
+  useEffect(()=>{setWVideo("idle");setWLoop(true);},[profile.pet]);
+  useEffect(()=>{
+    if(wLoop||petVisual(profile,wVideo).video)return;
+    const timer=window.setTimeout(()=>{setWVideo("idle");setWLoop(true);},6000);
+    return ()=>window.clearTimeout(timer);
+  },[wVideo,wLoop,profile]);
   const bubbleDay = todayStr(), bubbleMonth = monthStr();
   const expW = useMemo(() => state.txn.filter((x) => (x.日期 || "").slice(0, 7) === bubbleMonth && x.类型 === "支出")
     .reduce((s, x) => s + (+x.金额 || 0), 0), [state.txn, bubbleMonth]);
@@ -264,8 +273,12 @@ export function AgentView(props: {
     else if (cmd === "chat") inputRef.current?.focus();
     else if (cmd === "home") showWBubble("我常驻在欢迎页哦～");
     else if (cmd === "item" && item) {
-      showWBubble(item.line);
-      setWLoop(!!item.loop);
+      const custom=petAction(profile.pet,item.video);
+      if(custom?.operation==="chat"){inputRef.current?.focus();showWBubble(custom.line);return;}
+      if(custom?.operation==="home"){setWVideo("idle");setWLoop(true);showWBubble(custom.line||"我常驻在欢迎页哦～");return;}
+      if(custom?.operation==="flip" || !custom&&item.video==="turn")setWFlip(v=>!v);
+      showWBubble(custom?.line??item.line);
+      setWLoop(custom?.loop??!!item.loop);
       setWVideo(item.video);
     }
   };
@@ -792,18 +805,15 @@ export function AgentView(props: {
         {chat.length === 0 && !pending && !loading && (
           <div className="agent-welcome">
             <div className="pet-stage">
-              <div className="pet-bubble" key={wBubble ?? "b" + (bubbleIdx % petBubbles.length)}>
+              {profile.pet?.showBubbles!==false&&<div className="pet-bubble" key={wBubble ?? "b" + (bubbleIdx % petBubbles.length)}>
                 {wBubble ?? petBubbles[bubbleIdx % petBubbles.length]}
-              </div>
-              <div className="pet-stand-wrap" onClick={() => { setWBubble(null); setBubbleIdx((i) => i + 1); }} title="点我说话 / 右键打开菜单">
-                {profile.avatar ? <img className="pet-stand-video" src={profile.avatar} alt={profile.name}/> : <video
-                  key={wVideo}
-                  src={petAnim(wVideo)}
-                  className="pet-stand-video"
-                  autoPlay muted loop={wLoop} playsInline
+              </div>}
+              <div className="pet-stand-wrap" onClick={() => { const action=petAction(profile.pet,"click_hello");if(action){onWelcomeCommand("item",{...action,video:action.id});}else{setWBubble(null);setBubbleIdx((i) => i + 1);} }} onContextMenu={(e) => { e.preventDefault(); setPetMenu({ x: Math.min(e.clientX,window.innerWidth-250), y: Math.min(e.clientY,window.innerHeight-340) }); }} title="点我说话 / 右键打开菜单">
+                <PetVisual profile={profile} action={wVideo}
+                  className={"pet-stand-video"+(wFlip?" flipped":"")}
+                  loop={wLoop}
                   onEnded={() => { if (!wLoop) { setWLoop(true); setWVideo("idle"); } }}
-                  onContextMenu={(e) => { e.preventDefault(); setPetMenu({ x: e.clientX, y: e.clientY }); }}
-                />}
+                />
               </div>
             </div>
             <div className="welcome-title">欢迎回来，想从哪里开始？</div>
@@ -903,7 +913,7 @@ export function AgentView(props: {
       )}
       {showProfile && <AgentProfileSettings profile={profile} onClose={() => setShowProfile(false)}/>}
       {petMenu && createPortal(
-        <PetMenuPanel x={petMenu.x} y={petMenu.y} onCommand={onWelcomeCommand} />,
+        <PetMenuPanel profile={profile} x={petMenu.x} y={petMenu.y} onCommand={onWelcomeCommand} />,
         document.body,
       )}
     </div>

@@ -677,7 +677,8 @@ body.reduce-transparency .confirm-card{background:#fff8e6}
 [data-theme="dark"] .pet-bubble::after{background:#22384E}
 
 /* ===== 宠物 overlay（宠物互动 M1 · FR-01/03/04/05） ===== */
-.pet-wrap{position:fixed;left:0;top:0;z-index:60;pointer-events:none;transition:transform .9s ease;will-change:transform}
+.pet-wrap{position:fixed;left:0;top:0;z-index:60;pointer-events:none;transition:none;will-change:transform}
+.pet-wrap.moving{transition:transform .9s ease}
 .pet-wrap.dragging{transition:none;z-index:70}
 .pet-video{width:300px;height:auto;aspect-ratio:16/9;object-fit:contain;display:block;cursor:grab;pointer-events:auto;filter:drop-shadow(0 10px 20px rgba(15,42,64,.3));transform-origin:50% 100%}
 .pet-video.hidden{display:none}

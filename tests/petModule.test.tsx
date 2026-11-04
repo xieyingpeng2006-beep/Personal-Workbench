@@ -1,0 +1,58 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { DEFAULT_AGENT_PROFILE, parseAgentProfile, profileSystem } from "../src/lib/agentProfile";
+import { newPetModule, parsePetModule, petVisual, type PetAction } from "../src/lib/petModule";
+import { AgentProfileSettings } from "../src/components/AgentProfileSettings";
+import { PetOverlay } from "../src/components/PetOverlay";
+import { PetVisual } from "../src/components/PetVisual";
+import { writeAgentProfile } from "../src/lib/db";
+vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
+vi.mock("../src/lib/db",()=>({writeAgentProfile:vi.fn(),listMemory:vi.fn().mockResolvedValue([])}));
+const asset={id:"a".repeat(64),mime:"image/png",bytes:3,name:"my-pet.png"};
+const action:PetAction={id:"custom_hello",name:"挥手",line:"你好呀",trigger:"click",operation:"play",loop:false,media:{...asset,id:"b".repeat(64)}};
+beforeEach(()=>{vi.clearAllMocks();vi.mocked(invoke).mockResolvedValue(btoa("abc"));vi.stubGlobal("URL",{createObjectURL:vi.fn().mockReturnValue("blob:pet"),revokeObjectURL:vi.fn()});});
+afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();});
+it("persists module metadata without URLs or media bytes in the system prompt and maps unconfigured responses to the new idle",()=>{
+  const profile=parseAgentProfile(JSON.stringify({...DEFAULT_AGENT_PROFILE,pet:{...newPetModule(),idle:asset,actions:[action]}}));
+  expect(petVisual(profile,"ws_think").asset).toEqual(asset);
+  expect(petVisual(profile,"click_angry").asset).toEqual(action.media);
+  const prompt=profileSystem(profile,{model:"deepseek-flash",effort:"low"});
+  expect(prompt).not.toContain(asset.id);expect(prompt).not.toContain(asset.name);expect(prompt).not.toContain("你好呀");
+  expect(()=>parsePetModule({...newPetModule(),idle:{...asset,id:"https://remote/image"}})).toThrow();
+  expect(()=>parsePetModule({...newPetModule(),actions:[action,action]})).toThrow();
+  expect(()=>parsePetModule({...newPetModule(),actions:[{...action,operation:"shell"}]})).toThrow();
+});
+it("retains module edits after failed save and saves them with profile and memory preferences",async()=>{
+  render(<AgentProfileSettings profile={DEFAULT_AGENT_PROFILE} onClose={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"桌宠模组",exact:true}));
+  fireEvent.click(screen.getByRole("button",{name:"添加动作",exact:true}));
+  const name=screen.getByLabelText(/^动作名称 /);fireEvent.change(name,{target:{value:"我的动作"}});
+  fireEvent.click(screen.getByLabelText("自动小动作"));
+  vi.mocked(writeAgentProfile).mockRejectedValueOnce(Error("disk full"));
+  fireEvent.click(screen.getByRole("button",{name:"保存设置"}));await screen.findByRole("alert");
+  expect((name as HTMLInputElement).value).toBe("我的动作");
+  fireEvent.click(screen.getByRole("button",{name:"保存设置"}));await screen.findByText("助手设置已保存");
+  expect(JSON.parse(vi.mocked(writeAgentProfile).mock.calls[1][0]).pet).toMatchObject({autoActions:false,actions:[{name:"我的动作"}]});
+  expect(screen.getByLabelText("关闭助手设置").querySelector("svg")?.getAttribute("width")).toBe("22");
+});
+it("discards a late file read after switching modules and revokes the displayed blob when unmounted",async()=>{
+  let finish!:(value:string)=>void;vi.mocked(invoke).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  const profile={...DEFAULT_AGENT_PROFILE,pet:{...newPetModule(),idle:asset}};
+  const view=render(<PetVisual profile={profile}/>);
+  view.rerender(<PetVisual profile={DEFAULT_AGENT_PROFILE}/>);
+  await act(async()=>{finish(btoa("abc"));});expect(URL.createObjectURL).not.toHaveBeenCalled();
+  view.rerender(<PetVisual profile={profile}/>);await waitFor(()=>expect(screen.getByRole("img").getAttribute("src")).toBe("blob:pet"));
+  view.unmount();expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:pet");
+});
+it("runs custom completion and menu operations on the floating pet without changing its position",async()=>{
+  const profile={...DEFAULT_AGENT_PROFILE,pet:{...newPetModule(),idle:asset,autoActions:false,actions:[{...action,trigger:"success" as const},{...action,id:"talk",name:"打开聊天",trigger:"menu" as const,operation:"chat" as const}]}};
+  const focus=vi.fn();const state={schedule:[],todo:[],txn:[],accounts:[],settings:{budget:0,reduceTransparency:false,taskFile:""}};
+  const view=render(<PetOverlay profile={profile} state={state} petEvent={null} onChatFocus={focus}/>);
+  const initial=view.container.firstElementChild?.getAttribute("style");
+  view.rerender(<PetOverlay profile={profile} state={state} petEvent={{type:"success",seq:1}} onChatFocus={focus}/>);
+  await screen.findByText("你好呀");const img=await screen.findByRole("img");
+  fireEvent.contextMenu(img,{clientX:300,clientY:300});fireEvent.click(screen.getByRole("button",{name:"动作 ▸"}));
+  fireEvent.click(screen.getByRole("button",{name:"打开聊天",exact:true}));expect(focus).toHaveBeenCalledOnce();
+  expect(view.container.firstElementChild?.getAttribute("style")).toBe(initial);
+});

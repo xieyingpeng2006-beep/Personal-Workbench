@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { readAgentProfile, writeAgentProfile } from "./db";
 import { providerName } from "./agentProviders";
 import type { AgentModel, AgentOptions } from "./agentModels";
+import { parsePetModule, type PetModule } from "./petModule";
 
-export interface AgentProfile { name: string; avatar: string; instructions: string; memoryEnabled: boolean }
+export interface AgentProfile { name: string; avatar: string; instructions: string; memoryEnabled: boolean; pet?: PetModule }
 export const DEFAULT_AGENT_PROFILE: AgentProfile = { name: "鲸鱼娘", avatar: "", instructions: "", memoryEnabled: true };
 export function parseAgentProfile(raw: string | null): AgentProfile {
   if (!raw) return { ...DEFAULT_AGENT_PROFILE };
@@ -14,6 +15,7 @@ export function parseAgentProfile(raw: string | null): AgentProfile {
     avatar: typeof p.avatar === "string" && p.avatar.length <= 1500000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(p.avatar) ? p.avatar : "",
     instructions: typeof p.instructions === "string" ? p.instructions.slice(0, 6000) : "",
     memoryEnabled: p.memoryEnabled !== false,
+    ...(p.pet === undefined ? {} : {pet:parsePetModule(p.pet)}),
   };
 }
 export async function saveAgentProfile(profile: AgentProfile): Promise<void> {

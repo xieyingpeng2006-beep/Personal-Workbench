@@ -2,13 +2,13 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEve
 import type { ThinkingEffort } from "../lib/agentModels";
 import type { useAgentModels } from "../hooks/useAgentModels";
 import { Icon } from "../lib/icons";
-import { AGENT_PROVIDERS, isAgentProvider } from "../lib/agentProviders";
+import { AGENT_PROVIDERS, isAgentProvider, providerName } from "../lib/agentProviders";
 import { validModelId, loadProviderOptions, knownModel, modelOptions, defaultModelOptions } from "../lib/agentModels";
 
 type PowerLevel = "default" | Exclude<ThinkingEffort, "none">;
 const effortName = (value: PowerLevel) => ({ default:"默认（low）", low:"low", high:"high", max:"Max" })[value];
 export function AgentModelPicker({ settings, disabled }: {
-  settings: Pick<ReturnType<typeof useAgentModels>, "options" | "models" | "choose" | "refresh" | "refreshing" | "error"> & Partial<Pick<ReturnType<typeof useAgentModels>, "addCustom" | "removeCustom">>; disabled: boolean; hasKey: boolean;
+  settings: Pick<ReturnType<typeof useAgentModels>, "options" | "models" | "choose" | "refresh" | "refreshing" | "error"> & Partial<Pick<ReturnType<typeof useAgentModels>, "addCustom" | "removeCustom" | "allModels">>; disabled: boolean; hasKey: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [present, setPresent] = useState(false);
@@ -33,6 +33,9 @@ export function AgentModelPicker({ settings, disabled }: {
   const external = provider !== "deepseek";
   const model = models.find(value => value.id === options.model);
   const name = model?.name ?? options.model;
+  const query = search.trim().toLowerCase();
+  const searchModels = (query && settings.allModels ? settings.allModels : models.map(m=>({...m,provider})))
+    .filter(m => `${m.name} ${m.id} ${providerName(m.provider)}`.toLowerCase().includes(query));
   const levels = (["default", "low", "high", "max"] as PowerLevel[]).filter(value => value === "default" || model?.effort.supported_levels.includes(value));
   const powerName = (value: PowerLevel) => value === "default" ? model?.effort.supported_levels.includes("low") ? "默认（low）" : "默认" : model?.effort.wire_levels?.[value] ? value === "max" ? `Max（${model.effort.wire_levels[value]}）` : model.effort.wire_levels[value] : effortName(value);
   const selected: PowerLevel = options.preset === "default" || options.effort === "none" ? "default" : options.effort;
@@ -80,7 +83,7 @@ export function AgentModelPicker({ settings, disabled }: {
     const syncSpeed = () => {
       for (const animation of effects.current?.getAnimations?.({ subtree: true }) ?? []) {
         if (["agent-meteor", "agent-aurora"].includes((animation as CSSAnimation).animationName)) {
-          animation.updatePlaybackRate(lightningActive ? effort === "max" ? 2.2 : 1.4 : 1);
+          animation.updatePlaybackRate(lightningActive ? { default: 1, low: 1.8, high: 2.4, max: 3.2 }[effort] : 1.4);
           if (document.hidden) animation.pause();
           else if (animation.playState === "paused") animation.play();
         }
@@ -107,15 +110,16 @@ export function AgentModelPicker({ settings, disabled }: {
           choose(loadProviderOptions(value));
           setCustomModel(""); setCustomName(""); setAdding(false); setSearch("");
         }}>{AGENT_PROVIDERS.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        <input className="input agent-model-search" aria-label="搜索模型" placeholder="搜索模型" value={search} onChange={e => setSearch(e.target.value)}/>
+        <input className="input agent-model-search" aria-label="搜索模型" placeholder="搜索所有服务商的模型" value={search} onChange={e => setSearch(e.target.value)}/>
         <div className="agent-model-list" role="group" aria-label="Agent 模型">
           {!model && <p className="agent-model-note">{options.model}（暂不可用）</p>}
-          {models.filter(value => `${value.name} ${value.id}`.toLowerCase().includes(search.trim().toLowerCase())).map(value => <div key={value.id} className="agent-model-entry">
-            <button aria-label={value.name} aria-pressed={value.id === options.model} title={`${value.id} · ${value.input_modalities.includes("image") ? "支持文字与图片输入" : "文字输入"}`} onClick={() => { choose(modelOptions(options,value)); showCard(); }}>
-              <span><span>{value.name}</span><small>{value.id}{value.custom ? " · 自定义" : ""}</small></span>{value.id === options.model && <Icon name="check" size={16}/>}
+          {searchModels.map(value => <div key={`${value.provider}:${value.id}`} className="agent-model-entry">
+            <button aria-label={value.name} aria-pressed={value.provider === provider && value.id === options.model} title={`${providerName(value.provider)} · ${value.id} · ${value.input_modalities.includes("image") ? "支持文字与图片输入" : "文字输入"}`} onClick={() => { choose(value.provider === provider ? modelOptions(options,value) : defaultModelOptions(value,value.provider)); setSearch(""); showCard(); }}>
+              <span><span>{value.name}</span><small>{query ? `${providerName(value.provider)} · ` : ""}{value.id}{value.custom ? " · 自定义" : ""}</small></span>{value.provider === provider && value.id === options.model && <Icon name="check" size={16}/>}
             </button>
-            {value.custom && <button className="icon-btn" aria-label={`删除自定义模型 ${value.name}`} onClick={()=>settings.removeCustom?.(value.id)}><Icon name="close" size={13}/></button>}
+            {value.custom && <button className="icon-btn" aria-label={`删除自定义模型 ${value.name}`} onClick={()=>settings.removeCustom?.(value.id,value.provider)}><Icon name="close" size={13}/></button>}
           </div>)}
+          {!searchModels.length && <p className="agent-model-note" role="status">没有匹配的模型</p>}
         </div>
         <button className="btn btn-sm btn-ghost agent-add-model" aria-expanded={adding} onClick={()=>setAdding(v=>!v)}>添加自定义模型</button>
         {adding && <form className="agent-custom-model" onSubmit={e => { e.preventDefault(); const id=customModel.trim(); if(!validModelId(id,provider)) return; if(settings.addCustom && !settings.addCustom(id,customName)) return; choose(modelOptions(options,knownModel(id,provider))); setCustomModel(""); setCustomName(""); setAdding(false); showCard(); }}>
