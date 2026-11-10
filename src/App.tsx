@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useTaskPlan } from "./hooks/useTaskPlan";
 import { useToday } from "./hooks/useToday";
 import { Icon } from "./lib/icons";
-import { fmtCn } from "./lib/types";
+import { TopbarClock } from "./components/ui/TopbarClock";
 
 import { VIEW_TITLES } from "./lib/constants";
 import { getLockConfig } from "./lib/lock";
@@ -95,8 +95,8 @@ export default function App() {
       <main className="main">
         <div className="topbar">
           <div className="topbar-identity chrome-surface">
-            <h1>{VIEW_TITLES[view]}</h1>
-            <time className="today-sub" dateTime={today} title={`今天 · ${fmtCn(today)}`}>{fmtCn(today)}</time>
+            <h1 title={VIEW_TITLES[view]}>{VIEW_TITLES[view]}</h1>
+            <TopbarClock />
           </div>
           <div className="topbar-actions chrome-surface" role="group" aria-label="快捷操作">
             <button className="icon-btn" onClick={() => openModal("todo")} title="快速添加待办"><Icon name="plus" size={20} /></button>

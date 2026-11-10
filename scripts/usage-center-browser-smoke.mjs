@@ -94,7 +94,7 @@ function quotaFixture() {
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 const report = [];
 try {
-  for (const [width, height] of [[1440, 900], [960, 640], [720, 510]]) for (const dark of [false, true]) {
+  for (const [width, height] of [[2048, 1152], [1440, 900], [960, 640], [720, 510]]) for (const dark of [false, true]) {
     const context = await browser.newContext({ viewport: { width, height } });
     await context.exposeBinding("queryUsage", (_, query, values) => {
       const bindings = Object.fromEntries(values.map((value, index) => ["$" + (index + 1), value]));
@@ -137,6 +137,10 @@ try {
     const tabs = center.getByRole("navigation", { name: "用量中心页面" });
     const titleBounds = await tabs.boundingBox();
     const headBounds = await center.locator(".uc-page-head").boundingBox();
+    const shellBounds = await center.boundingBox();
+    assert(headBounds.x - shellBounds.x < 48 && shellBounds.width - headBounds.width < 96, "Content should use the available width");
+    assert(Math.abs(titleBounds.x - headBounds.x) < 1 && Math.abs(titleBounds.width - headBounds.width) < 1);
+    const heading = center.locator(".uc-heading");
     const scroll = center.locator(".uc-scroll");
     const selectPage = async name => {
       await tabs.getByRole("button", { name, exact: true }).click();
@@ -144,6 +148,9 @@ try {
       assert(Math.abs(next.x - titleBounds.x) < 1 && Math.abs(next.y - titleBounds.y) < 1);
       const head = await center.locator(".uc-page-head").boundingBox();
       assert(Math.abs(head.x - headBounds.x) < 1 && Math.abs(head.y - headBounds.y) < 1);
+      assert(Math.abs(head.width - headBounds.width) < 1);
+      const headingBox = await heading.boundingBox();
+      assert(Math.abs(headingBox.x - head.x) < 1 && Math.abs(headingBox.width - head.width) < 1);
       assert.equal(await scroll.evaluate(el => el.scrollTop), 0, "Each tab starts at its content header");
       assert.equal(await page.evaluate(() => window.scrollY), 0, "The app shell must not jump");
     };
@@ -154,9 +161,28 @@ try {
     await page.screenshot({ path: prefix + "-local.png" });
     const overflow = await center.evaluate(el => ({ width: el.clientWidth, scroll: el.scrollWidth }));
     assert(overflow.scroll <= overflow.width + 1, JSON.stringify(overflow));
-    await center.getByRole("button", { name: "下一页", exact: true }).click();
-    await center.getByText("2 / 2", { exact: true }).waitFor();
-    assert.equal(await center.locator('[aria-label="调用明细表"] tbody tr').count(), 2);
+    const preview = center.locator('[aria-label="最近调用表"] tbody tr');
+    assert.equal(await preview.count(), 6);
+    const openDetails = center.getByRole("button", { name: "查看全部调用", exact: true });
+    await openDetails.click();
+    const details = page.getByRole("dialog", { name: "全部调用明细", exact: true });
+    const allRows = details.locator("tbody tr");
+    await details.getByText("第 1–25 条 · 共 27 条").waitFor();
+    assert.equal(await allRows.count(), 25);
+    const box = await details.boundingBox();
+    assert(Math.abs(box.x + box.width / 2 - width / 2) < 1 && Math.abs(box.y + box.height / 2 - height / 2) < 1);
+    assert.equal(await details.evaluate(el => el.matches(":modal")), true);
+    await page.keyboard.press("Control+Shift+M");
+    assert(await details.isVisible(), "Background page shortcuts should pause inside the dialog");
+    const pageBeforeClose = await scroll.evaluate(el => el.scrollTop);
+    await page.screenshot({ path: prefix + "-details.png" });
+    await details.getByRole("button", { name: "下一页", exact: true }).click();
+    await details.getByText("第 26–27 条 · 共 27 条").waitFor();
+    assert.equal(await allRows.count(), 2);
+    await page.keyboard.press("Escape");
+    await details.waitFor({ state: "hidden" });
+    assert(await openDetails.evaluate(el => el === document.activeElement));
+    assert.equal(await scroll.evaluate(el => el.scrollTop), pageBeforeClose);
     await page.evaluate(() => { window.quotaTest.delayUsage = true; });
     await center.getByLabel("服务商", { exact: true }).selectOption("kimi");
     await center.getByText("正在更新筛选结果…").waitFor();
@@ -169,6 +195,12 @@ try {
     await center.getByRole("button", { name: "导出模型汇总 CSV" }).click();
     const csv = await readFile(await (await download).path(), "utf8");
     assert.match(csv, /"月之暗面Kimi","kimi-k2","9","9108","2250","11358"/);
+    await openDetails.click();
+    await details.getByText("第 1–9 条 · 共 9 条").waitFor();
+    assert.equal(await allRows.filter({ hasText: "kimi-k2" }).count(), 9);
+    assert.match(await details.locator(".uc-entry-scope").textContent(), /月之暗面Kimi · kimi-k2/);
+    await details.getByRole("button", { name: "关闭调用明细" }).click();
+    await details.waitFor({ state: "hidden" });
     await center.getByRole("button", { name: "自定义", exact: true }).click();
     await center.getByLabel("起始日期").fill("2000-01-01");
     await center.getByRole("alert").getByText("请选择有效日期，最多 366 天").waitFor();
@@ -274,7 +306,7 @@ try {
     await page.getByRole("button", { name: "管理服务商凭据" }).click();
     await center.getByRole("heading", { name: "CLI 接入", exact: true }).waitFor();
     assert.deepEqual(errors, []);
-    report.push({ width, height, dark, rail: layout, overflow, pages: 8 });
+    report.push({ width, height, dark, rail: layout, overflow, pages: 9 });
     await context.close();
   }
 } finally {
@@ -282,4 +314,4 @@ try {
   db.close();
   await writeFile(output + "/report.json", JSON.stringify(report, null, 2));
 }
-console.log("Verified", report.length, "layout variants and", report.length * 8, "screenshots");
+console.log("Verified", report.length, "layout variants and", report.length * 9, "screenshots");

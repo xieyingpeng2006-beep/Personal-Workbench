@@ -5,12 +5,13 @@ import { exportUsageCsv } from "../../lib/export";
 import { Icon } from "../../lib/icons";
 import type { UsageDay } from "../../lib/agentUsage";
 import {
-  quotaError, totalTokens, usageBounds, usageDateTime, usageIdentity, usageNumber,
-  usageProviders, usageRange, USAGE_PAGE_SIZE, type UsageFilter,
+  quotaError, totalTokens, usageBounds, usageIdentity, usageNumber,
+  usageProviderLabel as providerLabel, usageRange, type UsageFilter,
 } from "../../lib/usageCenter";
 
+import { UsageEntriesDialog, UsageEntryTable } from "./UsageEntries";
+
 type Report = Awaited<ReturnType<typeof getUsageCenterReport>>;
-const providerLabel = (id: string) => usageProviders[id as keyof typeof usageProviders] ?? id;
 const rangeChoices = [7, 30, 90];
 
 function DailyTrend({ days }: { days: UsageDay[] }) {
@@ -45,19 +46,17 @@ function DailyTrend({ days }: { days: UsageDay[] }) {
 export function UsageLedger({ initializing }: { initializing: boolean }) {
   const [filter, setFilter] = useState<UsageFilter>(() => ({ ...usageRange(30), provider: "", model: "" }));
   const [period, setPeriod] = useState(30);
-  const [page, setPage] = useState(0);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [version, setVersion] = useState(0);
-  const [result, setResult] = useState<{ key: string; page: number; value: Report }>();
+  const [result, setResult] = useState<{ key: string; value: Report }>();
   const [failure, setFailure] = useState<{ key: string; message: string }>();
   const [catalog, setCatalog] = useState<string[]>([]);
   const requestKey = JSON.stringify(filter);
   const report = result?.value;
   const changingFilter = result != null && result.key !== requestKey;
-  const paging = report != null && result?.page !== page;
   const error = failure?.key === requestKey ? failure.message : "";
   const setQuery = (patch: Partial<UsageFilter>) => {
     setFailure(undefined);
-    setPage(0);
     setFilter(previous => ({ ...previous, ...patch }));
   };
 
@@ -75,18 +74,14 @@ export function UsageLedger({ initializing }: { initializing: boolean }) {
   useEffect(() => {
     if (initializing) return;
     let active = true;
-    void getUsageCenterReport(filter, page).then(value => {
+    void getUsageCenterReport(filter).then(value => {
       if (!active) return;
-      if (page > 0 && page * USAGE_PAGE_SIZE >= value.totals.calls) {
-        setPage(Math.max(0, Math.ceil(value.totals.calls / USAGE_PAGE_SIZE) - 1));
-        return;
-      }
-      setResult({ key: requestKey, page, value });
+      setResult({ key: requestKey, value });
       setCatalog(value.catalog);
       setFailure(undefined);
     }).catch(e => { if (active) setFailure({ key: requestKey, message: quotaError(e) }); });
     return () => { active = false; };
-  }, [filter, page, requestKey, version, initializing]);
+  }, [filter, requestKey, version, initializing]);
 
   let rangeError = "";
   try { usageBounds(filter); } catch (e) { rangeError = quotaError(e); }
@@ -99,7 +94,6 @@ export function UsageLedger({ initializing }: { initializing: boolean }) {
     ]);
   };
   const models = catalog.filter(model => !filter.provider || usageIdentity(model).provider === filter.provider);
-  const pageCount = Math.ceil((report?.totals.calls ?? 0) / USAGE_PAGE_SIZE);
   return <>
     <section className="uc-panel uc-filter" aria-label="用量筛选">
       <div className="uc-row">
@@ -140,30 +134,27 @@ export function UsageLedger({ initializing }: { initializing: boolean }) {
           ["输出 Token", report.totals.token_out, "arrow-l"], ["已记录调用", report.totals.calls, "chat"],
         ].map(([label, value, icon]) => <div className="uc-panel uc-metric" key={label}><span><Icon name={String(icon)} size={16} />{label}</span><strong>{usageNumber(Number(value))}</strong></div>)}
       </div>
-      <DailyTrend key={report.days[0].day + report.days[report.days.length - 1].day} days={report.days} />
-      <section className="uc-panel">
-        <h2>模型用量</h2>
-        {report.models.length ? <div className="uc-table-scroll" tabIndex={0} aria-label="模型用量表">
-          <table className="uc-table"><thead><tr><th>服务商 / 模型</th><th>调用次数</th><th>输入</th><th>输出</th><th>总 Token</th></tr></thead>
-            <tbody>{report.models.map(row => <tr key={row.model}><td><small>{providerLabel(row.provider)}</small>{usageIdentity(row.model).name}</td>
-              <td>{usageNumber(row.calls)}</td><td>{usageNumber(row.token_in)}</td><td>{usageNumber(row.token_out)}</td><td>{usageNumber(totalTokens(row))}</td></tr>)}</tbody></table>
-        </div> : <p className="uc-empty">此范围内还没有 Token 记录。</p>}
-      </section>
-      {report.entries.length > 0 && <section className="uc-panel">
-        <div className="uc-row"><h2>调用明细</h2><span className="uc-muted">共 {usageNumber(report.totals.calls)} 条</span></div>
-        <div className="uc-table-scroll" tabIndex={0} aria-label="调用明细表" aria-busy={paging}>
-          <table className="uc-table"><thead><tr><th>时间 / 模型</th><th>思考档位</th><th>输入</th><th>输出</th><th>耗时</th></tr></thead>
-            <tbody>{report.entries.map(row => <tr key={row.id}>
-              <td><small>{usageDateTime(row.created_at)}</small>{providerLabel(usageIdentity(row.model).provider)} · {usageIdentity(row.model).name}</td>
-              <td>{row.profile === "none" ? "默认" : row.profile || "—"}</td><td>{usageNumber(row.token_in)}</td><td>{usageNumber(row.token_out)}</td><td>{usageNumber(row.latency_ms)} ms</td>
-            </tr>)}</tbody></table>
+      <div className="uc-ledger-overview">
+        <DailyTrend key={report.days[0].day + report.days[report.days.length - 1].day} days={report.days} />
+        <section className="uc-panel">
+          <h2>模型用量</h2>
+          {report.models.length ? <div className="uc-table-scroll" tabIndex={0} aria-label="模型用量表">
+            <table className="uc-table"><thead><tr><th>服务商 / 模型</th><th>调用次数</th><th>输入</th><th>输出</th><th>总 Token</th></tr></thead>
+              <tbody>{report.models.map(row => <tr key={row.model}><td><small>{providerLabel(row.provider)}</small>{usageIdentity(row.model).name}</td>
+                <td>{usageNumber(row.calls)}</td><td>{usageNumber(row.token_in)}</td><td>{usageNumber(row.token_out)}</td><td>{usageNumber(totalTokens(row))}</td></tr>)}</tbody></table>
+          </div> : <p className="uc-empty">此范围内还没有 Token 记录。</p>}
+        </section>
+      </div>
+      {report.entries.length > 0 && <section className="uc-panel uc-entry-preview">
+        <div className="uc-row uc-entry-preview-head">
+          <div><h2>最近调用</h2><p className="uc-muted">显示 {usageNumber(report.entries.length)} 条 · 共 {usageNumber(report.totals.calls)} 条</p></div>
+          {report.totals.calls > report.entries.length && <button className="btn btn-soft btn-sm" disabled={changingFilter || !!rangeError}
+            onClick={() => setDetailsOpen(true)}>查看全部调用</button>}
         </div>
-        {pageCount > 1 && <div className="uc-page">
-          <button className="btn btn-soft btn-sm" disabled={changingFilter || (paging && !error) || page === 0} onClick={() => setPage(page - 1)}>上一页</button>
-          <span>{paging && !error ? "读取中…" : `${(result?.page ?? page) + 1} / ${pageCount}`}</span>
-          <button className="btn btn-soft btn-sm" disabled={changingFilter || (paging && !error) || page + 1 >= pageCount} onClick={() => setPage(page + 1)}>下一页</button>
-        </div>}
+        <div className="uc-table-scroll" tabIndex={0} aria-label="最近调用表"><UsageEntryTable entries={report.entries} /></div>
       </section>}
+      {detailsOpen && !changingFilter && <UsageEntriesDialog filter={filter} total={report.totals.calls}
+        revision={version} onClose={() => setDetailsOpen(false)} />}
     </>}
   </>;
 }

@@ -147,7 +147,7 @@ export function UsageCenterView({ initialPage, initializing, showToast }: { init
         }} />}
       </>}
       {page === "history" && data && <>
-        <div className="uc-fields uc-panel"><label>历史服务商<select aria-label="历史服务商" value={selected} onChange={e => setSelected(e.target.value as ProviderId)}>
+        <div className="uc-fields uc-panel uc-history-tools"><label><span>历史服务商</span><select aria-label="历史服务商" value={selected} onChange={e => setSelected(e.target.value as ProviderId)}>
           {data.providers.map(item => <option value={item.provider} key={item.provider}>{usageProviders[item.provider]}</option>)}
         </select></label><span className="uc-muted">最近 31 天 · 本机采样</span></div>
         {historyError && <div className="uc-message" role="alert">{historyError}
@@ -171,14 +171,16 @@ export function UsageCenterView({ initialPage, initializing, showToast }: { init
           changePage("providers");
           void run("quota_refresh", { provider }).catch(() => {});
         }} />
+        <div className="uc-credential-grid">
         <section className="uc-panel"><div className="uc-section-head"><h2>共用 API Key</h2><p>与 Chat / Work 共用本机加密凭据，修改后同步生效。</p></div>
           <AgentProviderSettings initialProvider={isAgentProvider(credentialTarget) ? credentialTarget : undefined} />
         </section>
-        {(["glm", "qwen"] as const).map(id => {
+        <div className="uc-extra-credentials">{(["glm", "qwen"] as const).map(id => {
           const entry = data?.providers.find(item => item.provider === id);
           return <ExtraCredential provider={id} key={id} busy={busy || !data} codingRegion={entry?.codingRegion}
             configured={!!entry?.[id === "glm" ? "codingConfigured" : "accountConfigured"]} run={run} />;
-        })}
+        })}</div>
+        </div>
       </>}
     </div>}
     </div>

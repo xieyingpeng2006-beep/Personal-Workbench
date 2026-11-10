@@ -39,6 +39,21 @@ try {
     assert(Math.abs(header.identity.y-header.actions.y)<1 && Math.abs(header.actions.y-header.controls.y)<1);
     assert(header.identity.x+header.identity.width<=header.actions.x);assert(header.actions.x+header.actions.width<header.controls.x);
     assert.equal(header.glass,wallpaper);if(wallpaper)assert(header.filter.includes('url('));
+    const clock = page.locator('.topbar-time');
+    const clockText = await clock.textContent();
+    const glassBefore = await page.locator('.topbar-identity').evaluate(el => el.style.getPropertyValue('--liquid-filter'));
+    assert.match(clockText, /^\d{2}:\d{2}:\d{2}$/);
+    assert.equal(await clock.evaluate(el => getComputedStyle(el).fontVariantNumeric), 'tabular-nums');
+    await page.waitForFunction(initial => document.querySelector('.topbar-time').textContent !== initial, clockText);
+    assert.deepEqual(await page.locator('.topbar-identity').boundingBox(), {
+      x:header.identity.x, y:header.identity.y, width:header.identity.width, height:header.identity.height,
+    });
+    assert.equal(await page.locator('.topbar-identity').evaluate(el => el.style.getPropertyValue('--liquid-filter')), glassBefore);
+    assert(await clock.evaluate(el => {
+      const time=el.getBoundingClientRect();
+      const date=document.querySelector('.today-sub').getBoundingClientRect();
+      return Math.abs((time.y + time.height/2) - (date.y + date.height/2)) < 1 && time.left >= date.right;
+    }));
     await shot('header');
     await page.getByRole('button',{name:'快速添加待办',exact:true}).click();
     const modal=page.getByRole('dialog',{name:'新建待办',exact:true});await modal.waitFor();await page.waitForTimeout(220);

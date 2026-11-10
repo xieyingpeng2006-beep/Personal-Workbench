@@ -11,6 +11,7 @@ export function useAppDialogs(state: AppState, setView: (view: ViewKey) => void)
   /* 快捷键：⌘/Ctrl+K 全局搜索；⌘/Ctrl+Shift+M 快速记账；? 快捷键面板；Esc 关闭 */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("dialog:modal"))) return;
       const k = e.key.toLowerCase();
       if ((e.metaKey || e.ctrlKey) && k === "k") {
         e.preventDefault();

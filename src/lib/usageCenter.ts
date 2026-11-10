@@ -4,6 +4,7 @@ import { addDays, todayStr } from "./types";
 import { emptyUsage, type UsageTotal, type UsageDay } from "./agentUsage";
 
 export const usageProviders = { ...providerAccountNames, codex: "Codex", grok: "Grok" };
+export const USAGE_PREVIEW_SIZE = 6;
 export const USAGE_PAGE_SIZE = 25;
 
 export function quotaUsedPercent(quota: Pick<QuotaWindow, "usedPercent" | "remainingPercent" | "used" | "limit">): number | undefined {
@@ -29,6 +30,8 @@ export interface UsageModel extends UsageTotal { model: string; provider: string
 export interface UsageEntry {
   id: string; model: string; profile: string; token_in: number; token_out: number; latency_ms: number; created_at: number;
 }
+
+export const usageProviderLabel = (id: string) => usageProviders[id as keyof typeof usageProviders] ?? id;
 
 export const totalTokens = (row: UsageTotal) => row.token_in + row.token_out;
 export const usageNumber = (value: number | null | undefined) => value == null ? "—" : value.toLocaleString("zh-CN", { maximumFractionDigits: 2 });

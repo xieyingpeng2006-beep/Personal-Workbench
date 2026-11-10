@@ -126,13 +126,16 @@ export function ProviderDetail({ item, data, busy, run, onManage }: {
   const auto = data.monitors[provider] ?? false;
   const next = data.nextRefresh[provider];
   return <section className="uc-panel uc-provider-detail">
-    <div className="uc-row">
+    <div className="uc-row uc-provider-heading">
       <div><h2>{usageProviders[provider]} 额度详情</h2>
         <div className="uc-muted">{sources[snap.source]} · 最近采样 {usageDateTime(snap.lastUpdated)}{snap.plan?.name ? ` · ${snap.plan.name}` : ""}</div>
       </div>
-      <button className="btn btn-soft btn-sm" disabled={busy} onClick={() => void run("quota_refresh", { provider }).catch(() => {})}>
+      <div className="uc-actions">
+        {item.kind === "cli" && <button className="btn btn-soft btn-sm" onClick={onManage}>管理 CLI 登录</button>}
+        <button className="btn btn-soft btn-sm" disabled={busy} onClick={() => void run("quota_refresh", { provider }).catch(() => {})}>
         <Icon name="refresh" size={16} />{busy ? "处理中…" : "刷新此服务商"}
-      </button>
+        </button>
+      </div>
     </div>
     <div className="uc-monitor">
       <label><input type="checkbox" checked={auto} disabled={busy} onChange={e => void run("quota_monitor", { provider, enabled: e.target.checked }).catch(() => {})} />自动监测</label>
@@ -140,7 +143,6 @@ export function ProviderDetail({ item, data, busy, run, onManage }: {
     </div>
     {snap.debugNote && !snap.error && <p className="uc-muted">{snap.debugNote}</p>}
     {snap.error && <p className="uc-message" role="status">{snap.error.message}</p>}
-    {item.kind === "cli" && <button className="btn btn-soft btn-sm" onClick={onManage}>管理 CLI 登录</button>}
     <QuotaGroups item={item} onManage={onManage} />
   </section>;
 }

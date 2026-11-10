@@ -1,10 +1,12 @@
-/* One 36px row for page identity, date and quick actions. */
+/* One 36px row for page identity, local time and quick actions. */
 .app-shell .main { padding-top:12px; gap:12px; }
 .app-shell .topbar { height:36px; min-height:36px; flex:none; flex-wrap:nowrap; gap:12px; padding-block:0; }
 .app-shell .topbar-identity,
-.app-shell:has(>.custom-background-app) .topbar>.topbar-identity { display:flex; align-items:center; gap:12px; min-width:0; padding:0 12px; height:36px; border:1px solid var(--line-soft); border-radius:12px; background:var(--color-surface); }
-.topbar .topbar-identity h1 { flex:none; margin:0; font-size:18px; font-weight:750; line-height:1.25; letter-spacing:.2px; }
-.topbar-identity .today-sub { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; line-height:1.4; color:var(--text-2); }
+.app-shell:has(>.custom-background-app) .topbar>.topbar-identity { display:flex; align-items:center; gap:10px; min-width:0; max-width:calc(100% - 112px); padding:0 12px; height:36px; border:1px solid var(--line-soft); border-radius:12px; background:var(--color-surface); }
+.topbar .topbar-identity h1 { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:0; font-size:18px; font-weight:750; line-height:1.25; letter-spacing:.2px; }
+.topbar-clock { display:flex; align-items:center; gap:8px; min-width:0; color:var(--text-2); }
+.topbar-identity .topbar-time { flex:none; padding-inline-start:8px; border-inline-start:1px solid currentColor; font-size:11px; font-weight:650; font-variant-numeric:tabular-nums; line-height:1.4; white-space:nowrap; }
+.topbar-identity .today-sub { margin:0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; line-height:1.4; color:var(--text-2); }
 .topbar-actions { position:fixed; top:12px; right:24px; z-index:30; display:flex; align-items:center; gap:2px; flex:none; height:36px; padding:2px; border:1px solid var(--line-soft); border-radius:12px; background:var(--color-surface); }
 .desktop-window .topbar-actions { right:154px; }
 [data-theme] .topbar-actions :is(.icon-btn,.agent-toggle) { display:inline-flex; align-items:center; justify-content:center; height:30px; min-height:0; padding:0 8px; border-radius:9px; background:transparent; color:var(--text); box-shadow:none; }
@@ -18,7 +20,14 @@ body:not(.reduce-transparency) .chrome-surface[data-liquid-glass] { color:#f5f8f
 body:not(.reduce-transparency) .chrome-surface[data-liquid-glass] :is(button,time) { color:inherit; text-shadow:inherit; }
 body:not(.reduce-transparency) .chrome-surface[data-liquid-glass] svg { filter:drop-shadow(0 1px 1px #07111c); }
 .chrome-surface button:focus-visible { outline-offset:-3px; }
-@media(max-width:1100px) { .topbar-identity { gap:8px; } .topbar-identity .today-sub { font-size:10px; } }
+@media(max-width:1100px) {
+  .app-shell .topbar-identity,.app-shell:has(>.custom-background-app) .topbar>.topbar-identity { gap:8px; }
+  .topbar-identity .today-sub { font-size:10px; }
+}
+@media(max-width:620px) {
+  .topbar-identity .topbar-time { border:0; padding:0; }
+  .topbar-clock .today-sub { display:none; }
+}
 
 /* Shared record editor, including the global quick-todo entry. */
 .record-modal-mask.show { align-items:center; padding:60px 20px; }
