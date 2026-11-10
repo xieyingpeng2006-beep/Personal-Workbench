@@ -3,13 +3,20 @@ use super::common::{
     unix_seconds_to_stamp, FetchOutcome,
 };
 use super::http::{HttpRequest, HttpResponse, HttpTransport};
+use crate::llm_providers::GlmRegion;
 use crate::quota::model::{
     MonetaryBalance, PlanInfo, ProviderError, ProviderId, ProviderStatus, QuotaWindow,
     SnapshotSource,
 };
 
+const ACCOUNT_PATH: &str = "/api/biz/account/query-customer-account-report";
+const PACKS_PATH: &str = "/api/biz/tokenAccounts/list/my";
+const QUOTA_PATH: &str = "/api/monitor/usage/quota/limit";
+#[cfg(test)]
 const ACCOUNT_URL: &str = "https://open.bigmodel.cn/api/biz/account/query-customer-account-report";
+#[cfg(test)]
 const PACKS_URL: &str = "https://open.bigmodel.cn/api/biz/tokenAccounts/list/my";
+#[cfg(test)]
 const QUOTA_URL: &str = "https://open.bigmodel.cn/api/monitor/usage/quota/limit";
 const PARSER: &str = "glm-quota-v3";
 
@@ -35,8 +42,8 @@ struct Collected {
 
 pub fn fetch(
     transport: &dyn HttpTransport,
-    standard_key: Option<&str>,
-    coding_key: Option<&str>,
+    standard_key: Option<(GlmRegion, &str)>,
+    coding_key: Option<(GlmRegion, &str)>,
 ) -> FetchOutcome {
     if standard_key.is_none() && coding_key.is_none() {
         return crate::quota::providers::common_not_configured(ProviderId::Glm);
@@ -51,8 +58,12 @@ pub fn fetch(
         schema: false,
         http_status: None,
     };
-    if let Some(key) = standard_key {
-        match get_json(transport, ACCOUNT_URL, key) {
+    if let Some((region, key)) = standard_key {
+        match get_json(
+            transport,
+            &format!("{}{ACCOUNT_PATH}", region.origin()),
+            key,
+        ) {
             Probe::Ready(body) => match parse_wallet(&body) {
                 Some(balance) => {
                     collected.balances.push(balance);
@@ -62,7 +73,7 @@ pub fn fetch(
             },
             other => absorb(&mut collected, other, "普通 API"),
         }
-        match get_json(transport, PACKS_URL, key) {
+        match get_json(transport, &format!("{}{PACKS_PATH}", region.origin()), key) {
             Probe::Ready(body) => match parse_token_packs(&body) {
                 Ok(windows) => {
                     if !windows.is_empty() {
@@ -82,8 +93,8 @@ pub fn fetch(
     } else {
         "普通 API 的 Coding Plan"
     };
-    if let Some(key) = quota_key {
-        match get_json(transport, QUOTA_URL, key) {
+    if let Some((region, key)) = quota_key {
+        match get_json(transport, &format!("{}{QUOTA_PATH}", region.origin()), key) {
             Probe::Ready(body) => match parse_quota(&body) {
                 Ok(parsed) => {
                     if parsed.plan.is_some() {
@@ -698,8 +709,7 @@ fn business_error(value: &serde_json::Value) -> Option<ProviderError> {
         .and_then(|item| item.as_str())
         .unwrap_or("GLM 额度接口返回错误");
     let lower = message.to_ascii_lowercase();
-    if code == Some(401)
-        || code == Some(403)
+    if matches!(code, Some(401 | 403 | 1001))
         || lower.contains("unauthorized")
         || lower.contains("invalid api")
     {
@@ -727,6 +737,38 @@ fn business_error(value: &serde_json::Value) -> Option<ProviderError> {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn quota_requests_use_each_key_only_with_its_region() {
+        struct Recorder(Mutex<Vec<(String, String)>>);
+        impl HttpTransport for Recorder {
+            fn get(&self, request: &HttpRequest) -> Result<HttpResponse, ProviderError> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((request.url.clone(), request.headers[0].1.clone()));
+                Ok(HttpResponse {
+                    status: 401,
+                    body: String::new(),
+                    retry_after_secs: None,
+                })
+            }
+        }
+        let recorder = Recorder(Mutex::new(Vec::new()));
+        fetch(
+            &recorder,
+            Some((GlmRegion::Global, "standard")),
+            Some((GlmRegion::Cn, "coding")),
+        );
+        assert_eq!(
+            recorder.0.into_inner().unwrap(),
+            vec![
+                (format!("https://api.z.ai{ACCOUNT_PATH}"), "standard".into()),
+                (format!("https://api.z.ai{PACKS_PATH}"), "standard".into()),
+                (QUOTA_URL.into(), "coding".into()),
+            ]
+        );
+    }
 
     struct Route {
         calls: Mutex<Vec<(String, String)>>,
@@ -1040,7 +1082,7 @@ mod tests {
     fn standard_key_keeps_wallet_when_coding_plan_is_absent() {
         let standard = "glm-standard-test-key";
         let transport = route();
-        let outcome = fetch(&transport, Some(standard), None);
+        let outcome = fetch(&transport, Some((GlmRegion::Cn, standard)), None);
         assert_eq!(outcome.snapshot.status, ProviderStatus::Ok);
         assert!(!outcome.schema_error);
         assert_eq!(
@@ -1084,7 +1126,11 @@ mod tests {
             200,
             include_str!("../fixtures/glm/coding_plan_v1.json").to_string(),
         ));
-        let outcome = fetch(&transport, Some(standard), Some(coding));
+        let outcome = fetch(
+            &transport,
+            Some((GlmRegion::Cn, standard)),
+            Some((GlmRegion::Cn, coding)),
+        );
         assert_eq!(outcome.snapshot.status, ProviderStatus::Ok);
         assert!(outcome.snapshot.monetary_balances.is_empty());
         assert!(outcome
@@ -1113,7 +1159,7 @@ mod tests {
         transport.account_status = 401;
         transport.packs_status = 401;
         transport.quota_status = 401;
-        let outcome = fetch(&transport, Some("bad-standard"), None);
+        let outcome = fetch(&transport, Some((GlmRegion::Cn, "bad-standard")), None);
         assert_eq!(outcome.snapshot.status, ProviderStatus::Unauthorized);
         assert!(!outcome.schema_error);
     }

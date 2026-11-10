@@ -3,10 +3,8 @@ import { BackgroundSettings } from "../Backgrounds";
 import { useRef, useState } from "react";
 import { AppState, RecordInput, todayStr } from "../../lib/types";
 import { Icon } from "../../lib/icons";
-import { AgentUsage } from "../AgentUsage";
 import { exportCsv, exportIcal, exportMarkdown, exportJsonLd } from "../../lib/export";
 import { importCsvBill, importIcs, importJsonLd } from "../../lib/import";
-import { AgentProviderSettings } from "../AgentProviderSettings";
 import { LockSettings } from "../LockScreen";
 import { clearAndReload } from "../../lib/dataActions";
 import { decodeBackup, encodeBackup } from "../../lib/backup";
@@ -35,7 +33,7 @@ async function handleImport(file: File, format: "csv" | "ics" | "jsonld", import
   }
 }
 
-export function SettingsView(props: { state: AppState; setBudget: (v: number) => void; toggleReduce: () => void; showToast: (m: string) => void; importRecords: ImportRecords; clearData: () => Promise<void>; restoreBackup: (state: AppState) => Promise<void>; repairLegacyData: (expected: AppState) => Promise<void>; darkMode: boolean; setDarkMode: (v: boolean) => void }) {
+export function SettingsView(props: { onManageCredentials: () => void; state: AppState; setBudget: (v: number) => void; toggleReduce: () => void; showToast: (m: string) => void; importRecords: ImportRecords; clearData: () => Promise<void>; restoreBackup: (state: AppState) => Promise<void>; repairLegacyData: (expected: AppState) => Promise<void>; darkMode: boolean; setDarkMode: (v: boolean) => void }) {
   const { state, setBudget, toggleReduce, showToast, importRecords, clearData, darkMode, setDarkMode } = props;
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -176,12 +174,11 @@ export function SettingsView(props: { state: AppState; setBudget: (v: number) =>
       </div>
       <div className="card">
         <div className="card-h"><h2><Icon name="chat" size={20} />AI 服务商</h2></div>
-        <AgentProviderSettings />
+        <div className="setting-row">
+          <div><div className="t">API Key 与 CLI 登录</div><div className="d">在用量中心统一配置服务商凭据。</div></div>
+          <button className="btn btn-soft btn-sm" onClick={props.onManageCredentials}>管理服务商凭据</button>
+        </div>
         <AgentMediaSettings />
-      </div>
-      <div className="card">
-        <div className="card-h"><h2><Icon name="wallet" size={20} />用量统计</h2></div>
-        <AgentUsage revision={0} defaultOpen />
       </div>
       <div className="card">
         <div className="card-h"><h2><Icon name="gear" size={20} />关于</h2></div>

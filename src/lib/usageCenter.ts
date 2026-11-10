@@ -1,8 +1,29 @@
+import type { QuotaWindow } from "./quotaTypes";
+import { providerAccountNames } from "./agentProviders";
 import { addDays, todayStr } from "./types";
 import { emptyUsage, type UsageTotal, type UsageDay } from "./agentUsage";
 
-export const usageProviders = { deepseek: "DeepSeek", kimi: "Kimi", glm: "GLM", qwen: "千问", codex: "Codex", grok: "Grok" };
+export const usageProviders = { ...providerAccountNames, codex: "Codex", grok: "Grok" };
 export const USAGE_PAGE_SIZE = 25;
+
+export function quotaUsedPercent(quota: Pick<QuotaWindow, "usedPercent" | "remainingPercent" | "used" | "limit">): number | undefined {
+  const reported = quota.usedPercent ?? (quota.remainingPercent == null ? undefined : 100 - quota.remainingPercent);
+  const used = reported ?? (quota.used != null && quota.limit != null && quota.limit > 0 ? quota.used / quota.limit * 100 : undefined);
+  return used != null && Number.isFinite(used) ? Math.min(100, Math.max(0, used)) : undefined;
+}
+
+export function quotaPeriod(quota: Pick<QuotaWindow, "windowMinutes" | "label" | "id">): string | undefined {
+  const minutes = quota.windowMinutes;
+  if (minutes === 300) return "5 小时";
+  if (minutes === 10080 || /每周|^weekly$/i.test(quota.label) || quota.id === "weekly") return "每周";
+  if (/每月|月度|^monthly$/i.test(quota.label) || quota.id === "monthly") return "每月";
+  if (minutes != null && Number.isFinite(minutes) && minutes > 0) {
+    if (minutes % 1440 === 0) return `${minutes / 1440} 天`;
+    if (minutes % 60 === 0) return `${minutes / 60} 小时`;
+    return `${minutes} 分钟`;
+  }
+  return undefined;
+}
 export interface UsageFilter { from: string; to: string; provider: string; model: string }
 export interface UsageModel extends UsageTotal { model: string; provider: string }
 export interface UsageEntry {

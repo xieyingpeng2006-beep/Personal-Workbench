@@ -9,3 +9,9 @@ export function isAgentProvider(value: unknown): value is AgentProvider {
   return AGENT_PROVIDERS.some(p => p.id === value);
 }
 export const providerName = (id: AgentProvider = "deepseek") => AGENT_PROVIDERS.find(p => p.id === id)!.name;
+export const providerAccountNames: Record<AgentProvider, string> = {
+  deepseek: "深度求索DeepSeek",
+  kimi: "月之暗面Kimi",
+  glm: "智谱GLM",
+  qwen: "千问Qwen",
+};

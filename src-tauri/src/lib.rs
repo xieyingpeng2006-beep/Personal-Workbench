@@ -76,6 +76,8 @@ pub fn run() {
                 return true;
             }
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            quota::cli::quota_cli_status,
+            quota::cli::quota_cli_login,
             quota::quota_overview,
             quota::quota_history,
             quota::quota_refresh,

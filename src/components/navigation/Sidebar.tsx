@@ -15,7 +15,7 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
   onManageApps: () => void; onOpenPlayer: () => void;
 }) {
   const { view, setView, catOpen, setCatOpen, navSection, setNavSection, auxiliaryOpen,
-    selectNavSection, setNavOpen, setCompactExpanded, compactNav, setAgentOpen } = navigation;
+    selectNavSection, setNavOpen, setCompactExpanded, compactNav, setAgentOpen, openUsage } = navigation;
   const { apps, launch } = applications;
   const closeAuxiliary = () => {
     setNavOpen(previous => ({ ...previous, [navSection]: false }));
@@ -35,7 +35,7 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
         <img src="/whale/avatar.png" alt="" /><span className="visually-hidden">Agent</span>
       </button>
       <button className="rail-entry" title="用量中心" aria-label="用量中心" aria-current={view === "usage" ? "page" : undefined}
-        onClick={() => { setNavSection("用量中心"); setView("usage"); }}>
+        onClick={() => { if (view !== "usage") openUsage(); }}>
         <Icon name="chart" size={23} /><span className="visually-hidden">用量中心</span>
       </button>
       <button className="rail-entry" title="设置" aria-label="设置" aria-current={view === "settings" ? "page" : undefined}

@@ -62,6 +62,8 @@ export default function App() {
   const { profile: agentProfile } = useAgentProfile(initializing);
 
   const navigation = useNavigation();
+  const { openUsage } = navigation;
+  const openUsageCredentials = useCallback(() => openUsage("settings"), [openUsage]);
   const { view, setView, calCursor, setCalCursor, calSelected, setCalSelected, todoFilter, setTodoFilter, txnCat, setTxnCat, qType, setQType, agentOpen, toggleAgent } = navigation;
   const applications = useApps(showToast);
   const dialogs = useAppDialogs(state, setView);
@@ -133,10 +135,10 @@ export default function App() {
           <AgentView initializing={initializing} runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} showPet />
         )}
 
-        {view === "usage" && <UsageCenterView initializing={initializing} showToast={showToast} />}
+        {view === "usage" && <UsageCenterView initialPage={navigation.usageStart} initializing={initializing} showToast={showToast} />}
 
         {view === "settings" && (
-          <SettingsView repairLegacyData={repairLegacyData} restoreBackup={restoreBackup} state={state} setBudget={setBudget} toggleReduce={toggleReduce} showToast={showToast} importRecords={importRecords} clearData={clearData} darkMode={darkMode} setDarkMode={setDarkMode} />
+          <SettingsView onManageCredentials={openUsageCredentials} repairLegacyData={repairLegacyData} restoreBackup={restoreBackup} state={state} setBudget={setBudget} toggleReduce={toggleReduce} showToast={showToast} importRecords={importRecords} clearData={clearData} darkMode={darkMode} setDarkMode={setDarkMode} />
         )}
       </main>
 

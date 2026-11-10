@@ -55,6 +55,7 @@ export interface ProviderOverview {
   kind: ProviderKind;
   credentialConfigured: boolean;
   codingConfigured?: boolean;
+  codingRegion?: "cn" | "global";
   accountConfigured?: boolean;
   snapshot: ProviderSnapshot;
   health: Health;

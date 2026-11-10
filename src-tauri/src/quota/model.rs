@@ -220,6 +220,8 @@ pub struct ProviderOverview {
     /// GLM only. Independent from the standard API key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coding_configured: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coding_region: Option<crate::llm_providers::GlmRegion>,
     /// Qwen only. Independent from the DashScope API key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_configured: Option<bool>,

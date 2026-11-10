@@ -5,6 +5,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
+use crate::llm_providers::GlmRegion;
 use crate::quota::error::AppError;
 #[cfg(test)]
 use crate::quota::model::CredentialStatus;
@@ -33,6 +34,8 @@ struct SecretFile {
 struct SecretEntry {
     blob: String,
     updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    region: Option<GlmRegion>,
 }
 
 impl Vault {
@@ -83,15 +86,26 @@ impl Vault {
         self.set_named(provider, None, secret)
     }
 
+    #[cfg(test)]
     pub fn set_named(
         &mut self,
         provider: ProviderId,
         slot: Option<&str>,
         secret: &str,
     ) -> Result<(), AppError> {
+        self.set_named_with_region(provider, slot, secret, None)
+    }
+
+    pub fn set_named_with_region(
+        &mut self,
+        provider: ProviderId,
+        slot: Option<&str>,
+        secret: &str,
+        region: Option<GlmRegion>,
+    ) -> Result<(), AppError> {
         let key = slot_key(provider, slot)?;
         let normalized = zeroize::Zeroizing::new(normalize_secret(&key, secret)?);
-        self.store_secret(&key, &normalized)
+        self.store_secret(&key, &normalized, region)
     }
 
     pub fn delete_named(
@@ -112,7 +126,20 @@ impl Vault {
         self.reveal_key(slot, "尚未配置这把 API Key")
     }
 
-    fn store_secret(&mut self, key: &str, secret: &str) -> Result<(), AppError> {
+    pub fn glm_coding_region(&self) -> GlmRegion {
+        self.file
+            .entries
+            .get(GLM_CODING_SLOT)
+            .and_then(|entry| entry.region)
+            .unwrap_or_default()
+    }
+
+    fn store_secret(
+        &mut self,
+        key: &str,
+        secret: &str,
+        region: Option<GlmRegion>,
+    ) -> Result<(), AppError> {
         let trimmed = secret.trim();
         if trimmed.is_empty() {
             return Err(AppError::new("EMPTY_SECRET", "API Key 不能为空"));
@@ -128,6 +155,7 @@ impl Vault {
             key.to_string(),
             SecretEntry {
                 blob: STANDARD.encode(protected),
+                region,
                 updated_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             },
         );

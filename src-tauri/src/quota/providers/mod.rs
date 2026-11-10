@@ -8,6 +8,7 @@ mod http;
 mod kimi;
 mod qwen;
 
+use crate::llm_providers::GlmRegion;
 use crate::quota::model::{ProviderId, ProviderSnapshot};
 
 pub use codex::SystemCodex;
@@ -24,7 +25,7 @@ pub fn fetch_api(
     match provider {
         ProviderId::Deepseek => deepseek::fetch(transport, api_key),
         ProviderId::Kimi => kimi::fetch(transport, api_key, region),
-        ProviderId::Glm => glm::fetch(transport, Some(api_key), None),
+        ProviderId::Glm => glm::fetch(transport, Some((GlmRegion::Cn, api_key)), None),
         ProviderId::Qwen => fetch_qwen(transport, Some(api_key), None),
         ProviderId::Codex | ProviderId::Grok => common::fail_outcome(
             provider,
@@ -55,8 +56,8 @@ pub fn fetch_grok(transport: &dyn HttpTransport) -> FetchOutcome {
 
 pub fn fetch_glm(
     transport: &dyn HttpTransport,
-    standard_key: Option<&str>,
-    coding_key: Option<&str>,
+    standard_key: Option<(GlmRegion, &str)>,
+    coding_key: Option<(GlmRegion, &str)>,
 ) -> FetchOutcome {
     glm::fetch(transport, standard_key, coding_key)
 }

@@ -2,20 +2,37 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Icon } from "../../lib/icons";
-import { quotaError, usageDateTime, usageNumber, usageProviders } from "../../lib/usageCenter";
+import { quotaError, quotaPeriod, quotaUsedPercent, usageDateTime, usageNumber, usageProviders } from "../../lib/usageCenter";
 import type { CenterData, HistoryReport, ProviderId } from "../../lib/quotaTypes";
+import { isAgentProvider } from "../../lib/agentProviders";
 import { AgentProviderSettings } from "../AgentProviderSettings";
 import { ExtraCredential, ProviderDetail, QuotaHistory, RuleEditor, type QuotaAction } from "./QuotaPanels";
+import { UsageCliAccess } from "./UsageCliAccess";
 import { UsageLedger } from "./UsageLedger";
 
 const pages = [
   ["local", "本地用量"], ["providers", "服务商额度"], ["history", "额度历史"], ["alerts", "提醒规则"], ["settings", "凭据管理"],
 ] as const;
+type UsagePage = (typeof pages)[number][0];
+const descriptions: Record<UsagePage, string> = {
+  local: "查看 Chat / Work 自定义 API 返回的 Token 用量。",
+  providers: "按服务商查询账户余额、套餐窗口和重置时间。",
+  history: "比较本机采集的余额变化和额度趋势。",
+  alerts: "设置可用余额与剩余额度的提醒阈值。",
+  settings: "管理 Chat / Work 共用密钥与本机 CLI 登录。",
+};
 const statusNames = { ok: "已更新", warning: "部分可用", error: "刷新失败", unauthorized: "授权失效", not_configured: "待配置" };
 
-export function UsageCenterView({ initializing, showToast }: { initializing: boolean; showToast: (message: string) => void }) {
-  const [page, setPage] = useState<(typeof pages)[number][0]>("local");
+export function UsageCenterView({ initialPage, initializing, showToast }: { initialPage: UsagePage; initializing: boolean; showToast: (message: string) => void }) {
+  const [page, setPage] = useState<UsagePage>(initialPage);
+  const scroll = useRef<HTMLDivElement>(null);
+  const changePage = (next: UsagePage) => {
+    if (next === page) return;
+    if (scroll.current) scroll.current.scrollTop = 0;
+    setPage(next);
+  };
   const [selected, setSelected] = useState<ProviderId>("deepseek");
+  const [credentialTarget, setCredentialTarget] = useState<ProviderId>();
   const [data, setData] = useState<CenterData>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,7 +84,8 @@ export function UsageCenterView({ initializing, showToast }: { initializing: boo
     } finally { action.current = false; setBusy(false); }
   };
   const provider = data?.providers.find(item => item.provider === selected);
-  const [history, setHistory] = useState<HistoryReport>();
+  const [histories, setHistories] = useState<Partial<Record<ProviderId, HistoryReport>>>();
+  const history = histories?.[selected];
   const [historyError, setHistoryError] = useState("");
   const [historyRetry, setHistoryRetry] = useState(0);
   const sampledAt = provider?.snapshot.lastUpdated;
@@ -76,45 +94,57 @@ export function UsageCenterView({ initializing, showToast }: { initializing: boo
     let active = true;
     setHistoryError("");
     void invoke<HistoryReport>("quota_history", { provider: selected }).then(report => {
-      if (active) setHistory(report);
+      if (active) setHistories(old => ({ ...old, [selected]: report }));
     }).catch(e => { if (active) setHistoryError(quotaError(e)); });
     return () => { active = false; };
   }, [page, selected, sampledAt, historyRetry]);
 
   return <section className="usage-center" aria-label="用量中心">
-    <header className="uc-heading">
+    <div className="uc-chrome"><header className="uc-heading">
       <span className="uc-heading-icon"><Icon name="chart" size={24} /></span>
       <div><h1>用量中心</h1><p>工作台 Token 账本与服务商额度管理</p></div>
     </header>
     <nav className="uc-tabs" aria-label="用量中心页面">
       {pages.map(([id, label]) => <button key={id} aria-current={page === id ? "page" : undefined}
-        onClick={() => setPage(id)}>{label}</button>)}
-    </nav>
+        onClick={() => { if (id === "settings" && page !== id) setCredentialTarget(undefined); changePage(id); }}>{label}</button>)}
+    </nav></div>
+    <div ref={scroll} className="uc-scroll" tabIndex={0} aria-label="用量中心内容">
+    <div className="uc-page-head"><h2>{pages.find(([id]) => page === id)?.[1]}</h2><p>{descriptions[page]}</p></div>
     <div hidden={remote} className="uc-body">
-      <p className="uc-intro">统计 Chat / Work 自定义 API 中已返回 Token 用量的调用。官网版和未返回用量的调用不计入。</p>
       <UsageLedger initializing={initializing} />
     </div>
     {remote && <div className="uc-body">
       {error && <div className="uc-message" role="alert">{error}<button className="btn btn-soft btn-sm" onClick={() => void reload()}>重试读取</button></div>}
-      {!data && !error && <p className="uc-empty" role="status">正在读取服务商额度…</p>}
+      {!data && !error && page !== "settings" && <div className="uc-panel uc-loading" role="status">正在读取服务商额度…</div>}
       {page === "providers" && data && <>
-        <p className="uc-intro">余额与套餐额度按服务商和币种分开显示。开启自动监测后，工作台运行期间会后台查询。</p>
         <div className="uc-provider-grid" role="group" aria-label="选择服务商">
           {data.providers.map(item => {
             const snapshot = item.snapshot;
-            const balances = snapshot.monetaryBalances;
-            const quota = snapshot.quotaWindows.find(q => q.remainingPercent != null);
+            const balances = snapshot.monetaryBalances.filter(balance => balance.kind !== "credits");
+            const credits = snapshot.monetaryBalances.filter(balance => balance.kind === "credits");
+            const quota = snapshot.quotaWindows
+              .filter(q => q.id !== "credits" && quotaUsedPercent(q) != null)
+              .sort((a, b) => quotaUsedPercent(b)! - quotaUsedPercent(a)!)[0];
+            const used = quota ? quotaUsedPercent(quota) : undefined;
+            const period = quota ? quotaPeriod(quota) : undefined;
+            const isCli = item.kind === "cli";
+            const summary = isCli ? (used != null ? `${period ?? "订阅"}已用 ${usageNumber(used)}%` : "订阅待查询") :
+              balances.length === 1 ? `${usageNumber(balances[0].available)} ${balances[0].currency}` :
+                balances.length > 1 ? `${balances.length} 项余额` : used != null ? `${period ? period + " · " : ""}已用 ${usageNumber(used)}%` : "—";
             return <button key={item.provider} className="uc-panel uc-provider-card" aria-pressed={selected === item.provider} onClick={() => setSelected(item.provider)}>
               <span className="uc-row"><strong>{usageProviders[item.provider]}</strong>
                 <span className={`uc-badge uc-${item.health}`}>{statusNames[snapshot.status]}</span></span>
-              <span className="uc-provider-value">{balances.length === 1 ? `${usageNumber(balances[0].available)} ${balances[0].kind === "credits" ? "点" : balances[0].currency}`
-                : balances.length > 1 ? `${balances.length} 项余额` : quota ? `剩余 ${usageNumber(quota.remainingPercent)}%` : "—"}</span>
+              <span className="uc-provider-value">{summary}</span>
+              {isCli && <span className="uc-muted">额外 Credits · {credits.length === 1 ? usageNumber(credits[0].available) : credits.length > 1 ? `${credits.length} 项余额` : "—"}</span>}
               <span className="uc-muted">{snapshot.source === "local_cache" && snapshot.lastUpdated ? "上次缓存" : item.kind === "cli" ? "本机 CLI" : "服务商接口"}
                 {data.monitors[item.provider] ? " · 自动监测" : ""}</span>
             </button>;
           })}
         </div>
-        {provider && <ProviderDetail item={provider} data={data} busy={busy} run={run} />}
+        {provider && <ProviderDetail item={provider} data={data} busy={busy} run={run} onManage={() => {
+          setCredentialTarget(provider.provider);
+          changePage("settings");
+        }} />}
       </>}
       {page === "history" && data && <>
         <div className="uc-fields uc-panel"><label>历史服务商<select aria-label="历史服务商" value={selected} onChange={e => setSelected(e.target.value as ProviderId)}>
@@ -124,25 +154,33 @@ export function UsageCenterView({ initializing, showToast }: { initializing: boo
         <button className="btn btn-soft btn-sm" onClick={() => setHistoryRetry(v => v + 1)}>重试历史</button>
       </div>}
       {history?.provider === selected ? <QuotaHistory report={history} /> :
-        !historyError && <p className="uc-empty" role="status">正在读取额度历史…</p>}
+        !historyError && <div className="uc-panel uc-loading" role="status">正在读取额度历史…</div>}
       </>}
       {page === "alerts" && data && <>
-        <section className="uc-panel"><h2>提醒规则</h2>
-          <p className="uc-muted">刷新取得有效数据后检查规则。余额阈值按返回的币种分别比较。</p>
-          {data.rules.map(rule => <RuleEditor key={`${rule.id}:${rule.threshold}:${rule.enabled}`} rule={rule} busy={busy} run={run} />)}
+        <section className="uc-panel"><div className="uc-section-head"><h2>阈值设置</h2>
+          <p>刷新取得有效数据后检查规则。余额阈值按返回的币种分别比较。</p></div>
+          {data.rules.map(rule => <RuleEditor key={rule.id} rule={rule} busy={busy} run={run} />)}
         </section>
         <section className="uc-panel"><h2>最近提醒</h2>{data.events.length ? <ul className="uc-events">
           {data.events.map(event => <li key={event.id}><span>{event.message}</span><time dateTime={event.createdAt}>{usageDateTime(event.createdAt)}</time></li>)}
         </ul> : <p className="uc-empty">暂无提醒。</p>}</section>
       </>}
       {page === "settings" && <>
-        <section className="uc-panel"><h2>共用 API Key</h2><p className="uc-muted">与 Chat / Work 共用本机加密凭据。此处保存或删除会同时应用到 Chat / Work。</p>
-          <AgentProviderSettings />
+        <UsageCliAccess onRefresh={provider => {
+          setSelected(provider);
+          changePage("providers");
+          void run("quota_refresh", { provider }).catch(() => {});
+        }} />
+        <section className="uc-panel"><div className="uc-section-head"><h2>共用 API Key</h2><p>与 Chat / Work 共用本机加密凭据，修改后同步生效。</p></div>
+          <AgentProviderSettings initialProvider={isAgentProvider(credentialTarget) ? credentialTarget : undefined} />
         </section>
-        {data && (["glm", "qwen"] as const).map(id => <ExtraCredential provider={id} key={id} busy={busy}
-          configured={!!data.providers.find(item => item.provider === id)?.[id === "glm" ? "codingConfigured" : "accountConfigured"]} run={run} />)}
-        <section className="uc-panel"><h2>Codex / Grok 本机登录</h2><p className="uc-muted">在各自 CLI 中登录，然后在「服务商额度」刷新。工作台只读查询当前登录对应的额度。</p></section>
+        {(["glm", "qwen"] as const).map(id => {
+          const entry = data?.providers.find(item => item.provider === id);
+          return <ExtraCredential provider={id} key={id} busy={busy || !data} codingRegion={entry?.codingRegion}
+            configured={!!entry?.[id === "glm" ? "codingConfigured" : "accountConfigured"]} run={run} />;
+        })}
       </>}
     </div>}
+    </div>
   </section>;
 }

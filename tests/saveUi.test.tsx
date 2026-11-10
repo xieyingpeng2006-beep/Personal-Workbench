@@ -39,7 +39,7 @@ it("closes the modal only after saving completes", async () => {
 it("does not announce import success when the batch fails", async () => {
   const toast = vi.fn();
   const importRecords = vi.fn().mockRejectedValue(new Error("locked"));
-  const { container } = render(<SettingsView state={state} setBudget={() => {}} toggleReduce={() => {}}
+  const { container } = render(<SettingsView onManageCredentials={vi.fn()} state={state} setBudget={() => {}} toggleReduce={() => {}}
     showToast={toast} importRecords={importRecords} clearData={vi.fn()} darkMode={false} setDarkMode={() => {}} />);
   const file = { text: async () => '日期,金额,类型\n2026-10-06,10,支出\n2026-10-06,20,收入' };
   fireEvent.change(container.querySelector("#csvImportFile")!, { target: { files: [file] } });

@@ -55,6 +55,7 @@ impl ReqwestTransport {
                             | "api.moonshot.cn"
                             | "api.moonshot.ai"
                             | "open.bigmodel.cn"
+                            | "api.z.ai"
                             | "business.aliyuncs.com"
                             | "chatgpt.com"
                             | "cli-chat-proxy.grok.com"

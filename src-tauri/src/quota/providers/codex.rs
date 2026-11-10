@@ -1,5 +1,5 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -59,12 +59,13 @@ pub struct SystemCodex;
 
 impl CodexProbe for SystemCodex {
     fn rate_limits(&self) -> Result<Value, ProbeError> {
-        let program = find_codex().ok_or(ProbeError::MissingCli)?;
+        let program =
+            super::super::cli::find_cli(ProviderId::Codex).ok_or(ProbeError::MissingCli)?;
         run_app_server(&program)
     }
 
     fn read_auth(&self) -> Result<CodexSecret, ProbeError> {
-        let path = auth_path().ok_or(ProbeError::SignedOut)?;
+        let path = super::super::cli::auth_path(ProviderId::Codex).ok_or(ProbeError::SignedOut)?;
         read_auth_file(&path)
     }
 }
@@ -461,9 +462,17 @@ fn minutes_of(node: &Value) -> Option<u64> {
 }
 
 fn push_credits(credits: &Value, parsed: &mut ParsedQuota) {
-    if let Some(balance) = credits.get("balance").and_then(number_of) {
+    if let Some(balance) = credits
+        .get("balance")
+        .and_then(number_of)
+        .filter(|balance| {
+            !parsed.balances.iter().any(|item| {
+                item.kind.as_deref() == Some("credits") && item.available == Some(*balance)
+            })
+        })
+    {
         parsed.balances.push(MonetaryBalance {
-            currency: "USD".to_string(),
+            currency: "Credits".to_string(),
             available: Some(balance),
             cash: None,
             granted: None,
@@ -510,31 +519,6 @@ pub fn read_auth_file(path: &Path) -> Result<CodexSecret, ProbeError> {
         .and_then(|item| item.as_str())
         .map(str::to_string);
     Ok(CodexSecret { token, account_id })
-}
-
-fn auth_path() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))?;
-    Some(home.join(".codex").join("auth.json"))
-}
-
-fn find_codex() -> Option<PathBuf> {
-    let paths = std::env::var_os("PATH")?;
-    let dirs: Vec<PathBuf> = std::env::split_paths(&paths).collect();
-    for dir in &dirs {
-        let exe = dir.join("codex.exe");
-        if exe.is_file() {
-            return Some(exe);
-        }
-    }
-    for dir in &dirs {
-        let plain = dir.join("codex");
-        if plain.is_file() {
-            return Some(plain);
-        }
-    }
-    None
 }
 
 fn run_app_server(program: &Path) -> Result<Value, ProbeError> {

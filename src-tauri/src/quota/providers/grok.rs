@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
 use zeroize::Zeroize;
@@ -40,7 +40,7 @@ pub struct SystemGrok;
 
 impl GrokProbe for SystemGrok {
     fn load_token(&self) -> Result<GrokSecret, ProbeError> {
-        let path = auth_path().ok_or(ProbeError::SignedOut)?;
+        let path = super::super::cli::auth_path(ProviderId::Grok).ok_or(ProbeError::SignedOut)?;
         read_token_file(&path)
     }
 }
@@ -181,10 +181,39 @@ pub fn parse_billing(body: &str) -> Result<ParsedBilling, ProviderError> {
         .get("data")
         .filter(|item| item.is_object())
         .unwrap_or(&value);
-    let mut parsed = parse_legacy(node)
+    let mut parsed = parse_usage(node)
+        .or_else(|| parse_legacy(node))
         .or_else(|| parse_monthly(node))
-        .or_else(|| parse_usage(node))
-        .ok_or_else(unknown)?;
+        .unwrap_or(ParsedBilling {
+            windows: Vec::new(),
+            balances: Vec::new(),
+            plan: None,
+        });
+    // A legacy credit-usage window does not identify an extra-credit wallet.
+    // Only a distinctly named extra balance is eligible for that display.
+    let extra = node
+        .get("extraUsageCredits")
+        .or_else(|| node.get("extra_usage_credits"));
+    if let Some(balance) = extra.and_then(|value| {
+        value
+            .get("balance")
+            .and_then(number_of)
+            .or_else(|| number_of(value))
+    }) {
+        if balance >= 0.0 {
+            parsed.balances.push(MonetaryBalance {
+                currency: "Credits".into(),
+                available: Some(balance),
+                cash: None,
+                granted: None,
+                voucher: None,
+                kind: Some("credits".into()),
+            });
+        }
+    }
+    if parsed.windows.is_empty() && parsed.balances.is_empty() {
+        return Err(unknown());
+    }
     if parsed.plan.is_none() {
         parsed.plan = membership_plan(node).or_else(|| membership_plan(&value));
     }
@@ -244,7 +273,13 @@ fn parse_legacy(node: &Value) -> Option<ParsedBilling> {
                 .and_then(|item| item.as_str())
                 .map(str::to_string),
         });
-    Some(percent_window("credits", "Credits", used, None, reset))
+    Some(percent_window(
+        "credits",
+        "CLI 返回的用量窗口",
+        used,
+        None,
+        reset,
+    ))
 }
 
 fn parse_monthly(node: &Value) -> Option<ParsedBilling> {
@@ -305,8 +340,17 @@ fn usage_window(node: &Value) -> Option<QuotaWindow> {
     let reset = node
         .get("resetsAt")
         .or_else(|| node.get("resetAt"))
-        .and_then(number_of)
-        .and_then(unix_seconds_to_stamp);
+        .or_else(|| node.get("reset_at"))
+        .and_then(|value| {
+            number_of(value)
+                .and_then(unix_seconds_to_stamp)
+                .or_else(|| {
+                    value
+                        .as_str()
+                        .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+                        .map(|time| time.to_rfc3339())
+                })
+        });
     let id = if minutes
         .map(|mins| (6 * 24 * 60..=8 * 24 * 60).contains(&mins))
         .unwrap_or(false)
@@ -377,18 +421,25 @@ pub fn read_token_file(path: &Path) -> Result<GrokSecret, ProbeError> {
     Ok(GrokSecret { token })
 }
 
-fn auth_path() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))?;
-    Some(home.join(".grok").join("auth.json"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
+
+    #[test]
+    fn explicit_extra_credits_do_not_replace_subscription_windows() {
+        let parsed = parse_billing(r#"{"windows":[{"usedPercent":42,"windowDurationMins":10080,"resetAt":"2026-11-12T00:00:00Z"}],"extraUsageCredits":{"balance":15},"creditUsagePercent":90}"#).unwrap();
+        assert_eq!(parsed.windows[0].id, "weekly");
+        assert_eq!(parsed.windows[0].remaining_percent, Some(58.0));
+        assert!(parsed.windows[0].reset_at.is_some());
+        assert_eq!(parsed.balances[0].kind.as_deref(), Some("credits"));
+        assert_eq!(parsed.balances[0].available, Some(15.0));
+        assert!(parse_billing(r#"{"creditUsagePercent":25}"#)
+            .unwrap()
+            .balances
+            .is_empty());
+    }
 
     struct Script {
         tokens: Mutex<Vec<String>>,

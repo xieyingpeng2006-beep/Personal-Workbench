@@ -45,8 +45,8 @@ it("isolates pending catalog responses when changing providers and retains manua
 
 it("keeps a failed key save in the password field and changes configured state only after durable success", async () => {
   render(<AgentProviderSettings/>);
-  fireEvent.click(screen.getByRole("button",{name:"Kimi",exact:true}));
-  const input = await screen.findByLabelText("Kimi API Key");
+  fireEvent.click(screen.getByRole("button",{name:"月之暗面Kimi",exact:true}));
+  const input = await screen.findByLabelText("月之暗面Kimi API Key");
   await waitFor(()=>expect((input as HTMLInputElement).disabled).toBe(false));
   fireEvent.change(input,{target:{value:"synthetic-test-key"}});
   vi.mocked(invoke).mockRejectedValueOnce(Error("disk full"));
@@ -70,14 +70,26 @@ it("does not show one provider's late status in another and saves Qwen workspace
     return false;
   });
   render(<AgentProviderSettings/>);
-  fireEvent.click(screen.getByRole("button",{name:"千问",exact:true}));
-  await waitFor(()=>expect((screen.getByLabelText("千问 API Key") as HTMLInputElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button",{name:"千问Qwen",exact:true}));
+  await waitFor(()=>expect((screen.getByLabelText("千问Qwen API Key") as HTMLInputElement).disabled).toBe(false));
   await act(async()=>{finish(true);});
   expect(screen.getByText("未配置")).toBeTruthy();
   expect(screen.queryByLabelText("千问工作空间 ID")).toBeNull();
   fireEvent.change(screen.getByLabelText("密钥地域"),{target:{value:"sg"}});
   fireEvent.change(screen.getByLabelText("千问工作空间 ID"),{target:{value:"ws-example"}});
-  fireEvent.change(screen.getByLabelText("千问 API Key"),{target:{value:"synthetic-qwen-key"}});
+  fireEvent.change(screen.getByLabelText("千问Qwen API Key"),{target:{value:"synthetic-qwen-key"}});
   await act(async()=>fireEvent.click(screen.getByRole("button",{name:"保存密钥"})));
   expect(invoke).toHaveBeenLastCalledWith("save_api_key",{provider:"qwen",region:"sg",workspace:"ws-example",key:"synthetic-qwen-key"});
+});
+
+it("saves a GLM international key with the selected region", async () => {
+  render(<AgentProviderSettings initialProvider="glm" />);
+  const input = await screen.findByLabelText("智谱GLM API Key");
+  await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false));
+  const region = screen.getByLabelText("密钥地域");
+  expect(Array.from((region as HTMLSelectElement).options, option => option.text)).toEqual(["中国", "国际"]);
+  fireEvent.change(region, { target: { value: "global" } });
+  fireEvent.change(input, { target: { value: "synthetic-zai-key" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "保存密钥" })));
+  expect(invoke).toHaveBeenLastCalledWith("save_api_key", { provider: "glm", key: "synthetic-zai-key", region: "global", workspace: "" });
 });

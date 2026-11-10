@@ -3,6 +3,12 @@ import { ViewKey, TxnKind, todayStr } from "../lib/types";
 
 export function useNavigation() {
   const [view, setView] = useState<ViewKey>("today");
+  const [usageStart, setUsageStart] = useState<"local" | "settings">("local");
+  const openUsage = useCallback((start: "local" | "settings" = "local") => {
+    setUsageStart(start);
+    setNavSection("用量中心");
+    setView("usage");
+  }, []);
   const [navOpen, setNavOpen] = useState<Record<string, boolean>>({});
   const [navSection, setNavSection] = useState("工作台");
   const [compactNav, setCompactNav] = useState(() => window.matchMedia?.("(max-width: 1000px)").matches ?? false);
@@ -42,5 +48,5 @@ export function useNavigation() {
     });
   }, []);
 
-  return { view, setView, navOpen, setNavOpen, navSection, setNavSection, auxiliaryOpen, selectNavSection, compactNav, setCompactExpanded, catOpen, setCatOpen, musicOpen, setMusicOpen, calCursor, setCalCursor, calSelected, setCalSelected, todoFilter, setTodoFilter, txnCat, setTxnCat, qType, setQType, agentOpen, setAgentOpen, toggleAgent };
+  return { view, setView, usageStart, openUsage, navOpen, setNavOpen, navSection, setNavSection, auxiliaryOpen, selectNavSection, compactNav, setCompactExpanded, catOpen, setCatOpen, musicOpen, setMusicOpen, calCursor, setCalCursor, calSelected, setCalSelected, todoFilter, setTodoFilter, txnCat, setTxnCat, qType, setQType, agentOpen, setAgentOpen, toggleAgent };
 }

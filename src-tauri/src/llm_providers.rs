@@ -26,7 +26,12 @@ pub fn endpoint(p: &str, region: &str, workspace: &str) -> Result<String, String
         ("deepseek", "cn") => "https://api.deepseek.com".into(),
         ("kimi", "cn") => "https://api.moonshot.cn/v1".into(),
         ("kimi", "global") => "https://api.moonshot.ai/v1".into(),
-        ("glm", "cn") => "https://open.bigmodel.cn/api/paas/v4".into(),
+        ("glm", "cn" | "global") => {
+            format!(
+                "{}/api/paas/v4",
+                GlmRegion::from_endpoint_region(region).origin()
+            )
+        }
         ("qwen", "qianwen") if workspace.is_empty() => {
             "https://maas.qianwenaiapi.com/compatible-mode/v1".into()
         }
@@ -62,6 +67,39 @@ pub fn endpoint(p: &str, region: &str, workspace: &str) -> Result<String, String
         return Err("该服务商不使用工作空间 ID".into());
     }
     Ok(url)
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GlmRegion {
+    #[default]
+    Cn,
+    Global,
+}
+
+impl GlmRegion {
+    fn from_endpoint_region(region: &str) -> Self {
+        if region == "global" {
+            Self::Global
+        } else {
+            Self::Cn
+        }
+    }
+
+    pub fn origin(self) -> &'static str {
+        match self {
+            Self::Cn => "https://open.bigmodel.cn",
+            Self::Global => "https://api.z.ai",
+        }
+    }
+
+    pub fn from_endpoint(endpoint: &str) -> Self {
+        if endpoint.starts_with("https://api.z.ai/") {
+            Self::Global
+        } else {
+            Self::Cn
+        }
+    }
 }
 
 fn config(root: &Path, p: &str) -> Result<Option<Config>, String> {
@@ -235,6 +273,15 @@ mod tests {
             endpoint("kimi", "global", "").unwrap(),
             "https://api.moonshot.ai/v1"
         );
+        assert_eq!(
+            endpoint("glm", "global", "").unwrap(),
+            "https://api.z.ai/api/paas/v4"
+        );
+        assert_eq!(
+            endpoint("glm", "", "").unwrap(),
+            "https://open.bigmodel.cn/api/paas/v4"
+        );
+        assert!(endpoint("glm", "sg", "").is_err());
         assert!(validate_key("qwen", "sk-sp-test").is_err());
         assert!(validate_key("glm", "key\nheader").is_err());
     }

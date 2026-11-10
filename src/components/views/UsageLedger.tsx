@@ -51,7 +51,8 @@ export function UsageLedger({ initializing }: { initializing: boolean }) {
   const [failure, setFailure] = useState<{ key: string; message: string }>();
   const [catalog, setCatalog] = useState<string[]>([]);
   const requestKey = JSON.stringify(filter);
-  const report = result?.key === requestKey ? result.value : undefined;
+  const report = result?.value;
+  const changingFilter = result != null && result.key !== requestKey;
   const paging = report != null && result?.page !== page;
   const error = failure?.key === requestKey ? failure.message : "";
   const setQuery = (patch: Partial<UsageFilter>) => {
@@ -90,7 +91,7 @@ export function UsageLedger({ initializing }: { initializing: boolean }) {
   let rangeError = "";
   try { usageBounds(filter); } catch (e) { rangeError = quotaError(e); }
   const exportReport = () => {
-    if (!report) return;
+    if (!report || changingFilter || rangeError) return;
     exportUsageCsv(`Token用量_${filter.from}_${filter.to}.csv`, [
       ["开始日期", "结束日期", "服务商", "模型", "调用次数", "输入 Token", "输出 Token", "总 Token"],
       ...report.models.map(row => [filter.from, filter.to, providerLabel(row.provider), usageIdentity(row.model).name,
@@ -107,7 +108,7 @@ export function UsageLedger({ initializing }: { initializing: boolean }) {
             onClick={() => { setPeriod(days); setQuery({ ...usageRange(days), model: "" }); }}>近 {days} 天</button>)}
           <button className="uc-pill" aria-pressed={period === 0} onClick={() => setPeriod(0)}>自定义</button>
         </div>
-        <button className="btn btn-soft btn-sm" onClick={exportReport} disabled={!report?.models.length}>导出模型汇总 CSV</button>
+        <button className="btn btn-soft btn-sm" onClick={exportReport} disabled={changingFilter || !!rangeError || !report?.models.length}>导出模型汇总 CSV</button>
       </div>
       <div className="uc-fields">
         {period === 0 && <>
@@ -124,11 +125,14 @@ export function UsageLedger({ initializing }: { initializing: boolean }) {
         </select></label>
         {period !== 0 && <span className="uc-muted uc-date-summary">{filter.from} 至 {filter.to}</span>}
       </div>
+      <div className="uc-form-status uc-muted" role="status">
+        {changingFilter ? (rangeError || error ? "保留上次结果" : "正在更新筛选结果…") : "官网版和未返回用量的调用不计入。"}
+      </div>
     </section>
     {(rangeError || error) && <div className="uc-message" role="alert">{rangeError || error}
       {!rangeError && <button className="btn btn-soft btn-sm" onClick={() => { setFailure(undefined); setVersion(v => v + 1); }}>重试</button>}
     </div>}
-    {!report && !rangeError && !error && <p className="uc-empty" role="status">{initializing ? "正在准备本地数据库…" : "正在读取用量…"}</p>}
+    {!report && !rangeError && !error && <div className="uc-panel uc-loading" role="status">{initializing ? "正在准备本地数据库…" : "正在读取用量…"}</div>}
     {report && <>
       <div className="uc-metrics">
         {[
@@ -136,7 +140,7 @@ export function UsageLedger({ initializing }: { initializing: boolean }) {
           ["输出 Token", report.totals.token_out, "arrow-l"], ["已记录调用", report.totals.calls, "chat"],
         ].map(([label, value, icon]) => <div className="uc-panel uc-metric" key={label}><span><Icon name={String(icon)} size={16} />{label}</span><strong>{usageNumber(Number(value))}</strong></div>)}
       </div>
-      <DailyTrend key={filter.from + filter.to} days={report.days} />
+      <DailyTrend key={report.days[0].day + report.days[report.days.length - 1].day} days={report.days} />
       <section className="uc-panel">
         <h2>模型用量</h2>
         {report.models.length ? <div className="uc-table-scroll" tabIndex={0} aria-label="模型用量表">
@@ -155,9 +159,9 @@ export function UsageLedger({ initializing }: { initializing: boolean }) {
             </tr>)}</tbody></table>
         </div>
         {pageCount > 1 && <div className="uc-page">
-          <button className="btn btn-soft btn-sm" disabled={(paging && !error) || page === 0} onClick={() => setPage(page - 1)}>上一页</button>
+          <button className="btn btn-soft btn-sm" disabled={changingFilter || (paging && !error) || page === 0} onClick={() => setPage(page - 1)}>上一页</button>
           <span>{paging && !error ? "读取中…" : `${(result?.page ?? page) + 1} / ${pageCount}`}</span>
-          <button className="btn btn-soft btn-sm" disabled={(paging && !error) || page + 1 >= pageCount} onClick={() => setPage(page + 1)}>下一页</button>
+          <button className="btn btn-soft btn-sm" disabled={changingFilter || (paging && !error) || page + 1 >= pageCount} onClick={() => setPage(page + 1)}>下一页</button>
         </div>}
       </section>}
     </>}

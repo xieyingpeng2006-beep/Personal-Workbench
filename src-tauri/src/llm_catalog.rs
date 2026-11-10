@@ -65,9 +65,13 @@ fn documented_models(provider: &str, source: &str) -> Result<Vec<Value>, String>
         Ok(rows)
     }
 }
-async fn docs(provider: &str) -> Result<Vec<Value>, String> {
+async fn docs(provider: &str, glm_global: bool) -> Result<Vec<Value>, String> {
     let url = if provider == "glm" {
-        "https://docs.bigmodel.cn/cn/guide/start/model-overview.md"
+        if glm_global {
+            "https://docs.z.ai/guides/overview/overview.md"
+        } else {
+            "https://docs.bigmodel.cn/cn/guide/start/model-overview.md"
+        }
     } else {
         "https://platform.qianwenai.com/docs/api-reference/chat/openai-chat.md"
     };
@@ -96,7 +100,8 @@ fn qwen_page(data: &Value) -> Result<(Vec<Value>, usize), String> {
 }
 async fn fetch_models(app: &tauri::AppHandle, provider: &str) -> Result<Vec<Value>, String> {
     if provider == "glm" {
-        return docs(provider).await;
+        let config = crate::llm_providers::llm_provider_config(app.clone(), provider.into())?;
+        return docs(provider, config["region"] == "global").await;
     }
     let (base, key) = crate::llm_providers::connection(app, provider)?;
     let http = client()?;
@@ -118,7 +123,7 @@ async fn fetch_models(app: &tauri::AppHandle, provider: &str) -> Result<Vec<Valu
         return Err(format!("模型目录 HTTP {}", response.status().as_u16()));
     }
     if base.contains("qianwenaiapi.com") {
-        return docs(provider).await;
+        return docs(provider, false).await;
     }
     let url = format!(
         "{}/api/v1/models",

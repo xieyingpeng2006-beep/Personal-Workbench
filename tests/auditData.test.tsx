@@ -44,7 +44,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const blobText = (blob: Blob) => new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsText(blob); });
 async function backup() {
-  render(<SettingsView state={state} setBudget={vi.fn()} toggleReduce={vi.fn()} showToast={vi.fn()} importRecords={vi.fn()} clearData={vi.fn()} darkMode={false} setDarkMode={vi.fn()} />);
+  render(<SettingsView onManageCredentials={vi.fn()} state={state} setBudget={vi.fn()} toggleReduce={vi.fn()} showToast={vi.fn()} importRecords={vi.fn()} clearData={vi.fn()} darkMode={false} setDarkMode={vi.fn()} />);
   await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "导出" })[0]); });
   return blobText(exported);
 }

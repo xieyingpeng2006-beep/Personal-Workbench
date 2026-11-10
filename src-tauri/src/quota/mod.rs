@@ -1,8 +1,7 @@
 // Provider parsers and history calculations adapted from the user's AIQuotaCenter.
 // Workbench owns lifecycle, storage paths, shared API credentials and IPC.
 mod alerts;
-#[cfg(test)]
-mod cli;
+pub(crate) mod cli;
 mod database;
 mod error;
 mod health;
@@ -162,6 +161,7 @@ fn overview(
             && crate::llm_providers::configured(app, provider.as_str()).unwrap_or(false),
         coding_configured: (provider == ProviderId::Glm)
             .then(|| vault.is_configured_slot(security::GLM_CODING_SLOT)),
+        coding_region: (provider == ProviderId::Glm).then(|| vault.glm_coding_region()),
         account_configured: (provider == ProviderId::Qwen)
             .then(|| vault.is_configured_slot(security::QWEN_ACCOUNT_SLOT)),
         health: health::classify(&snapshot),
@@ -194,7 +194,17 @@ fn refresh(
         ProviderId::Grok => providers::fetch_grok(&transport),
         ProviderId::Glm => {
             let coding = extra_key(center, security::GLM_CODING_SLOT)?;
-            providers::fetch_glm(&transport, secret, coding.as_deref().map(|s| s.as_str()))
+            let coding_region = lock(&center.vault)?.glm_coding_region();
+            providers::fetch_glm(
+                &transport,
+                key.as_ref().map(|credential| {
+                    (
+                        crate::llm_providers::GlmRegion::from_endpoint(&credential.endpoint),
+                        credential.secret.as_str(),
+                    )
+                }),
+                coding.as_ref().map(|key| (coding_region, key.as_str())),
+            )
         }
         ProviderId::Qwen => {
             let account = extra_key(center, security::QWEN_ACCOUNT_SLOT)?;
@@ -427,6 +437,7 @@ pub async fn quota_credential(
     provider: String,
     slot: String,
     secret: Option<String>,
+    region: Option<crate::llm_providers::GlmRegion>,
 ) -> Result<(), AppError> {
     let provider = ProviderId::parse(&provider)?;
     if !matches!(
@@ -447,7 +458,9 @@ pub async fn quota_credential(
         let mut vault = lock(&c.vault)?;
         let mut next = vault.clone();
         if let Some(value) = secret {
-            next.set_named(provider, Some(&slot), &value)?
+            let region = (provider == ProviderId::Glm)
+                .then(|| region.unwrap_or_else(|| vault.glm_coding_region()));
+            next.set_named_with_region(provider, Some(&slot), &value, region)?
         } else {
             next.delete_named(provider, Some(&slot))?
         }
