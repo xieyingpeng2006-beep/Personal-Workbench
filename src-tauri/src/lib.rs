@@ -6,6 +6,7 @@ mod backgrounds;
 mod deepseek;
 mod llm_providers;
 mod llm_catalog;
+mod quota;
 mod files;
 mod launcher;
 mod library;
@@ -26,6 +27,7 @@ pub fn run() {
     library::asset::register(tauri::Builder::default())
         .manage(agent_workspace::Workspaces::default())
         .manage(agent_web::ChatWeb::default())
+        .manage(quota::QuotaRuntime::default())
         .manage(system_integration::SystemIntegration::default())
         .setup(|app| {
             // If tray creation fails, closing still exits instead of hiding an
@@ -38,6 +40,7 @@ pub fn run() {
             }
             system_integration::setup_shortcuts(app);
             music::account::store::start_maintenance(app.handle().clone());
+            quota::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -73,6 +76,12 @@ pub fn run() {
                 return true;
             }
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            quota::quota_overview,
+            quota::quota_history,
+            quota::quota_refresh,
+            quota::quota_monitor,
+            quota::quota_credential,
+            quota::quota_rule,
             app_icons::application_icon,
             agent_web::agent_web_show,
             agent_web::agent_web_hide,

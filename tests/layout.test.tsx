@@ -42,10 +42,10 @@ afterEach(async () => {
   Reflect.deleteProperty(document, "fullscreenElement"); Reflect.deleteProperty(document.documentElement, "requestFullscreen");
 });
 
-it("preserves all six primary entries in order and the workbench child order", () => {
+it("preserves all seven primary entries in order and the workbench child order", () => {
   render(<Navigation />);
   expect(mainNav().getAllByRole("button").map(button => button.getAttribute("aria-label")))
-    .toEqual(["工作台", "常用应用", "应用", "Agent", "设置", "音乐播放器"]);
+    .toEqual(["工作台", "常用应用", "应用", "Agent", "用量中心", "设置", "音乐播放器"]);
   expect(within(screen.getByRole("navigation", { name: "工作台子项" })).getAllByRole("button").map(button => button.textContent))
     .toEqual(["今日", "日程", "待办", "资金", "任务计划", "复盘"]);
 });
@@ -97,19 +97,23 @@ it("uses category fallbacks for edited built-ins and custom apps, including unkn
   expect(pinned.querySelector(".app-star [data-icon='star']")).toBeTruthy();
 });
 
-it("remembers each auxiliary expansion and directly routes Agent/settings/music", () => {
+it("remembers each auxiliary expansion and directly routes Agent/usage/settings/music", () => {
   render(<Navigation />); fireEvent.click(mainNav().getByRole("button", { name: "工作台" }));
   fireEvent.click(mainNav().getByRole("button", { name: "应用" })); fireEvent.click(mainNav().getByRole("button", { name: "工作台" }));
   expect(screen.queryByRole("region", { name: "工作台功能" })).toBeNull();
   fireEvent.click(mainNav().getByRole("button", { name: "工作台" })); expect(screen.getByText("待办")).toBeTruthy();
   fireEvent.click(mainNav().getByRole("button", { name: "Agent" })); expect(screen.getByTestId("view").textContent).toBe("agent");
+  const usage = mainNav().getByRole("button", { name: "用量中心" });
+  fireEvent.click(usage);
+  expect(screen.getByTestId("view").textContent).toBe("usage");
+  expect(usage.getAttribute("aria-current")).toBe("page");
   fireEvent.click(mainNav().getByRole("button", { name: "设置" })); expect(screen.getByTestId("view").textContent).toBe("settings");
   fireEvent.click(mainNav().getByRole("button", { name: "音乐播放器" })); expect(openPlayer).toHaveBeenCalledOnce();
 });
 
 it("auto-collapses the auxiliary on narrow resize while preserving all primary entries and explicit reopening", () => {
   render(<Navigation />); act(() => { compact = true; mediaListener?.(); });
-  expect(mainNav().getAllByRole("button")).toHaveLength(6); expect(screen.queryByText("待办")).toBeNull();
+  expect(mainNav().getAllByRole("button")).toHaveLength(7); expect(screen.queryByText("待办")).toBeNull();
   fireEvent.click(mainNav().getByRole("button", { name: "工作台" })); expect(screen.getByText("待办")).toBeTruthy();
   fireEvent.click(screen.getByText("待办")); expect(screen.queryByText("日程")).toBeNull();
   expect(screen.getByTestId("view").textContent).toBe("todo");

@@ -1,0 +1,19 @@
+{
+  "code": 200,
+  "success": true,
+  "data": {
+    "balance": 6.16242796,
+    "rechargeAmount": 10.0,
+    "giveAmount": 0.0,
+    "totalSpendAmount": 3.83757204,
+    "availableBalance": 6.16242796,
+    "frozenBalance": 0,
+    "creditBalance": null,
+    "availableCreditBalance": null,
+    "creditStatus": "NOT_OPEN",
+    "modelSpendAmountList": null,
+    "isKA": false,
+    "todaySpendAmount": null,
+    "customerId": "cust-do-not-store"
+  }
+}

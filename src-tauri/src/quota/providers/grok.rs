@@ -1,0 +1,508 @@
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+use zeroize::Zeroize;
+
+use super::common::{
+    duration_label, fail_outcome, from_transport_error, http_failure, number_of, ok_outcome,
+    unix_seconds_to_stamp, FetchOutcome,
+};
+use super::http::{HttpRequest, HttpTransport};
+use crate::quota::model::{
+    MonetaryBalance, PlanInfo, ProviderError, ProviderId, ProviderStatus, QuotaWindow,
+    SnapshotSource,
+};
+
+const URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
+const PARSER: &str = "grok-billing-v1";
+
+pub(super) struct GrokSecret {
+    token: String,
+}
+
+impl Drop for GrokSecret {
+    fn drop(&mut self) {
+        self.token.zeroize();
+    }
+}
+
+#[derive(Debug)]
+pub enum ProbeError {
+    SignedOut,
+    Failed(String),
+}
+
+pub trait GrokProbe: Send + Sync {
+    fn load_token(&self) -> Result<GrokSecret, ProbeError>;
+}
+
+pub struct SystemGrok;
+
+impl GrokProbe for SystemGrok {
+    fn load_token(&self) -> Result<GrokSecret, ProbeError> {
+        let path = auth_path().ok_or(ProbeError::SignedOut)?;
+        read_token_file(&path)
+    }
+}
+
+pub fn fetch(probe: &dyn GrokProbe, transport: &dyn HttpTransport) -> FetchOutcome {
+    let first = match probe.load_token() {
+        Ok(secret) => secret,
+        Err(ProbeError::SignedOut) => return signed_out(),
+        Err(ProbeError::Failed(message)) => {
+            return fail_outcome(
+                ProviderId::Grok,
+                SnapshotSource::CliAuth,
+                ProviderStatus::Error,
+                "CLI_FAILED",
+                message,
+                true,
+                None,
+                None,
+                false,
+                false,
+                None,
+            );
+        }
+    };
+    let first_response = request(transport, &first.token);
+    drop(first);
+    let response = match first_response {
+        Ok(response) if response.status != 401 => response,
+        Ok(_) => {
+            let second = match probe.load_token() {
+                Ok(secret) => secret,
+                Err(_) => return expired(),
+            };
+            let retry = request(transport, &second.token);
+            drop(second);
+            match retry {
+                Ok(response) if response.status == 401 => return expired(),
+                Ok(response) => response,
+                Err(error) => {
+                    return from_transport_error(ProviderId::Grok, SnapshotSource::CliAuth, error)
+                }
+            }
+        }
+        Err(error) => {
+            return from_transport_error(ProviderId::Grok, SnapshotSource::CliAuth, error)
+        }
+    };
+    if !(200..300).contains(&response.status) {
+        return http_failure(
+            ProviderId::Grok,
+            SnapshotSource::CliAuth,
+            response.status,
+            response.retry_after_secs,
+            &response.body,
+        );
+    }
+    match parse_billing(&response.body) {
+        Ok(parsed) => ok_outcome(
+            ProviderId::Grok,
+            SnapshotSource::CliAuth,
+            parsed.balances,
+            parsed.windows,
+            parsed.plan,
+            PARSER,
+        ),
+        Err(_) => fail_outcome(
+            ProviderId::Grok,
+            SnapshotSource::CliAuth,
+            ProviderStatus::Error,
+            "UNKNOWN_SCHEMA",
+            "Grok 额度响应无法识别，已暂停自动刷新",
+            false,
+            Some(response.status),
+            None,
+            true,
+            false,
+            Some(super::common::safe_note(&response.body)),
+        ),
+    }
+}
+
+fn request(
+    transport: &dyn HttpTransport,
+    token: &str,
+) -> Result<super::http::HttpResponse, ProviderError> {
+    transport.get(&HttpRequest {
+        url: URL.to_string(),
+        headers: vec![
+            ("Authorization".to_string(), format!("Bearer {token}")),
+            ("X-XAI-Token-Auth".to_string(), "xai-grok-cli".to_string()),
+            ("Accept".to_string(), "application/json".to_string()),
+        ],
+    })
+}
+
+fn signed_out() -> FetchOutcome {
+    fail_outcome(
+        ProviderId::Grok,
+        SnapshotSource::CliAuth,
+        ProviderStatus::NotConfigured,
+        "CLI_SIGNED_OUT",
+        "未检测到 Grok CLI 登录",
+        false,
+        None,
+        None,
+        false,
+        false,
+        None,
+    )
+}
+
+fn expired() -> FetchOutcome {
+    fail_outcome(
+        ProviderId::Grok,
+        SnapshotSource::CliAuth,
+        ProviderStatus::Unauthorized,
+        "AUTH_EXPIRED",
+        "Grok CLI 登录已失效，请重新完成 Grok 登录",
+        false,
+        Some(401),
+        None,
+        false,
+        false,
+        None,
+    )
+}
+
+#[derive(Debug)]
+pub(super) struct ParsedBilling {
+    windows: Vec<QuotaWindow>,
+    balances: Vec<MonetaryBalance>,
+    plan: Option<PlanInfo>,
+}
+
+pub fn parse_billing(body: &str) -> Result<ParsedBilling, ProviderError> {
+    let value: Value = serde_json::from_str(body).map_err(|_| unknown())?;
+    let node = value
+        .get("data")
+        .filter(|item| item.is_object())
+        .unwrap_or(&value);
+    let mut parsed = parse_legacy(node)
+        .or_else(|| parse_monthly(node))
+        .or_else(|| parse_usage(node))
+        .ok_or_else(unknown)?;
+    if parsed.plan.is_none() {
+        parsed.plan = membership_plan(node).or_else(|| membership_plan(&value));
+    }
+    Ok(parsed)
+}
+
+fn membership_plan(node: &Value) -> Option<PlanInfo> {
+    const KEYS: [&str; 6] = [
+        "planType",
+        "plan_type",
+        "subscription",
+        "tier",
+        "product",
+        "plan",
+    ];
+    for key in KEYS {
+        let Some(value) = node.get(key) else {
+            continue;
+        };
+        let Some(name) = plan_name(value) else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        return Some(PlanInfo {
+            name: Some(name.to_string()),
+            tier: Some(name.to_string()),
+        });
+    }
+    None
+}
+
+fn plan_name(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .or_else(|| value.get("name").and_then(|item| item.as_str()))
+        .or_else(|| value.get("tier").and_then(|item| item.as_str()))
+        .or_else(|| value.get("planType").and_then(|item| item.as_str()))
+}
+
+fn parse_legacy(node: &Value) -> Option<ParsedBilling> {
+    let used = node
+        .get("creditUsagePercent")
+        .or_else(|| node.get("credit_usage_percent"))
+        .and_then(number_of)?;
+    let reset = node
+        .get("resetAt")
+        .or_else(|| node.get("reset_at"))
+        .and_then(|item| match item {
+            Value::Number(_) => number_of(item).and_then(unix_seconds_to_stamp),
+            Value::String(text) => Some(text.clone()),
+            _ => node
+                .pointer("/currentPeriod/end")
+                .or_else(|| node.pointer("/current_period/end"))
+                .and_then(|item| item.as_str())
+                .map(str::to_string),
+        });
+    Some(percent_window("credits", "Credits", used, None, reset))
+}
+
+fn parse_monthly(node: &Value) -> Option<ParsedBilling> {
+    let limit = node
+        .get("monthlyLimit")
+        .or_else(|| node.get("monthly_limit"))
+        .and_then(number_of)?;
+    let used = node.get("used").and_then(number_of).unwrap_or(0.0);
+    if limit <= 0.0 {
+        return None;
+    }
+    let used_percent = (used / limit * 100.0).clamp(0.0, 100.0);
+    let reset = node
+        .get("billingPeriodEnd")
+        .or_else(|| node.get("billing_period_end"))
+        .and_then(|item| item.as_str())
+        .map(str::to_string);
+    let mut parsed = percent_window("credits", "每月额度", used_percent, None, reset);
+    if let Some(window) = parsed.windows.first_mut() {
+        window.used = Some(used);
+        window.limit = Some(limit);
+    }
+    Some(parsed)
+}
+
+fn parse_usage(node: &Value) -> Option<ParsedBilling> {
+    if let Some(windows) = node
+        .get("windows")
+        .or_else(|| node.get("usageWindows"))
+        .and_then(|item| item.as_array())
+    {
+        let parsed_windows: Vec<QuotaWindow> = windows.iter().filter_map(usage_window).collect();
+        if parsed_windows.is_empty() {
+            return None;
+        }
+        return Some(ParsedBilling {
+            windows: parsed_windows,
+            balances: Vec::new(),
+            plan: None,
+        });
+    }
+    usage_window(node).map(|window| ParsedBilling {
+        windows: vec![window],
+        balances: Vec::new(),
+        plan: None,
+    })
+}
+
+fn usage_window(node: &Value) -> Option<QuotaWindow> {
+    let used = node
+        .get("usedPercent")
+        .or_else(|| node.get("used_percent"))
+        .and_then(number_of)?;
+    let minutes = node
+        .get("windowDurationMins")
+        .or_else(|| node.get("window_duration_mins"))
+        .and_then(|item| item.as_u64());
+    let reset = node
+        .get("resetsAt")
+        .or_else(|| node.get("resetAt"))
+        .and_then(number_of)
+        .and_then(unix_seconds_to_stamp);
+    let id = if minutes
+        .map(|mins| (6 * 24 * 60..=8 * 24 * 60).contains(&mins))
+        .unwrap_or(false)
+    {
+        "weekly"
+    } else {
+        "usage"
+    };
+    let label = duration_label(minutes);
+    let mut parsed = percent_window(id, &label, used, minutes, reset);
+    parsed.windows.pop()
+}
+
+fn percent_window(
+    id: &str,
+    label: &str,
+    used_percent: f64,
+    minutes: Option<u64>,
+    reset_at: Option<String>,
+) -> ParsedBilling {
+    let used_percent = used_percent.clamp(0.0, 100.0);
+    ParsedBilling {
+        windows: vec![QuotaWindow {
+            id: id.to_string(),
+            label: label.to_string(),
+            used_percent: Some(used_percent),
+            remaining_percent: Some((100.0 - used_percent).clamp(0.0, 100.0)),
+            used: None,
+            limit: None,
+            window_minutes: minutes,
+            reset_at,
+            unit: None,
+        }],
+        balances: Vec::new(),
+        plan: None,
+    }
+}
+
+fn unknown() -> ProviderError {
+    ProviderError {
+        code: "UNKNOWN_SCHEMA".to_string(),
+        message: "Grok 额度响应无法识别".to_string(),
+        retryable: false,
+    }
+}
+
+pub fn read_token_file(path: &Path) -> Result<GrokSecret, ProbeError> {
+    let raw = std::fs::read_to_string(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            ProbeError::SignedOut
+        } else {
+            ProbeError::Failed("无法读取 Grok 登录文件".to_string())
+        }
+    })?;
+    let value: Value = serde_json::from_str(&raw).map_err(|_| ProbeError::SignedOut)?;
+    let token = value
+        .get("access_token")
+        .or_else(|| value.get("accessToken"))
+        .or_else(|| value.get("key"))
+        .or_else(|| value.get("token"))
+        .or_else(|| value.pointer("/tokens/access_token"))
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .to_string();
+    if token.is_empty() {
+        return Err(ProbeError::SignedOut);
+    }
+    Ok(GrokSecret { token })
+}
+
+fn auth_path() -> Option<PathBuf> {
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))?;
+    Some(home.join(".grok").join("auth.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    struct Script {
+        tokens: Mutex<Vec<String>>,
+        reads: AtomicUsize,
+        statuses: Mutex<Vec<u16>>,
+        body: String,
+        seen_header: Mutex<bool>,
+    }
+
+    impl GrokProbe for Script {
+        fn load_token(&self) -> Result<GrokSecret, ProbeError> {
+            let index = self.reads.fetch_add(1, Ordering::SeqCst);
+            let tokens = self.tokens.lock().expect("lock");
+            let token = tokens
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| tokens.last().cloned().unwrap_or_default());
+            if token.is_empty() {
+                return Err(ProbeError::SignedOut);
+            }
+            Ok(GrokSecret { token })
+        }
+    }
+
+    impl HttpTransport for Script {
+        fn get(
+            &self,
+            request: &HttpRequest,
+        ) -> Result<super::super::http::HttpResponse, ProviderError> {
+            let bearer = request.headers.iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("authorization") && value.starts_with("Bearer ")
+            });
+            let marker = request.headers.iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("x-xai-token-auth") && value == "xai-grok-cli"
+            });
+            *self.seen_header.lock().expect("lock") = bearer && marker;
+            let index = self.statuses.lock().expect("lock").len().saturating_sub(1);
+            let status = *self
+                .statuses
+                .lock()
+                .expect("lock")
+                .get(index)
+                .unwrap_or(&200);
+            let mut statuses = self.statuses.lock().expect("lock");
+            if !statuses.is_empty() {
+                statuses.remove(0);
+            }
+            Ok(super::super::http::HttpResponse {
+                status,
+                body: self.body.clone(),
+                retry_after_secs: None,
+            })
+        }
+    }
+
+    #[test]
+    fn parsers_cover_legacy_monthly_and_usage_windows() {
+        let legacy =
+            parse_billing(include_str!("../fixtures/grok/credits_legacy_v1.json")).expect("legacy");
+        assert_eq!(legacy.windows[0].id, "credits");
+        assert_eq!(legacy.windows[0].remaining_percent, Some(64.0));
+        let monthly = parse_billing(include_str!("../fixtures/grok/credits_monthly_v1.json"))
+            .expect("monthly");
+        assert_eq!(monthly.windows[0].limit, Some(150000.0));
+        assert!(monthly.windows[0].remaining_percent.unwrap() > 70.0);
+        let usage =
+            parse_billing(include_str!("../fixtures/grok/usage_window_v1.json")).expect("usage");
+        assert_eq!(usage.windows[0].id, "weekly");
+        let unknown = parse_billing(r#"{"surprise":true}"#).expect_err("unknown");
+        assert_eq!(unknown.code, "UNKNOWN_SCHEMA");
+    }
+
+    #[test]
+    fn auth_file_stays_untouched_and_401_retries_once() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("auth.json");
+        std::fs::write(&path, r#"{"key":"eyJtest.payload.signature"}"#).expect("write");
+        let before = std::fs::read(&path).expect("read");
+        let secret = read_token_file(&path).expect("token");
+        assert!(secret.token.starts_with("eyJ"));
+        drop(secret);
+        assert_eq!(before, std::fs::read(&path).expect("after"));
+        let script = Script {
+            tokens: Mutex::new(vec!["first-token".into(), "second-token".into()]),
+            reads: AtomicUsize::new(0),
+            statuses: Mutex::new(vec![401, 401]),
+            body: include_str!("../fixtures/grok/credits_legacy_v1.json").to_string(),
+            seen_header: Mutex::new(false),
+        };
+        let outcome = fetch(&script, &script);
+        assert_eq!(
+            outcome.snapshot.error.as_ref().expect("error").code,
+            "AUTH_EXPIRED"
+        );
+        assert_eq!(script.reads.load(Ordering::SeqCst), 2);
+        assert!(*script.seen_header.lock().expect("lock"));
+        let stored = serde_json::to_string(&outcome.snapshot).expect("json");
+        assert!(!stored.contains("first-token"));
+        assert!(!stored.contains("second-token"));
+    }
+    #[test]
+    fn billing_keeps_membership_tier() {
+        let parsed = parse_billing(
+            r#"{"creditUsagePercent":12,"resetAt":"2026-10-26T00:00:00Z","planType":"supergrok"}"#,
+        )
+        .expect("billing");
+        assert_eq!(
+            parsed
+                .plan
+                .as_ref()
+                .and_then(|plan| plan.name.clone())
+                .as_deref(),
+            Some("supergrok")
+        );
+        assert!(!parsed.windows.is_empty());
+    }
+}

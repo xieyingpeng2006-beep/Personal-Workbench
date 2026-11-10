@@ -1,0 +1,12 @@
+{
+  "success": true,
+  "data": {
+    "codingPlanQuotaInfo": {
+      "per5HourUsed": 120,
+      "per5HourLimit": 1200,
+      "perWeekUsed": 800,
+      "perWeekLimit": 9000,
+      "perBillMonthUsedPercent": 40
+    }
+  }
+}

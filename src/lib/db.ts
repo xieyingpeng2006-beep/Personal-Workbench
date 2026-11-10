@@ -1,3 +1,4 @@
+import { fillCenterDays, totalTokens, usageBounds, usageIdentity, USAGE_PAGE_SIZE, type UsageEntry, type UsageFilter } from "./usageCenter";
 import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
 import type { AgentSession, AgentSessionSummary } from "./agentConversation";
@@ -315,6 +316,52 @@ export async function getUsageDashboard(now = new Date()): Promise<UsageDashboar
     WHERE created_at >= $1 AND created_at < $2 GROUP BY day ORDER BY day`, [window.monthStart, window.end]);
   return { total, week: { calls: Number(r.week_calls ?? 0), token_in: Number(r.week_in ?? 0), token_out: Number(r.week_out ?? 0) },
     month: { calls: Number(r.month_calls ?? 0), token_in: Number(r.month_in ?? 0), token_out: Number(r.month_out ?? 0) }, days: fillUsageDays(days, window.today) };
+}
+
+/** Read the existing Rust ledger. No estimation or duplicate accounting. */
+export async function getUsageCenterReport(filter: UsageFilter, page: number) {
+  const database = requireDb();
+  const bounds = usageBounds(filter);
+  const range = "created_at >= $1 AND created_at < $2";
+  const provider = `CASE
+    WHEN model LIKE 'kimi/%' THEN 'kimi' WHEN model LIKE 'glm/%' THEN 'glm'
+    WHEN model LIKE 'qwen/%' THEN 'qwen' ELSE 'deepseek' END`;
+  const matching = `${range} AND ($3 = '' OR (${provider}) = $3) AND ($4 = '' OR model = $4)`;
+  const fields = "COUNT(*) AS calls, SUM(token_in) AS token_in, SUM(token_out) AS token_out";
+  const args = [...bounds, filter.provider, filter.model];
+  const [catalog, grouped, entries] = await Promise.all([
+    database.select<{ model: string }[]>(`SELECT DISTINCT model FROM llm_usage WHERE ${range} ORDER BY model`, bounds),
+    database.select<(UsageDay & { model: string })[]>(`SELECT model,
+      strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', 'localtime') AS day, ${fields}
+      FROM llm_usage WHERE ${matching} GROUP BY model, day`, args),
+    database.select<UsageEntry[]>(`SELECT id, model, profile, token_in, token_out, latency_ms, created_at
+      FROM llm_usage WHERE ${matching} ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6`,
+      [...args, USAGE_PAGE_SIZE, page * USAGE_PAGE_SIZE]),
+  ]);
+  const totals: UsageTotal = { calls: 0, token_in: 0, token_out: 0 };
+  const byDay = new Map<string, UsageDay>();
+  const byModel = new Map<string, UsageTotal & { model: string; provider: string }>();
+  const add = (target: UsageTotal, row: UsageTotal) => {
+    target.calls += row.calls;
+    target.token_in += row.token_in;
+    target.token_out += row.token_out;
+  };
+  for (const row of grouped) {
+    const day = byDay.get(row.day) ?? { day: row.day, calls: 0, token_in: 0, token_out: 0 };
+    const model = byModel.get(row.model) ?? { model: row.model, provider: usageIdentity(row.model).provider, calls: 0, token_in: 0, token_out: 0 };
+    add(day, row);
+    add(model, row);
+    add(totals, row);
+    byDay.set(row.day, day);
+    byModel.set(row.model, model);
+  }
+  return {
+    catalog: catalog.map(row => row.model),
+    totals,
+    models: [...byModel.values()].sort((a, b) => totalTokens(b) - totalTokens(a)),
+    days: fillCenterDays([...byDay.values()], filter.from, filter.to),
+    entries,
+  };
 }
 
 /* ---------- 语义记忆 ---------- */

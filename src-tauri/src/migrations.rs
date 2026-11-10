@@ -328,6 +328,10 @@ CREATE TABLE IF NOT EXISTS agent_session (
 CREATE INDEX IF NOT EXISTS idx_agent_session_updated ON agent_session(updated_at);
 "#;
 
+const MIGRATION_V20: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_llm_usage_time_id ON llm_usage(created_at DESC, id DESC);
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -438,6 +442,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             sql: MIGRATION_V19,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 20,
+            description: "index_llm_usage_by_time",
+            sql: MIGRATION_V20,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ]
 }
 
@@ -456,7 +466,23 @@ mod tests {
             assert_eq!(payload, "{\"history\":[1]}");
             let title: String = sqlx::query_scalar("SELECT title FROM todo_item WHERE id='old'").fetch_one(&pool).await.unwrap();
             assert_eq!(title, "原待办");
-            assert_eq!(migrations().last().unwrap().version, 19);
+            assert_eq!(migrations().iter().find(|item| item.version == 19).unwrap().description, "persist_agent_chat_work_sessions");
+        });
+    }
+
+    #[test]
+    fn usage_index_migration_preserves_historical_ledger() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            sqlx::query("INSERT INTO llm_usage (id, model, profile, token_in, token_out, latency_ms, ok, created_at) VALUES ('old-call', 'deepseek-flash', 'low', 700, 25, 150, 1, 1000)")
+                .execute(&pool).await.unwrap();
+            sqlx::raw_sql(MIGRATION_V20).execute(&pool).await.unwrap();
+            let row: (i64, i64) = sqlx::query_as("SELECT token_in, token_out FROM llm_usage WHERE id='old-call'")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(row, (700, 25));
+            let indexes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='idx_llm_usage_time_id'")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(indexes, 1);
         });
     }
 

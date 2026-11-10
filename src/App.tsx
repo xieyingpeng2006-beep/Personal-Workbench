@@ -35,6 +35,8 @@ import "./styles/personalization.css";
 import "./styles/alignment.css";
 import "./styles/musicPolish.css";
 import "./styles/agentLayout.css";
+import { UsageCenterView } from "./components/views/UsageCenterView";
+import "./styles/usageCenter.css";
 import "./styles/appHeader.css";
 
 // Dialog/search/toast/navigation state must not re-render unchanged page trees.
@@ -130,6 +132,8 @@ export default function App() {
         {view === "agent" && (
           <AgentView initializing={initializing} runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} showPet />
         )}
+
+        {view === "usage" && <UsageCenterView initializing={initializing} showToast={showToast} />}
 
         {view === "settings" && (
           <SettingsView repairLegacyData={repairLegacyData} restoreBackup={restoreBackup} state={state} setBudget={setBudget} toggleReduce={toggleReduce} showToast={showToast} importRecords={importRecords} clearData={clearData} darkMode={darkMode} setDarkMode={setDarkMode} />

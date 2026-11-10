@@ -12,6 +12,11 @@ function download(filename: string, content: string, mime: string): void {
 
 const escCsv = (v: string | number) => `"${String(v ?? "").replace(/"/g, '""')}"`;
 
+export function exportUsageCsv(filename: string, rows: (string | number)[][]) {
+  const safe = (value: string | number) => typeof value === "string" && /^[\s]*[=+@-]|^[\t\r\n]/.test(value) ? "'" + value : value;
+  download(filename, rows.map(row => row.map(value => escCsv(safe(value))).join(",")).join("\r\n"), "text/csv");
+}
+
 /* 记账 → CSV */
 export function exportCsv(txns: Txn[], filename: string): void {
   const rows: string[][] = [["类型", "金额", "分类", "账户", "日期", "备注"]];

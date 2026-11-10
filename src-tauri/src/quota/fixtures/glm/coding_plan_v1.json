@@ -1,0 +1,10 @@
+{
+  "data": {
+    "level": "max",
+    "limits": [
+      {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 100, "nextResetTime": 1787056863927},
+      {"type": "CREDIT_LIMIT", "unit": 6, "number": 1, "percentage": 20, "nextResetTime": 1787641095989},
+      {"type": "TIME_LIMIT", "percentage": 4.0, "currentValue": 12, "usage": 300, "nextResetTime": 1736000000000}
+    ]
+  }
+}

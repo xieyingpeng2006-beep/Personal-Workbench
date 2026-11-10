@@ -34,6 +34,10 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
         onClick={() => { setNavSection("Agent"); setView("agent"); setAgentOpen(false); }}>
         <img src="/whale/avatar.png" alt="" /><span className="visually-hidden">Agent</span>
       </button>
+      <button className="rail-entry" title="用量中心" aria-label="用量中心" aria-current={view === "usage" ? "page" : undefined}
+        onClick={() => { setNavSection("用量中心"); setView("usage"); }}>
+        <Icon name="chart" size={23} /><span className="visually-hidden">用量中心</span>
+      </button>
       <button className="rail-entry" title="设置" aria-label="设置" aria-current={view === "settings" ? "page" : undefined}
         onClick={() => { setNavSection("设置"); setView("settings"); }}>
         <Icon name="gear" size={23} /><span className="visually-hidden">设置</span>
