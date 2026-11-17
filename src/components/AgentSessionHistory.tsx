@@ -39,7 +39,7 @@ export function AgentSessionHistory({ current, sessions, disabled, refresh, sele
   return <div className="agent-history" ref={root} onBlur={e => { if (!busy && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) close(); }}>
     <button className="agent-history-trigger" ref={trigger} aria-label="历史会话" aria-expanded={open} disabled={disabled} title={current.title} onClick={() => {
       if (open) close(); else { setOpen(true); setQuery(""); void run(refresh); requestAnimationFrame(() => search.current?.focus()); }
-    }}><Icon name="chat" size={16}/><span>{current.title}</span><small>⌄</small></button>
+    }}><Icon name="chat" size={16}/><span>{current.title}</span><span className="agent-menu-chevron" aria-hidden="true"><Icon name="chevron-down" size={14}/></span></button>
     {open && <section className="agent-history-panel" role="dialog" aria-label={`${current.mode === "chat" ? "Chat" : "Work"} 会话记录`} aria-busy={busy}>
       <header><strong>{current.mode === "chat" ? "Chat" : "Work"} 会话</strong><button className="icon-btn" aria-label="关闭会话记录" disabled={busy} onClick={() => { close(); trigger.current?.focus(); }}><Icon name="close" size={16}/></button></header>
       <input ref={search} className="input" aria-label="搜索会话" placeholder="搜索会话" value={query} onChange={e => setQuery(e.target.value)}/>

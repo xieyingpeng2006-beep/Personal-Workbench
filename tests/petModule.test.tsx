@@ -45,6 +45,43 @@ it("discards a late file read after switching modules and revokes the displayed 
   view.rerender(<PetVisual profile={profile}/>);await waitFor(()=>expect(screen.getByRole("img").getAttribute("src")).toBe("blob:pet"));
   view.unmount();expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:pet");
 });
+it("holds the current frame until the new clip loads and recovers from clip errors without a static image", () => {
+  const ended = vi.fn();
+  const view = render(<PetVisual />);
+  const idle = view.container.querySelector("video")!;
+  fireEvent.loadedData(idle);
+  view.rerender(<PetVisual action="act_hum" loop={false} onEnded={ended} />);
+  const loading = view.container.querySelector("video[data-pet-pending]")!;
+  expect(loading.getAttribute("src")).toContain("/act_hum.webm");
+  expect(view.container.querySelector("video:not([data-pet-pending])")).toBe(idle);
+  fireEvent.ended(idle);
+  expect(ended).not.toHaveBeenCalled();
+  fireEvent.error(loading);
+  expect(ended).toHaveBeenCalledOnce();
+  expect(view.container.querySelectorAll("video")).toHaveLength(1);
+  expect(view.container.querySelector("video")).toBe(idle);
+  expect(view.container.querySelector("img")).toBeNull();
+
+  view.rerender(<PetVisual />);
+  view.rerender(<PetVisual action="act_hum" loop={false} onEnded={ended} />);
+  const retried = view.container.querySelector("video[data-pet-pending]")!;
+  fireEvent.loadedData(retried);
+  expect(view.container.querySelector("video")).toBe(retried);
+  expect(retried.hasAttribute("data-pet-pending")).toBe(false);
+  expect(view.container.querySelectorAll("video")).toHaveLength(1);
+});
+it("retries the initial idle clip once without replacing it with the legacy artwork", () => {
+  vi.useFakeTimers();
+  const view = render(<PetVisual />);
+  fireEvent.error(view.container.querySelector("video")!);
+  expect(view.container.querySelector("img")).toBeNull();
+  act(() => vi.advanceTimersByTime(750));
+  const retry = view.container.querySelector("video")!;
+  expect(retry.getAttribute("src")).toContain("/idle.webm");
+  fireEvent.error(retry);
+  act(() => vi.advanceTimersByTime(1500));
+  expect(view.container.querySelector("video,img")).toBeNull();
+});
 it("runs custom completion and menu operations on the floating pet without changing its position",async()=>{
   const profile={...DEFAULT_AGENT_PROFILE,pet:{...newPetModule(),idle:asset,autoActions:false,actions:[{...action,trigger:"success" as const},{...action,id:"talk",name:"打开聊天",trigger:"menu" as const,operation:"chat" as const}]}};
   const focus=vi.fn();const state={schedule:[],todo:[],txn:[],accounts:[],settings:{budget:0,reduceTransparency:false,taskFile:""}};

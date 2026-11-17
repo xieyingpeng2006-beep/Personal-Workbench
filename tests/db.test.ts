@@ -5,7 +5,7 @@ import { bulkWrite, clearAllDb, initDb, commitStateChange, deleteTodo } from "..
 import type { AppState } from "../src/lib/types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/plugin-sql", () => ({ default: { load: vi.fn() } }));
+vi.mock("@tauri-apps/plugin-sql", () => ({ default: { get: vi.fn() } }));
 
 const execute = vi.fn();
 const state: AppState = {
@@ -15,7 +15,7 @@ const state: AppState = {
 
 beforeEach(async () => {
   vi.resetAllMocks();
-  vi.mocked(Database.load).mockResolvedValue({ execute } as unknown as Database);
+  vi.mocked(Database.get).mockReturnValue({ execute, select: vi.fn().mockResolvedValue([{ ready: 1 }]) } as unknown as Database);
   await initDb();
 });
 

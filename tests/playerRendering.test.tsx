@@ -40,7 +40,7 @@ it("changing the current online song only redraws the old and new highlighted ro
   expect(add).toBeTruthy();
 });
 
-it("source tabs display only their own queue and clearing an inactive local queue keeps online playback", async () => {
+it("browsing another platform keeps the queue on the song currently playing", async () => {
   const { player } = await import("../src/lib/player");
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
   await player.setQueue([{ id: "online", source: "netease", name: "在线测试歌", artist: "", album: "", pic: "", durationMs: 120000 }], 0);
@@ -53,32 +53,29 @@ it("source tabs display only their own queue and clearing an inactive local queu
   expect(screen.getByText("在线 · 网易云 · 播放队列（1）")).toBeTruthy();
   expect(document.querySelector(".mp-list-body")?.textContent).not.toContain("本地测试歌");
   fireEvent.click(screen.getByText("本地曲库"));
-  expect(screen.getByText("本地 · 播放队列（1）")).toBeTruthy();
-  expect(document.querySelector(".mp-list-body")?.textContent).toContain("本地测试歌");
-  expect(document.querySelector(".mp-list-body")?.textContent).not.toContain("在线测试歌");
-  fireEvent.click(screen.getByLabelText("清空本地队列"));
-  expect(player.queueFor("local")).toHaveLength(0);
-  fireEvent.click(screen.getByText("网易云"));
   expect(screen.getByText("在线 · 网易云 · 播放队列（1）")).toBeTruthy();
+  expect(document.querySelector(".mp-list-body")?.textContent).toContain("在线测试歌");
+  expect(screen.queryByLabelText("清空本地队列")).toBeNull();
+  expect(player.queueFor("local")).toHaveLength(1);
   expect(player.audio).toBe(audio);
   expect(audio.currentTime).toBe(27);
   expect(audio.paused).toBe(false);
 });
 
-it("playing an item in the displayed local queue selects local media without deleting the online queue", async () => {
+it("switching playback to local updates the open queue without deleting the online queue", async () => {
   const { player } = await import("../src/lib/player");
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
   await player.setQueue([{ id: "online", source: "netease", name: "在线测试歌", artist: "", album: "", pic: "", durationMs: 0 }], 0);
   player.addToQueue({ id: "local", source: "local", name: "本地测试歌", artist: "", album: "", pic: "", durationMs: 0, localUrl: "blob:test" });
   render(<MusicPlayer open onClose={() => {}} />);
   await act(async () => {});
-  fireEvent.click(screen.getByTitle("列表")); fireEvent.click(screen.getByText("本地曲库"));
-  await act(async () => { fireEvent.click(screen.getByText("本地测试歌")); });
+  fireEvent.click(screen.getByTitle("列表"));
+  await act(async () => { await player.playAt(0, false, "local"); });
   expect(player.audio.src).toBe("blob:test");
   expect(player.queueFor("netease")).toHaveLength(1);
   expect(document.querySelector(".mp-list-item.on")?.textContent).toContain("本地测试歌");
   fireEvent.click(screen.getByText("网易云"));
-  expect(document.querySelector(".mp-list-item.on")).toBeNull();
+  expect(document.querySelector(".mp-list-item.on")?.textContent).toContain("本地测试歌");
   expect(player.audio.src).toBe("blob:test");
 });
 
@@ -103,7 +100,7 @@ it("time updates render progress without rerendering queue, controls or unchange
   expect([lyrics.mock.calls.length, queue.mock.calls.length, controls.mock.calls.length]).toEqual(counts);
   act(() => { player.audio.currentTime = 31; player.audio.dispatchEvent(new Event("timeupdate")); });
   expect(lyrics.mock.calls.length).toBeGreaterThan(counts[0]);
-  expect(screen.getByText("second").classList.contains("on")).toBe(true);
+  expect(screen.getByRole("button", { name: "second" }).getAttribute("aria-current")).toBe("true");
 });
 
 it("unmounting UI unsubscribes without stopping the singleton audio", async () => {

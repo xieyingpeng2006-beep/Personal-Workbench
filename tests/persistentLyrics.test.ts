@@ -29,6 +29,15 @@ it("filters empty interlude markers while preserving real ellipses, repeated tim
   expect(parseLrc("[00:00]开始\n[00:04]...\n[00:08] … … \n[00:10]\n[00:15][00:20.25]等你…\n[00:99]非法时间"))
     .toEqual([{time:0,text:"开始"},{time:15,text:"等你…"},{time:20.25,text:"等你…"}]);
 });
+it("applies a file-wide LRC offset and the song calibration to the displayed and seekable cues", () => {
+  const lyrics = "[00:02.10][00:01.05]<00:01.05>同一句\r\n[00:00.25]开头\r\n[OFFSET: +500]";
+  expect(parseLrc(lyrics, 100)).toEqual([
+    { time: 0, text: "开头" },
+    { time: .65, text: "同一句" },
+    { time: 1.7, text: "同一句" },
+  ]);
+  expect(parseLrc("[offset:-500]\n[00:01]下一句")).toEqual([{ time: 1.5, text: "下一句" }]);
+});
 it("manual binding is used after a fresh local lookup finds no lyrics", async () => {
   const {service,local,netease}=adapters();
   vi.mocked(invoke).mockResolvedValue({binding:{kind:"imported_lrc",lrc},cache:null,generation:0});

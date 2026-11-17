@@ -1,4 +1,4 @@
-//! Provider credentials never leave Rust. Endpoint selection is an allowlist, not a user URL.
+//! Built-in credentials use fixed endpoints. The independent custom slot uses its saved Base URL.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -6,7 +6,7 @@ use tauri::Manager;
 
 pub fn provider(value: Option<&str>) -> Result<&str, String> {
     match value.unwrap_or("deepseek") {
-        v @ ("deepseek" | "kimi" | "glm" | "qwen") => Ok(v),
+        v @ ("deepseek" | "kimi" | "glm" | "qwen" | "openai" | "xai" | "gemini" | "custom") => Ok(v),
         _ => Err("不支持的 API 服务商".into()),
     }
 }
@@ -16,7 +16,60 @@ pub fn provider(value: Option<&str>) -> Result<&str, String> {
 struct Config {
     region: String,
     workspace: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    base_url: String,
     cipher: String,
+}
+
+fn custom_endpoint(base_url: &str) -> Result<String, String> {
+    let error = || "请填写有效的 HTTPS Base URL，本机回环地址也可使用 HTTP".to_string();
+    if base_url.len() > 2048
+        || base_url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        || base_url.contains('\\')
+    {
+        return Err(error());
+    }
+    let url = reqwest::Url::parse(base_url).map_err(|_| error())?;
+    let loopback = url.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    let valid_scheme = url.scheme() == "https" || (url.scheme() == "http" && loopback);
+    if !valid_scheme
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(error());
+    }
+    if url
+        .path()
+        .trim_end_matches('/')
+        .ends_with("/chat/completions")
+    {
+        return Err("请填写 Base URL，去掉末尾的 /chat/completions".into());
+    }
+    Ok(url.as_str().trim_end_matches('/').into())
+}
+
+pub fn custom_connection(base_url: &str, key: &str) -> Result<(String, String), String> {
+    let base = custom_endpoint(base_url.trim())?;
+    let key = key.trim();
+    validate_key("custom", key)?;
+    Ok((base, key.into()))
+}
+
+pub fn fixed_connection(provider: &str, key: &str) -> Result<(String, String), String> {
+    let key = key.trim();
+    validate_key(provider, key)?;
+    Ok((endpoint(provider, "", "")?, key.into()))
 }
 
 pub fn endpoint(p: &str, region: &str, workspace: &str) -> Result<String, String> {
@@ -24,6 +77,9 @@ pub fn endpoint(p: &str, region: &str, workspace: &str) -> Result<String, String
     let region = if region.is_empty() { "cn" } else { region };
     let url = match (p, region) {
         ("deepseek", "cn") => "https://api.deepseek.com".into(),
+        ("openai", "cn") => "https://api.openai.com/v1".into(),
+        ("xai", "cn") => "https://api.x.ai/v1".into(),
+        ("gemini", "cn") => "https://generativelanguage.googleapis.com/v1beta/openai".into(),
         ("kimi", "cn") => "https://api.moonshot.cn/v1".into(),
         ("kimi", "global") => "https://api.moonshot.ai/v1".into(),
         ("glm", "cn" | "global") => {
@@ -121,7 +177,11 @@ fn connection_at(root: &Path, p: &str) -> Result<(String, String), String> {
         if c.cipher.is_empty() {
             return Err("未配置所选服务商的 API Key".into());
         }
-        let url = endpoint(p, &c.region, &c.workspace)?;
+        let url = if p == "custom" {
+            custom_endpoint(&c.base_url)?
+        } else {
+            endpoint(p, &c.region, &c.workspace)?
+        };
         let bytes = STANDARD.decode(&c.cipher).map_err(|_| "密钥文件损坏")?;
         let key = String::from_utf8(protect(&bytes, false)?).map_err(|_| "密钥解码失败")?;
         validate_key(p, &key)?;
@@ -161,8 +221,31 @@ pub fn save(
     key: &str,
     region: &str,
     workspace: &str,
+    base_url: Option<&str>,
 ) -> Result<(), String> {
-    save_at(&root(app)?, p, key, region, workspace)
+    let dir = root(app)?;
+    if p == "custom" {
+        let (base_url, key) = custom_connection(base_url.unwrap_or(""), key)?;
+        return write_config(
+            &dir,
+            p,
+            &Config {
+                base_url,
+                cipher: STANDARD.encode(protect(key.as_bytes(), true)?),
+                ..Default::default()
+            },
+        );
+    }
+    if p == "qwen" && key.is_empty() {
+        endpoint(p, region, workspace)?;
+        let mut saved = config(&dir, p)?
+            .filter(|config| !config.cipher.is_empty())
+            .ok_or("请先保存百炼 API Key")?;
+        saved.region = region.into();
+        saved.workspace = workspace.into();
+        return write_config(&dir, p, &saved);
+    }
+    save_at(&dir, p, key, region, workspace)
 }
 fn save_at(root: &Path, p: &str, key: &str, region: &str, workspace: &str) -> Result<(), String> {
     endpoint(p, region, workspace)?;
@@ -171,6 +254,7 @@ fn save_at(root: &Path, p: &str, key: &str, region: &str, workspace: &str) -> Re
         region: region.into(),
         workspace: workspace.into(),
         cipher: STANDARD.encode(protect(key.as_bytes(), true)?),
+        ..Default::default()
     };
     write_config(root, p, &c)
 }
@@ -202,7 +286,7 @@ pub fn llm_provider_config(
 ) -> Result<serde_json::Value, String> {
     let c = config(&root(&app)?, &provider)?.unwrap_or_default();
     Ok(
-        serde_json::json!({"region": if c.region.is_empty() {if provider == "qwen" {"qianwen"} else {"cn"}} else {&c.region}, "workspace":c.workspace}),
+        serde_json::json!({"region": if c.region.is_empty() {"cn"} else {&c.region}, "workspace":c.workspace, "baseUrl":c.base_url}),
     )
 }
 
@@ -262,6 +346,15 @@ mod tests {
     #[test]
     fn endpoints_are_bound_to_provider_and_region() {
         assert!(endpoint("codex", "cn", "").is_err());
+        assert!(endpoint("grok", "cn", "").is_err());
+        for (provider, url) in [
+            ("openai", "https://api.openai.com/v1"),
+            ("xai", "https://api.x.ai/v1"),
+            ("gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
+        ] {
+            assert_eq!(endpoint(provider, "", "").unwrap(), url);
+            assert!(endpoint(provider, "cn", "workspace").is_err());
+        }
         assert!(endpoint("deepseek", "global", "").is_err());
         assert!(endpoint("qwen", "cn", "evil.com/path").is_err());
         assert!(endpoint("qwen", "us", "").is_err());
@@ -285,6 +378,35 @@ mod tests {
         assert!(validate_key("qwen", "sk-sp-test").is_err());
         assert!(validate_key("glm", "key\nheader").is_err());
     }
+    #[test]
+    fn custom_base_is_normalized_and_only_loopback_allows_http() {
+        assert_eq!(
+            custom_endpoint("https://gateway.example/proxy/v1/").unwrap(),
+            "https://gateway.example/proxy/v1"
+        );
+        for base in [
+            "http://127.0.0.1:8080/v1",
+            "http://[::1]:8080/v1",
+            "http://localhost:8080/v1",
+        ] {
+            assert_eq!(custom_endpoint(base).unwrap(), base);
+        }
+        for base in [
+            "http://gateway.example/v1",
+            "http://127.0.0.1.gateway.example/v1",
+            "https://name:secret@gateway.example/v1",
+            "https://gateway.example/v1?secret=unsafe",
+            "https://gateway.example/v1#fragment",
+            "https://gateway.example/v1/chat/completions/",
+        ] {
+            assert!(custom_endpoint(base).is_err(), "{base}");
+        }
+        assert_eq!(
+            custom_connection(" https://gateway.example/v1/ ", " synthetic-key ").unwrap(),
+            ("https://gateway.example/v1".into(), "synthetic-key".into())
+        );
+        assert!(custom_connection("https://gateway.example/v1", "invalid key").is_err());
+    }
     #[cfg(windows)]
     #[test]
     fn encrypted_keys_roundtrip_replace_isolate_and_fail_closed() {
@@ -293,6 +415,12 @@ mod tests {
         save_at(&dir, "kimi", "synthetic-first-key", "cn", "").unwrap();
         save_at(&dir, "kimi", "synthetic-replacement-key", "global", "").unwrap();
         save_at(&dir, "glm", "synthetic-glm-key", "cn", "").unwrap();
+        for provider in ["openai", "xai", "gemini"] {
+            save_at(&dir, provider, &format!("synthetic-{provider}"), "", "").unwrap();
+        }
+        for provider in ["openai", "xai", "gemini"] {
+            assert_eq!(connection_at(&dir, provider).unwrap().1, format!("synthetic-{provider}"));
+        }
         let raw = std::fs::read_to_string(dir.join("llm-kimi.json")).unwrap();
         assert!(!raw.contains("synthetic"));
         assert_eq!(

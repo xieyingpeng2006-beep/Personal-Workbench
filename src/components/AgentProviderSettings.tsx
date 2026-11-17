@@ -1,44 +1,88 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AGENT_PROVIDERS, type AgentProvider, providerAccountNames } from "../lib/agentProviders";
-import { loadAgentOptions, validModelId } from "../lib/agentModels";
+import { AGENT_PROVIDERS, apiCredentialProvider, isCliAgentProvider, type AgentProvider, providerAccountNames, subscriptionProvider } from "../lib/agentProviders";
+import { defaultThinkingEffort, hasApiEffortLevels, knownModel, loadAgentOptions, loadCustomModels, loadProviderOptions, MODEL_CATALOG_CACHE_KEY, validModelId } from "../lib/agentModels";
+import { ThirdPartyModels } from "./ThirdPartyModels";
 
 function ProviderForm({ provider }: { provider: AgentProvider }) {
+  const custom = provider === "custom";
+  const fixedApi = hasApiEffortLevels(provider);
+  const keyLabel = custom ? "第三方 API Key" : `${providerAccountNames[subscriptionProvider(provider)]} API Key`;
   const [key, setKey] = useState("");
   const [hasKey, setHasKey] = useState(false);
   const [region, setRegion] = useState("cn");
   const [workspace, setWorkspace] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [savedBaseUrl, setSavedBaseUrl] = useState("");
+  const [savedRoute, setSavedRoute] = useState("");
   const [busy, setBusy] = useState(true);
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState("");
-  const [model, setModel] = useState(() => { const v = loadAgentOptions(); return (v.provider ?? "deepseek") === provider ? v.model : AGENT_PROVIDERS.find(p => p.id === provider)!.model; });
+  const [model, setModel] = useState(() => {
+    const current = loadAgentOptions();
+    if (custom) {
+      const preferred = current.provider === "custom" ? current : loadProviderOptions("custom");
+      return preferred.model || loadCustomModels("custom")[0]?.id || "";
+    }
+    return (current.provider ?? "deepseek") === provider ? current.model : AGENT_PROVIDERS.find(p => p.id === provider)!.model;
+  });
   const lock = useRef(false), mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
-    void Promise.all([invoke<boolean>("has_api_key", {provider}), invoke<{region:string; workspace:string}>("llm_provider_config", {provider})])
-      .then(([configured, config]) => { if (mounted.current) { setHasKey(configured); setRegion(config.region); setWorkspace(config.workspace); setReady(true); } })
+    void Promise.all([invoke<boolean>("has_api_key", {provider}), invoke<{region:string; workspace:string; baseUrl?:string}>("llm_provider_config", {provider})])
+      .then(([configured, config]) => { if (mounted.current) {
+        setHasKey(configured); setRegion(config.region); setWorkspace(config.workspace);
+        setSavedRoute(`${config.region}/${config.workspace}`);
+        setBaseUrl(config.baseUrl ?? ""); setSavedBaseUrl(config.baseUrl ?? ""); setReady(true);
+      } })
       .catch(() => { if (mounted.current) setMessage("配置读取失败，请重新打开此服务商"); })
       .finally(() => { if (mounted.current) setBusy(false); });
     return () => { mounted.current = false; };
   }, [provider]);
+  const routeChanged = provider === "qwen" && hasKey && savedRoute !== `${region}/${workspace.trim()}`;
+  const customUrlChanged = custom && hasKey && baseUrl.trim() !== savedBaseUrl;
+  const draft = key.trim() && (fixedApi || (custom && baseUrl.trim()))
+    ? { key: key.trim(), ...(custom ? { baseUrl: baseUrl.trim() } : {}) }
+    : undefined;
+  const canTest = ready && !busy && validModelId(model.trim(), provider) &&
+    (custom || fixedApi ? Boolean(draft || (hasKey && !customUrlChanged && !key.trim())) : hasKey && !routeChanged);
   const run = async (action: "save" | "delete" | "test") => {
     if (lock.current || !ready) return;
     lock.current = true; setBusy(true); setMessage("");
     try {
       if (action === "test") {
-        const result = await invoke<string>("test_connection", {options:{provider,model:model.trim(),effort:"none"}});
-        if (mounted.current) setMessage(result);
+        const result = await invoke<string>("test_connection", {
+          options: { provider, model: model.trim(), effort: fixedApi
+            ? defaultThinkingEffort(knownModel(model.trim(), provider)) : "none" },
+          ...(draft ? { draft } : {}),
+        });
+        if (mounted.current) setMessage(custom || fixedApi ? `${model.trim()} · ${result}` : result);
       } else {
-        await invoke(action === "save" ? "save_api_key" : "delete_api_key", action === "save" ? {provider,key:key.trim(),region,workspace:workspace.trim()} : {provider});
+        await invoke(action === "save" ? "save_api_key" : "delete_api_key", action === "save"
+          ? {provider,key:key.trim(),region,workspace:workspace.trim(),...(custom ? {baseUrl:baseUrl.trim()} : {})} : {provider});
+        if (custom) {
+          try {
+            const cache = JSON.parse(localStorage.getItem(MODEL_CATALOG_CACHE_KEY) || "{}");
+            delete cache.custom;
+            localStorage.setItem(MODEL_CATALOG_CACHE_KEY, JSON.stringify(cache));
+          } catch { /* Credential save already succeeded. */ }
+        }
         window.dispatchEvent(new CustomEvent("wb-api-keys-changed", {detail:provider}));
-        if (mounted.current) { setHasKey(action === "save"); setKey(""); setMessage(action === "save" ? "已加密保存到本机" : "已删除密钥"); }
+        if (mounted.current) {
+          setHasKey(action === "save"); setKey(""); setSavedRoute(`${region}/${workspace.trim()}`);
+          if (custom) {
+            const nextBaseUrl = action === "delete" ? "" : baseUrl.trim();
+            setBaseUrl(nextBaseUrl); setSavedBaseUrl(nextBaseUrl);
+          }
+          setMessage(action === "delete" ? "已删除密钥" : routeChanged && !key.trim() ? "已保存接入地域，继续使用原密钥" : "已加密保存到本机");
+        }
       }
     } catch (e) { if (mounted.current) setMessage(String(e)); }
     finally { lock.current = false; if (mounted.current) setBusy(false); }
   };
   return <div className="agent-provider-form">
-    <div className="setting-row"><div><div className="t">{providerAccountNames[provider]} API Key <span className={"tag " + (hasKey ? "tag-income" : "tag-soft")}>{hasKey ? "已配置" : "未配置"}</span></div>
-      <div className="d">使用独立的按量 API Key；保存后可在 Chat / Work 输入区选择服务商和模型。</div></div></div>
+    <div className="setting-row"><div><div className="t">{keyLabel} <span className={"tag " + (hasKey ? "tag-income" : "tag-soft")}>{hasKey ? "已配置" : "未配置"}</span></div>
+      <div className="d">{custom ? "配置 OpenAI 兼容接口。Chat / Work 可从接口读取模型列表，也可手动添加模型 ID。" : "使用独立的按量 API Key；保存后可在 Chat / Work 输入区选择服务商和模型。"}</div></div></div>
     <div className="agent-provider-fields">
       {(provider === "kimi" || provider === "glm" || provider === "qwen") && <label className="agent-provider-region">密钥地域<select className="input" aria-label="密钥地域" value={region} disabled={busy || !ready} onChange={e => { setRegion(e.target.value); if(e.target.value === "qianwen") setWorkspace(""); }}>
         {provider === "qwen" && <option value="qianwen">千问 AI 平台</option>}
@@ -46,17 +90,25 @@ function ProviderForm({ provider }: { provider: AgentProvider }) {
         {provider !== "qwen" ? <option value="global">国际</option> : <><option value="sg">百炼 · 新加坡</option><option value="us">百炼 · 弗吉尼亚</option><option value="jp">百炼 · 东京</option></>}
       </select></label>}
       {provider === "qwen" && region !== "qianwen" && <label>工作空间 ID<input className="input" aria-label="千问工作空间 ID" placeholder="北京 / 新加坡可留空使用旧域名" value={workspace} maxLength={63} disabled={busy || !ready} onChange={e => setWorkspace(e.target.value)}/></label>}
-      <label className="agent-provider-key">{hasKey ? "替换密钥" : "API Key"}<input className="input" type="password" aria-label={`${providerAccountNames[provider]} API Key`} autoComplete="off" spellCheck={false} value={key} placeholder={hasKey ? "输入新 Key 后保存" : "输入 API Key"} disabled={busy || !ready} onChange={e => setKey(e.target.value)}/></label>
-      <div className="uc-actions"><button className="btn btn-primary btn-sm" disabled={busy || !ready || !key.trim()} onClick={() => void run("save")}>保存密钥</button>
+      {custom && <label className="agent-provider-base">Base URL<input className="input" type="url" aria-label="第三方 API Base URL" placeholder="https://api.example.com/v1" value={baseUrl} maxLength={2048} disabled={busy || !ready} onChange={e => setBaseUrl(e.target.value)} spellCheck={false} /></label>}
+      <label className="agent-provider-key">{hasKey ? "替换密钥" : "API Key"}<input className="input" type="password" aria-label={keyLabel} autoComplete="off" spellCheck={false} value={key} placeholder={hasKey ? "输入新 Key 后保存" : "输入 API Key"} disabled={busy || !ready} onChange={e => setKey(e.target.value)}/></label>
+      <div className="uc-actions"><button className="btn btn-primary btn-sm" disabled={busy || !ready || (!key.trim() && !routeChanged) || (custom && !baseUrl.trim())} onClick={() => void run("save")}>{routeChanged && !key.trim() ? "保存接入地域" : "保存密钥"}</button>
       <button className="btn btn-danger btn-sm" disabled={busy || !ready || !hasKey} onClick={() => void run("delete")}>删除密钥</button></div>
     </div>
     {provider === "glm" && <p className="d">中国和国际使用各自平台签发的 Key。</p>}
-    {provider === "qwen" && <p className="d">地域需与 Key 一致。此处不使用阿里云 AccessKey 或 Token Plan Key。</p>}
-    <div className="agent-provider-fields agent-provider-test" hidden={!hasKey}><label>测试模型<input className="input" aria-label="测试模型 ID" value={model} disabled={busy} onChange={e => setModel(e.target.value)}/></label><button className="btn btn-soft btn-sm" disabled={busy || !validModelId(model.trim(),provider)} onClick={() => void run("test")}>测试调用（计费）</button></div>
+    {provider === "qwen" && <p className="d">百炼 Key 请选择签发地域。查询阿里云账户余额和百炼资源包，请配置同一账户的 AccessKey。</p>}
+    {(custom || fixedApi) && <p className="d">可用当前填写或已保存的密钥测试。用量中心统计接口返回的 Token。</p>}
+    {customUrlChanged && !key.trim() && <p className="d">请填写新地址对应的 API Key 进行测试。</p>}
+    <div className="agent-provider-fields agent-provider-test" hidden={!custom && !fixedApi && !hasKey}>
+      <label>测试模型<input className="input" aria-label="测试模型 ID" placeholder={custom ? "输入模型 ID 或从已保存模型选择" : undefined}
+        value={model} maxLength={128} spellCheck={false} disabled={busy} onChange={e => { setModel(e.target.value); setMessage(""); }} /></label>
+      <button type="button" className="btn btn-soft btn-sm" disabled={!canTest} onClick={() => void run("test")}>测试调用（计费）</button>
+    </div>
     <p className="d uc-form-status" role="status">{message || (!ready && busy ? "读取配置中…" : "")}</p>
+    {custom && <ThirdPartyModels onSelect={id => { setModel(id); setMessage(""); }} />}
   </div>;
 }
 export function AgentProviderSettings({ initialProvider }: { initialProvider?: AgentProvider }) {
-  const [provider, setProvider] = useState<AgentProvider>(() => initialProvider ?? loadAgentOptions().provider ?? "deepseek");
-  return <div className="settings-list"><div className="agent-provider-tabs" role="group" aria-label="配置 API 服务商">{AGENT_PROVIDERS.map(p => <button className={"btn btn-sm " + (provider === p.id ? "btn-primary" : "btn-ghost")} aria-pressed={provider === p.id} key={p.id} onClick={() => setProvider(p.id)}>{providerAccountNames[p.id]}</button>)}</div><ProviderForm key={provider} provider={provider}/></div>;
+  const [provider, setProvider] = useState<AgentProvider>(() => apiCredentialProvider(initialProvider ?? loadAgentOptions().provider ?? "deepseek"));
+  return <div className="settings-list"><div className="agent-provider-tabs" role="group" aria-label="配置 API 服务商">{AGENT_PROVIDERS.filter(p => !isCliAgentProvider(p.id)).map(p => <button className={"btn btn-sm " + (provider === p.id ? "btn-primary" : "btn-ghost")} aria-pressed={provider === p.id} key={p.id} onClick={() => setProvider(p.id)}>{providerAccountNames[subscriptionProvider(p.id)]}</button>)}</div><ProviderForm key={provider} provider={provider}/></div>;
 }

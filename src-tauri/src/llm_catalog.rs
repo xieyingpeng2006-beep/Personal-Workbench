@@ -1,4 +1,4 @@
-//! Live official catalogs; public documentation requests never carry an API key.
+//! Live model catalogs; public documentation requests never carry an API key.
 use serde_json::{json, Value};
 use std::time::Duration;
 fn snapshot() -> &'static Value {
@@ -15,12 +15,22 @@ pub fn reasoning(provider: &str, model: &str) -> Option<&'static str> {
         .find(|v| v["id"] == model)?["reasoning"]
         .as_str()
 }
-fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+pub fn supports_model_effort(provider: &str, model: &str, effort: &str) -> bool {
+    snapshot()[provider].as_array().is_some_and(|models| {
+        models.iter().any(|entry| {
+            entry["id"] == model
+                && entry["levels"]
+                    .as_array()
+                    .is_some_and(|levels| levels.iter().any(|level| level == effort))
+        })
+    })
+}
+fn client(local: bool) -> Result<reqwest::Client, String> {
+    let builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|_| "无法创建模型目录连接".into())
+        .timeout(Duration::from_secs(15));
+    let builder = if local { builder.no_proxy() } else { builder };
+    builder.build().map_err(|_| "无法创建模型目录连接".into())
 }
 async fn text(mut response: reqwest::Response) -> Result<String, String> {
     if !response.status().is_success() {
@@ -75,7 +85,7 @@ async fn docs(provider: &str, glm_global: bool) -> Result<Vec<Value>, String> {
     } else {
         "https://platform.qianwenai.com/docs/api-reference/chat/openai-chat.md"
     };
-    let response = client()?
+    let response = client(false)?
         .get(url)
         .send()
         .await
@@ -104,7 +114,7 @@ async fn fetch_models(app: &tauri::AppHandle, provider: &str) -> Result<Vec<Valu
         return docs(provider, config["region"] == "global").await;
     }
     let (base, key) = crate::llm_providers::connection(app, provider)?;
-    let http = client()?;
+    let http = client(base.starts_with("http://"))?;
     let response = http
         .get(format!("{base}/models"))
         .bearer_auth(&key)

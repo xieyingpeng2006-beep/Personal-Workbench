@@ -1,5 +1,5 @@
 import { Icon } from "../../lib/icons";
-import { NAV_GROUPS, VIEW_TITLES } from "../../lib/constants";
+import { FEATURE_ICONS, NAV_GROUPS, VIEW_TITLES } from "../../lib/constants";
 import { appCategories, categoryApps, favoriteApps } from "../../lib/apps";
 import { categoryIcon } from "../../lib/appIcons";
 import { SortableApps } from "./SortableApps";
@@ -7,7 +7,7 @@ import { AppsController } from "../../hooks/useApps";
 import { useNavigation } from "../../hooks/useNavigation";
 
 const ICON_OF: Record<string, string> = {
-  today: "today", schedule: "cal", todo: "check", finance: "wallet", plan: "plan", review: "chart",
+  today: "today", schedule: "cal", timeline: "clock", todo: "check", finance: "wallet", plan: "plan", review: FEATURE_ICONS.review,
 };
 
 export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }: {
@@ -23,7 +23,7 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
   };
   return <aside className={"sidebar-shell" + (auxiliaryOpen ? " auxiliary-open" : "") + (compactNav ? " compact" : "")}>
     <nav className="sidebar primary-rail island-surface" aria-label="主入口">
-      <div className="brand-logo" title="个人工作台"><Icon name="today" size={24} /></div>
+      <div className="brand-logo" title="个人工作台"><Icon name="workspace" size={24} /></div>
       {NAV_GROUPS.map(group => <button key={group.label} className="rail-entry"
         title={group.label} aria-label={group.label} aria-expanded={navSection === group.label && auxiliaryOpen}
         aria-controls="navigation-auxiliary" aria-current={navSection === group.label ? "true" : undefined}
@@ -36,14 +36,14 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
       </button>
       <button className="rail-entry" title="用量中心" aria-label="用量中心" aria-current={view === "usage" ? "page" : undefined}
         onClick={() => { if (view !== "usage") openUsage(); }}>
-        <Icon name="chart" size={23} /><span className="visually-hidden">用量中心</span>
+        <Icon name={FEATURE_ICONS.usage} size={23} /><span className="visually-hidden">用量中心</span>
+      </button>
+      <button className="rail-entry" title="音乐播放器" aria-label="音乐播放器" onClick={onOpenPlayer}>
+        <Icon name={FEATURE_ICONS.music} size={23} /><span className="visually-hidden">音乐播放器</span>
       </button>
       <button className="rail-entry" title="设置" aria-label="设置" aria-current={view === "settings" ? "page" : undefined}
         onClick={() => { setNavSection("设置"); setView("settings"); }}>
         <Icon name="gear" size={23} /><span className="visually-hidden">设置</span>
-      </button>
-      <button className="rail-entry" title="音乐播放器" aria-label="音乐播放器" onClick={onOpenPlayer}>
-        <Icon name="play" size={23} /><span className="visually-hidden">音乐播放器</span>
       </button>
       <div className="rail-storage" title="本地存储"><span className="sync-dot ok" /><span className="visually-hidden">本地存储</span></div>
     </nav>
@@ -79,7 +79,7 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
         })}
         {navSection === "应用" && !apps.length && <p className="auxiliary-empty">点上方铅笔添加应用</p>}
       </nav>
-      <button className="auxiliary-player btn" onClick={onOpenPlayer}><Icon name="play" size={16} />打开播放器</button>
+      <button className="auxiliary-player btn" onClick={onOpenPlayer}><Icon name={FEATURE_ICONS.music} size={16} />打开播放器</button>
     </section>}
   </aside>;
 }

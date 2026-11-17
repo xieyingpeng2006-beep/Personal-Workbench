@@ -55,7 +55,7 @@ impl ProviderId {
             Self::Kimi => "Kimi",
             Self::Glm => "GLM",
             Self::Qwen => "Qwen",
-            Self::Codex => "Codex",
+            Self::Codex => "ChatGPT",
             Self::Grok => "Grok",
         }
     }
@@ -165,6 +165,14 @@ pub struct ProviderError {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct SubscriptionResets {
+    pub available_count: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expirations: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderSnapshot {
     pub provider: ProviderId,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -176,6 +184,8 @@ pub struct ProviderSnapshot {
     pub plan: Option<PlanInfo>,
     pub monetary_balances: Vec<MonetaryBalance>,
     pub quota_windows: Vec<QuotaWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subscription_resets: Option<SubscriptionResets>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_updated: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

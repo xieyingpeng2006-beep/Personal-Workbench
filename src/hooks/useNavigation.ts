@@ -3,9 +3,7 @@ import { ViewKey, TxnKind, todayStr } from "../lib/types";
 
 export function useNavigation() {
   const [view, setView] = useState<ViewKey>("today");
-  const [usageStart, setUsageStart] = useState<"local" | "settings">("local");
-  const openUsage = useCallback((start: "local" | "settings" = "local") => {
-    setUsageStart(start);
+  const openUsage = useCallback(() => {
     setNavSection("用量中心");
     setView("usage");
   }, []);
@@ -48,5 +46,5 @@ export function useNavigation() {
     });
   }, []);
 
-  return { view, setView, usageStart, openUsage, navOpen, setNavOpen, navSection, setNavSection, auxiliaryOpen, selectNavSection, compactNav, setCompactExpanded, catOpen, setCatOpen, musicOpen, setMusicOpen, calCursor, setCalCursor, calSelected, setCalSelected, todoFilter, setTodoFilter, txnCat, setTxnCat, qType, setQType, agentOpen, setAgentOpen, toggleAgent };
+  return { view, setView, openUsage, navOpen, setNavOpen, navSection, setNavSection, auxiliaryOpen, selectNavSection, compactNav, setCompactExpanded, catOpen, setCatOpen, musicOpen, setMusicOpen, calCursor, setCalCursor, calSelected, setCalSelected, todoFilter, setTodoFilter, txnCat, setTxnCat, qType, setQType, agentOpen, setAgentOpen, toggleAgent };
 }

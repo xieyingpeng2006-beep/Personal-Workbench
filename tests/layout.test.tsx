@@ -45,9 +45,9 @@ afterEach(async () => {
 it("preserves all seven primary entries in order and the workbench child order", () => {
   render(<Navigation />);
   expect(mainNav().getAllByRole("button").map(button => button.getAttribute("aria-label")))
-    .toEqual(["工作台", "常用应用", "应用", "Agent", "用量中心", "设置", "音乐播放器"]);
+    .toEqual(["工作台", "常用应用", "应用", "Agent", "用量中心", "音乐播放器", "设置"]);
   expect(within(screen.getByRole("navigation", { name: "工作台子项" })).getAllByRole("button").map(button => button.textContent))
-    .toEqual(["今日", "日程", "待办", "资金", "任务计划", "复盘"]);
+    .toEqual(["今日", "日程", "24h时间安排", "待办", "资金", "任务计划", "复盘"]);
 });
 
 it("keeps categories and applications at separate levels and preserves category collapse across entries", () => {
@@ -168,9 +168,13 @@ it("mutually excludes queue/playlists and restores focus on Escape without touch
   const portalPlayer = document.querySelector(".mp-mask")!;
   expect(portalPlayer.parentElement).toBe(document.body);
   expect(screen.getByRole("dialog", { name: "播放队列" }).parentElement).toBe(portalPlayer);
+  expect(screen.getByRole("button", { name: "本地曲库" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "酷狗", exact: true }));
+  expect(within(screen.getByRole("dialog", { name: "播放队列" })).getByText("示例曲目")).toBeTruthy();
   fireEvent.click(screen.getByText("我的歌单"));
   expect(screen.queryByRole("dialog", { name: "播放队列" })).toBeNull(); expect(document.querySelectorAll(".music-drawer")).toHaveLength(1);
   expect(screen.getByRole("dialog", { name: "我的歌单" }).parentElement).toBe(portalPlayer);
+  expect(screen.getByRole("tab", { name: "本地歌单" }).getAttribute("aria-selected")).toBe("true");
   fireEvent.click(queue); fireEvent.keyDown(window, { key: "Escape" });
   expect(document.querySelector(".music-drawer")).toBeNull(); expect(document.activeElement).toBe(queue);
   expect(player.audio).toBe(audio); expect(audio.currentTime).toBe(35); expect(audio.paused).toBe(false);
@@ -219,6 +223,49 @@ it("native fullscreen exit restores normal layout without restarting Audio", asy
   act(() => { fullscreen = null; document.dispatchEvent(new Event("fullscreenchange")); });
   expect(document.querySelector(".mp-mask.mp-pure")).toBeNull(); expect(player.audio).toBe(audio); expect(AudioStub.instances).toHaveLength(1);
   expect(document.body.textContent).not.toMatch(/百度百科|相似推荐/);
+});
+
+it("opens an online playlist inside the fullscreen drawer and returns to its platform", async () => {
+  Object.defineProperty(document.documentElement, "requestFullscreen", { configurable: true, value: vi.fn(async () => {}) });
+  vi.mocked(invoke).mockImplementation(async name => {
+    if (name === "music_account_status") return {status:"unverified"};
+    if (name === "music_my_playlists") return [{id:"remote",name:"全屏在线歌单",trackCount:1}];
+    if (name === "netease_get_playlist_detail") return {
+      id:"remote",name:"全屏在线歌单",trackCount:1,
+      songs:[{id:"1",source:"netease",name:"测试歌曲",artist:"测试歌手"}],
+    };
+    return [];
+  });
+  const { MusicPlayer } = await import("../src/components/MusicPlayer");
+  render(<MusicPlayer open onClose={vi.fn()} />);
+  await act(async () => fireEvent.click(screen.getByRole("button", {name:"全屏",exact:true})));
+  fireEvent.click(screen.getByRole("button",{name:"歌单",exact:true}));
+  const drawer = within(screen.getByRole("dialog",{name:"我的歌单"}));
+  fireEvent.click(drawer.getByRole("tab",{name:"网易云歌单"}));
+  fireEvent.click(await drawer.findByText("全屏在线歌单"));
+  expect(await drawer.findByRole("region",{name:"网易云歌单详情"})).toBeTruthy();
+  expect(await drawer.findByRole("button",{name:"播放 测试歌曲"})).toBeTruthy();
+  fireEvent.click(drawer.getByRole("button",{name:"← 返回我的歌单"}));
+  expect(drawer.getByRole("tab",{name:"网易云歌单"}).getAttribute("aria-selected")).toBe("true");
+  fireEvent.keyDown(window,{key:"Escape"});
+  expect(screen.queryByRole("dialog",{name:"我的歌单"})).toBeNull();
+  expect(document.querySelector(".mp-pure")).toBeTruthy();
+});
+
+it("uses the active local queue and playlist tab in fullscreen entered from the NetEase page", async () => {
+  Object.defineProperty(document.documentElement, "requestFullscreen", { configurable: true, value: vi.fn(async () => {}) });
+  const { MusicPlayer } = await import("../src/components/MusicPlayer");
+  const { player } = await import("../src/lib/player");
+  await player.setQueue([{ id: "local", source: "local", name: "本地全屏曲目", artist: "", album: "", pic: "", localUrl: "blob:fixture" }], 0);
+  render(<MusicPlayer open onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", {name:"网易云",exact:true}));
+  await act(async () => fireEvent.click(screen.getByRole("button", {name:"全屏",exact:true})));
+  fireEvent.click(screen.getByTitle("列表"));
+  const queue = within(screen.getByRole("dialog",{name:"播放队列"}));
+  expect(queue.getByText("本地 · 播放队列（1）")).toBeTruthy();
+  expect(queue.getByText("本地全屏曲目")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"歌单",exact:true}));
+  expect(screen.getByRole("tab",{name:"本地歌单"}).getAttribute("aria-selected")).toBe("true");
 });
 
 it("closing to the global dock retains src/seek and reopening uses the same player panel", async () => {

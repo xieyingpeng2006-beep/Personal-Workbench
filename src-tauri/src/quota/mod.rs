@@ -7,8 +7,8 @@ mod error;
 mod health;
 mod history;
 mod logging;
-mod model;
-mod providers;
+pub(crate) mod model;
+pub(crate) mod providers;
 mod scheduler;
 mod security;
 
@@ -19,7 +19,7 @@ use serde::Serialize;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, MutexGuard},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tauri::{Emitter, Manager};
 use zeroize::Zeroizing;
@@ -29,12 +29,69 @@ pub struct QuotaRuntime(Mutex<Option<Arc<Center>>>);
 struct Center {
     db: Mutex<rusqlite::Connection>,
     vault: Mutex<security::Vault>,
+    transport: Mutex<Option<Arc<providers::ReqwestTransport>>>,
     gates: BTreeMap<ProviderId, Mutex<()>>,
     schedule: Mutex<BTreeMap<ProviderId, RefreshSchedule>>,
 }
+#[derive(Default)]
 struct RefreshSchedule {
     failures: u32,
     next: Option<DateTime<Utc>>,
+    retry_on_login_after: Option<SystemTime>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefreshMode {
+    Manual,
+    Monitor,
+    VisibleSubscription,
+}
+
+fn monitor_due(schedule: Option<&RefreshSchedule>, now: DateTime<Utc>) -> bool {
+    schedule.is_none_or(|item| item.next.is_some_and(|next| next <= now))
+}
+
+fn login_changed(provider: ProviderId, schedule: Option<&RefreshSchedule>) -> bool {
+    schedule
+        .and_then(|entry| entry.retry_on_login_after)
+        .is_some_and(|since| {
+            cli::auth_path(provider)
+                .and_then(|path| std::fs::metadata(path).ok())
+                .and_then(|file| file.modified().ok())
+                .is_some_and(|modified| modified > since)
+        })
+}
+
+fn subscription_due(
+    schedule: Option<&RefreshSchedule>,
+    sample: Option<&str>,
+    now: DateTime<Utc>,
+) -> bool {
+    if schedule.is_some_and(|item| item.failures > 0 || item.next.is_none()) {
+        return monitor_due(schedule, now);
+    }
+    sample
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .is_none_or(|value| now.signed_duration_since(value) >= chrono::Duration::minutes(1))
+}
+
+fn monitor_enabled(center: &Center, provider: ProviderId) -> Result<bool, AppError> {
+    Ok(database::setting(
+        &*lock(&center.db)?,
+        &format!("monitor_{}", provider.as_str()),
+    )?
+    .as_deref()
+        == Some("true"))
+}
+
+fn quota_transport(center: &Center) -> Result<Arc<providers::ReqwestTransport>, AppError> {
+    let mut slot = lock(&center.transport)?;
+    if let Some(client) = slot.as_ref() {
+        return Ok(Arc::clone(client));
+    }
+    let client = Arc::new(providers::ReqwestTransport::new()?);
+    *slot = Some(Arc::clone(&client));
+    Ok(client)
 }
 
 fn lock<T>(value: &Mutex<T>) -> Result<MutexGuard<'_, T>, AppError> {
@@ -58,6 +115,7 @@ fn center(app: &tauri::AppHandle) -> Result<Arc<Center>, AppError> {
     let value = Arc::new(Center {
         db: Mutex::new(db),
         vault: Mutex::new(security::Vault::open(&root.join("secrets.dat"))?),
+        transport: Mutex::new(None),
         gates: ProviderId::ALL
             .into_iter()
             .map(|p| (p, Mutex::new(())))
@@ -71,40 +129,50 @@ pub fn start(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         if let Ok(center) = center(&app) {
             for provider in ProviderId::ALL {
-                let enabled = lock(&center.db)
-                    .and_then(|db| {
-                        database::setting(&db, &format!("monitor_{}", provider.as_str()))
-                    })
-                    .ok()
-                    .flatten()
-                    .as_deref()
-                    == Some("true");
+                let enabled = monitor_enabled(&center, provider).unwrap_or(false);
                 let due = lock(&center.schedule)
-                    .map(|s| {
-                        s.get(&provider)
-                            .map(|item| item.next.is_some_and(|t| t <= Utc::now()))
-                            .unwrap_or(true)
+                    .map(|schedule| {
+                        let entry = schedule.get(&provider);
+                        monitor_due(entry, Utc::now()) || login_changed(provider, entry)
                     })
                     .unwrap_or(false);
                 if enabled && due {
-                    if let Err(error) = refresh(&app, &center, provider, false) {
-                        if error.code != "BUSY" {
-                            if let Ok(mut schedule) = lock(&center.schedule) {
-                                schedule.insert(
-                                    provider,
-                                    RefreshSchedule {
-                                        failures: 1,
-                                        next: Some(Utc::now() + chrono::Duration::minutes(1)),
-                                    },
-                                );
+                    let app = app.clone();
+                    let center = Arc::clone(&center);
+                    drop(tauri::async_runtime::spawn_blocking(move || {
+                        if let Err(error) = refresh(&app, &center, provider, RefreshMode::Monitor) {
+                            if error.code != "BUSY" && schedule_monitor_retry(&center, provider) {
+                                let _ = app.emit("quota-updated", provider.as_str());
                             }
                         }
-                    }
+                    }));
                 }
             }
         }
         std::thread::sleep(Duration::from_secs(15));
     });
+}
+
+fn schedule_monitor_retry(center: &Center, provider: ProviderId) -> bool {
+    let Ok(mut schedule) = lock(&center.schedule) else {
+        return false;
+    };
+    let now = Utc::now();
+    let previous = schedule.get(&provider);
+    if !monitor_due(previous, now) {
+        return false;
+    }
+    let failures = previous.map_or(1, |entry| entry.failures.saturating_add(1));
+    let next = now + chrono::Duration::seconds(scheduler::backoff_seconds(failures) as i64);
+    schedule.insert(
+        provider,
+        RefreshSchedule {
+            failures,
+            next: Some(next),
+            ..Default::default()
+        },
+    );
+    true
 }
 #[derive(PartialEq)]
 struct SharedCredential {
@@ -150,8 +218,14 @@ fn overview(
     center: &Center,
     provider: ProviderId,
 ) -> Result<ProviderOverview, AppError> {
-    let snapshot = database::latest_snapshot(&*lock(&center.db)?, provider)?
+    let mut snapshot = database::latest_snapshot(&*lock(&center.db)?, provider)?
         .unwrap_or_else(|| providers::shell_snapshot(provider));
+    snapshot.display_name = provider.display_name().into();
+    if provider == ProviderId::Codex {
+        if let Some(error) = &mut snapshot.error {
+            error.message = error.message.replace("Codex", provider.display_name());
+        }
+    }
     let vault = lock(&center.vault)?;
     Ok(ProviderOverview {
         provider,
@@ -172,31 +246,44 @@ fn refresh(
     app: &tauri::AppHandle,
     center: &Center,
     provider: ProviderId,
-    manual: bool,
+    mode: RefreshMode,
 ) -> Result<(), AppError> {
     let _gate = center.gates[&provider]
         .try_lock()
         .map_err(|_| AppError::new("BUSY", "该服务商正在刷新，请稍后"))?;
-    if !manual {
-        let db = lock(&center.db)?;
-        if database::setting(&db, &format!("monitor_{}", provider.as_str()))?.as_deref()
-            != Some("true")
-        {
+    if mode == RefreshMode::Monitor && !monitor_enabled(center, provider)? {
+        return Ok(());
+    }
+    let cache = database::latest_snapshot(&*lock(&center.db)?, provider)?;
+    if mode != RefreshMode::Manual {
+        let schedule = lock(&center.schedule)?;
+        let entry = schedule.get(&provider);
+        let now = Utc::now();
+        let due = match mode {
+            RefreshMode::VisibleSubscription => subscription_due(
+                entry,
+                cache.as_ref().and_then(|snapshot| snapshot.last_updated.as_deref()),
+                now,
+            ),
+            _ => monitor_due(entry, now),
+        };
+        if !due && !login_changed(provider, entry) {
             return Ok(());
         }
     }
-    let cache = database::latest_snapshot(&*lock(&center.db)?, provider)?;
+    let started = SystemTime::now();
     let key = shared_key(app, provider)?;
-    let transport = providers::ReqwestTransport::new()?;
+    let client = quota_transport(center)?;
+    let transport = client.as_ref();
     let secret = key.as_ref().map(|credential| credential.secret.as_str());
     let mut outcome = match provider {
-        ProviderId::Codex => providers::fetch_codex(&transport, cache.as_ref()),
-        ProviderId::Grok => providers::fetch_grok(&transport),
+        ProviderId::Codex => providers::fetch_codex(transport, cache.as_ref()),
+        ProviderId::Grok => providers::fetch_grok(transport),
         ProviderId::Glm => {
             let coding = extra_key(center, security::GLM_CODING_SLOT)?;
             let coding_region = lock(&center.vault)?.glm_coding_region();
             providers::fetch_glm(
-                &transport,
+                transport,
                 key.as_ref().map(|credential| {
                     (
                         crate::llm_providers::GlmRegion::from_endpoint(&credential.endpoint),
@@ -209,7 +296,7 @@ fn refresh(
         ProviderId::Qwen => {
             let account = extra_key(center, security::QWEN_ACCOUNT_SLOT)?;
             let pair = account.as_deref().and_then(|s| s.split_once('\n'));
-            providers::fetch_qwen(&transport, secret, pair)
+            providers::fetch_qwen(transport, secret, pair)
         }
         _ => match key.as_ref() {
             None => providers::common_not_configured(provider),
@@ -219,7 +306,7 @@ fn refresh(
                 } else {
                     "CN"
                 };
-                providers::fetch_api(provider, &transport, &credential.secret, Some(region))
+                providers::fetch_api(provider, transport, &credential.secret, Some(region))
             }
         },
     };
@@ -240,6 +327,9 @@ fn refresh(
         if let Some(old) = cache.filter(|s| s.last_updated.is_some()) {
             outcome.snapshot.monetary_balances = old.monetary_balances;
             outcome.snapshot.quota_windows = old.quota_windows;
+            if outcome.snapshot.error.as_ref().is_some_and(|e| e.retryable) {
+                outcome.snapshot.subscription_resets = old.subscription_resets;
+            }
             outcome.snapshot.last_updated = old.last_updated;
             outcome.snapshot.plan = old.plan;
             outcome.snapshot.source = model::SnapshotSource::LocalCache;
@@ -308,7 +398,16 @@ fn refresh(
             _ => None,
         }
     };
-    schedules.insert(provider, RefreshSchedule { failures, next });
+    let retry_on_login_after = if next.is_none() && provider.kind() == ProviderKind::Cli
+        && outcome.snapshot.error.as_ref().is_some_and(|error| {
+            matches!(error.code.as_str(), "AUTH_EXPIRED" | "CLI_SIGNED_OUT" | "CLI_MISSING")
+        })
+    {
+        Some(started)
+    } else {
+        None
+    };
+    schedules.insert(provider, RefreshSchedule { failures, next, retry_on_login_after });
     drop(schedules);
     let _ = app.emit("quota-updated", provider.as_str());
     for message in messages {
@@ -407,9 +506,36 @@ pub async fn quota_overview(app: tauri::AppHandle) -> Result<CenterData, AppErro
 #[tauri::command]
 pub async fn quota_refresh(app: tauri::AppHandle, provider: String) -> Result<(), AppError> {
     let provider = ProviderId::parse(&provider)?;
-    tauri::async_runtime::spawn_blocking(move || refresh(&app, &*center(&app)?, provider, true))
-        .await
-        .map_err(|_| AppError::internal("刷新任务失败"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        refresh(&app, &*center(&app)?, provider, RefreshMode::Manual)
+    })
+    .await
+    .map_err(|_| AppError::internal("刷新任务失败"))?
+}
+#[tauri::command]
+pub async fn quota_refresh_visible_subscription(
+    app: tauri::AppHandle,
+    provider: String,
+) -> Result<(), AppError> {
+    let provider = ProviderId::parse(&provider)?;
+    if !matches!(provider, ProviderId::Codex | ProviderId::Grok | ProviderId::Glm) {
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let center = center(&app)?;
+        match refresh(&app, &center, provider, RefreshMode::VisibleSubscription) {
+            Err(error) if error.code == "BUSY" => Ok(()),
+            Err(error) => {
+                if schedule_monitor_retry(&center, provider) {
+                    let _ = app.emit("quota-updated", provider.as_str());
+                }
+                Err(error)
+            }
+            Ok(()) => Ok(()),
+        }
+    })
+    .await
+    .map_err(|_| AppError::internal("刷新订阅任务失败"))?
 }
 #[tauri::command]
 pub async fn quota_monitor(
@@ -420,12 +546,21 @@ pub async fn quota_monitor(
     let provider = ProviderId::parse(&provider)?;
     tauri::async_runtime::spawn_blocking(move || {
         let c = center(&app)?;
-        database::set_setting(
-            &*lock(&c.db)?,
-            &format!("monitor_{}", provider.as_str()),
-            if enabled { "true" } else { "false" },
-        )?;
-        lock(&c.schedule)?.remove(&provider);
+        let key = format!("monitor_{}", provider.as_str());
+        let db = lock(&c.db)?;
+        let was_enabled = database::setting(&db, &key)?.as_deref() == Some("true");
+        if was_enabled != enabled {
+            database::set_setting(&db, &key, if enabled { "true" } else { "false" })?;
+            if enabled {
+                let mut schedule = lock(&c.schedule)?;
+                if schedule
+                    .get(&provider)
+                    .is_some_and(|entry| entry.next.is_none())
+                {
+                    schedule.remove(&provider);
+                }
+            }
+        }
         Ok(())
     })
     .await
@@ -495,4 +630,48 @@ pub async fn quota_rule(
     })
     .await
     .map_err(|_| AppError::internal("规则保存失败"))?
+}
+
+#[cfg(test)]
+mod monitoring_tests {
+    use super::*;
+
+    #[test]
+    fn background_refresh_skips_future_and_paused_schedules() {
+        let now = Utc::now();
+        let paused = RefreshSchedule {
+            failures: 1,
+            next: None,
+            ..Default::default()
+        };
+        let scheduled = RefreshSchedule {
+            failures: 0,
+            next: Some(now + chrono::Duration::seconds(60)),
+            ..Default::default()
+        };
+        assert!(monitor_due(None, now));
+        assert!(!monitor_due(Some(&paused), now));
+        assert!(!monitor_due(Some(&scheduled), now));
+        assert!(monitor_due(
+            Some(&scheduled),
+            now + chrono::Duration::seconds(60)
+        ));
+    }
+
+    #[test]
+    fn visible_subscription_refreshes_stale_data_and_respects_failure_backoff() {
+        let now = Utc::now();
+        let recent = (now - chrono::Duration::seconds(15)).to_rfc3339();
+        let old = (now - chrono::Duration::minutes(1)).to_rfc3339();
+        let next = now + chrono::Duration::minutes(5);
+        let scheduled = RefreshSchedule { next: Some(next), ..Default::default() };
+        let failed = RefreshSchedule { failures: 1, next: Some(next), ..Default::default() };
+        let paused = RefreshSchedule { failures: 1, ..Default::default() };
+        assert!(subscription_due(None, None, now));
+        assert!(!subscription_due(Some(&scheduled), Some(&recent), now));
+        assert!(subscription_due(Some(&scheduled), Some(&old), now));
+        assert!(!subscription_due(Some(&failed), Some(&old), now));
+        assert!(subscription_due(Some(&failed), Some(&old), next));
+        assert!(!subscription_due(Some(&paused), None, now));
+    }
 }

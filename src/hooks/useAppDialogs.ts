@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, ViewKey, money } from "../lib/types";
+import { AppState, ViewKey, money, type ScheduleDraft } from "../lib/types";
 
 export function useAppDialogs(state: AppState, setView: (view: ViewKey) => void) {
-  const [modal, setModal] = useState<{ type: "schedule" | "todo" | "txn"; id?: string; parentId?: string } | null>(null);
+  const [modal, setModal] = useState<{ type: "schedule" | "todo" | "txn"; id?: string; parentId?: string; scheduleDraft?: ScheduleDraft } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
@@ -33,6 +33,7 @@ export function useAppDialogs(state: AppState, setView: (view: ViewKey) => void)
   }, [setView]);
 
   const openModal = useCallback((type: "schedule" | "todo" | "txn", id?: string, parentId?: string) => setModal({ type, id, parentId }), []);
+  const openSchedule = useCallback((scheduleDraft: ScheduleDraft) => setModal({ type: "schedule", scheduleDraft }), []);
   const closeModal = useCallback(() => setModal(null), []);
   /* 全局搜索结果 */
   const searchResults = useMemo(() => {
@@ -55,5 +56,5 @@ export function useAppDialogs(state: AppState, setView: (view: ViewKey) => void)
     return out;
   }, [searchQuery, state.todo, state.schedule, state.txn, setView]);
 
-  return { modal, openModal, closeModal, appsManage, setAppsManage, searchOpen, setSearchOpen, searchQuery, setSearchQuery, searchResults, searchInputRef, helpOpen, setHelpOpen };
+  return { modal, openModal, openSchedule, closeModal, appsManage, setAppsManage, searchOpen, setSearchOpen, searchQuery, setSearchQuery, searchResults, searchInputRef, helpOpen, setHelpOpen };
 }

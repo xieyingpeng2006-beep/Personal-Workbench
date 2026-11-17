@@ -1,10 +1,10 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AgentView } from "../src/components/views/AgentView";
 import { AgentUsage } from "../src/components/AgentUsage";
 import { AgentModelPicker } from "../src/components/AgentModelPicker";
-import { AGENT_OPTIONS_KEY, FALLBACK_MODELS, loadAgentOptions, parseAgentModels } from "../src/lib/agentModels";
+import { AGENT_OPTIONS_KEY, FALLBACK_MODELS, loadAgentOptions, parseAgentModels, providerModels } from "../src/lib/agentModels";
 import { fillUsageDays, usageWindow } from "../src/lib/agentUsage";
 import { getUsageDashboard } from "../src/lib/db";
 import type { ToolDoneResp } from "../src/lib/agentStream";
@@ -26,14 +26,92 @@ beforeEach(() => {
   vi.mocked(getUsageDashboard).mockResolvedValue(dashboard());
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-it("offers a plain default when low is unavailable without changing wire effort", () => {
+it("shows only the official label and toggles the custom model form without losing the draft", () => {
+  render(<AgentModelPicker disabled={false} hasKey settings={{
+    options:{model:"deepseek-flash",effort:"low"}, models:FALLBACK_MODELS,
+    choose:vi.fn(), refresh:vi.fn(), refreshing:false, error:"",
+  }}/>);
+  fireEvent.click(screen.getByRole("button", {name:"模型与思考强度"}));
+  fireEvent.click(screen.getByRole("button", {name:"选择模型"}));
+  const official = screen.getByRole("button", {name:"DeepSeek-V4.1-Flash", exact:true});
+  expect(official.textContent).toBe("DeepSeek-V4.1-Flash默认（low）");
+  fireEvent.click(screen.getByRole("button", {name:"添加自定义模型"}));
+  fireEvent.change(screen.getByRole("textbox", {name:"自定义模型 ID"}), {target:{value:"legacy-model"}});
+  const collapse = screen.getByRole("button", {name:"收起", exact:true});
+  expect(collapse.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(collapse);
+  expect(screen.queryByRole("textbox", {name:"自定义模型 ID"})).toBeNull();
+  const expand = screen.getByRole("button", {name:"添加自定义模型"});
+  expect(expand.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(expand);
+  expect((screen.getByRole("textbox", {name:"自定义模型 ID"}) as HTMLInputElement).value).toBe("legacy-model");
+});
+it("resets to the lowest supported effort when low is unavailable", () => {
   const choose=vi.fn();
   render(<AgentModelPicker disabled={false} hasKey settings={{options:{model:"legacy",effort:"none",preset:"default"},models:[{...FALLBACK_MODELS[0],id:"legacy",effort:{supported_levels:["high","max"]}}],choose,refresh:vi.fn(),refreshing:false,error:""}}/>);
   fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));
-  expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("默认");
+  expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("默认（high）");
   expect(screen.queryByText(/low 不可用|支持时/)).toBeNull();
   fireEvent.click(screen.getByRole("button",{name:"重置思考强度"}));
-  expect(choose).toHaveBeenLastCalledWith({model:"legacy",effort:"none",preset:"default"});
+  expect(choose).toHaveBeenLastCalledWith({model:"legacy",effort:"high",preset:"default"});
+});
+it.each([["codex", "ChatGPT"], ["grok", "Grok"], ["deepseek", "深度求索DeepSeek"]] as const)("marks default effort for %s only in the detailed model list", (provider, name) => {
+  const models = providerModels(provider);
+  const mark = "默认（low）";
+  const choose = vi.fn();
+  render(<AgentModelPicker disabled={false} hasKey settings={{
+    options: { provider, model: models[0].id, effort: "low", preset: "default" },
+    models, choose, refresh: vi.fn(), refreshing: false, error: "",
+  }}/>);
+  fireEvent.click(screen.getByRole("button", { name: "模型与思考强度" }));
+  expect(screen.getByText(name, { exact: true })).toBeTruthy();
+  expect(screen.queryByText(/默认/)).toBeNull();
+  expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe(mark);
+  if (provider !== "deepseek") {
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "End" });
+    expect(choose).toHaveBeenLastCalledWith({ provider, model: models[0].id, effort: provider === "codex" ? "ultra" : "xhigh" });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
+  expect(screen.getByRole("option", { name }).getAttribute("value")).toBe(provider);
+  expect(screen.getAllByRole("option", { name: /grok/i })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: models[0].name }).querySelector(".agent-model-default-mark")?.textContent).toBe(mark);
+  expect(screen.getByRole("button", { name: models[1].name }).querySelector(".agent-model-default-mark")?.textContent).toBe(mark);
+});
+it.each([
+  ["low", "low", true], ["medium", "low", true], ["high", "high", true],
+  ["xhigh", "high", true], ["max", "max", true], ["ultra", "max", true],
+  ["xhigh", "max", false],
+] as const)("keeps %s reasoning while using the %s palette", (effort, palette, hasHigherTier) => {
+  const provider = hasHigherTier ? "codex" : "grok";
+  const models = providerModels(provider);
+  const choose = vi.fn();
+  render(<AgentModelPicker disabled={false} hasKey settings={{
+    options: { provider, model: models[0].id, effort },
+    models, choose, refresh: vi.fn(), refreshing: false, error: "",
+  }}/>);
+  fireEvent.click(screen.getByRole("button", { name: "模型与思考强度" }));
+  const panel = screen.getByRole("dialog");
+  expect(panel.getAttribute("data-palette")).toBe(palette);
+  expect(panel.getAttribute("data-effort")).toBe(effort);
+  if (effort === "max") {
+    expect(panel.getAttribute("data-animated")).toBe("false");
+  }
+  if (effort === "ultra") {
+    expect(panel.getAttribute("data-animated")).toBe("true");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("Ultra");
+    expect(within(panel).queryByText("Ultra", { exact: true })).toBeNull();
+    expect(within(screen.getByRole("button", { name: "模型与思考强度" })).getByText("Ultra", { exact: true })).toBeTruthy();
+  }
+  fireEvent.click(screen.getByRole("button", { name: "切换闪电动效" }));
+  expect(panel.getAttribute("data-lightning")).toBe("true");
+  expect(panel.getAttribute("data-animated")).toBe("true");
+  expect(panel.getAttribute("data-palette")).toBe(palette);
+  if (effort === "max") {
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("Max");
+    fireEvent.click(screen.getByRole("button", { name: "切换闪电动效" }));
+    expect(panel.getAttribute("data-animated")).toBe("false");
+  }
+  expect(choose).not.toHaveBeenCalled();
 });
 it("uses only supported slider levels, commits a drag on release and cancels interrupted drags", async () => {
   const choose = vi.fn();
@@ -106,7 +184,7 @@ it("persists manual model/effort and preserves thinking context through a tool c
   await screen.findByText("已连接");
   fireEvent.click(screen.getByRole("button", { name: "模型与思考强度" }));
   fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
-  fireEvent.click(screen.getByRole("button", { name: "DeepSeek-V4-Pro-0813" }));
+  fireEvent.click(screen.getByRole("button", { name: "DeepSeek-V4-Pro", exact: true }));
   fireEvent.change(screen.getByRole("slider", { name: "思考强度" }), { target: { value: "2" } });
   expect(loadAgentOptions()).toEqual({ model: "deepseek-v4-pro", effort: "high" });
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "查询今天的安排" } });
@@ -169,7 +247,9 @@ it("searches across providers without changing the current model until a result 
   render(<AgentModelPicker settings={{options:{model:"deepseek-flash",effort:"high"},models:FALLBACK_MODELS,allModels:[...FALLBACK_MODELS.map(m=>({...m,provider:"deepseek" as const})),target],choose,refresh:vi.fn(),refreshing:false,error:""}} disabled={false} hasKey/>);
   fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));fireEvent.click(screen.getByRole("button",{name:"选择模型",exact:true}));
   fireEvent.change(screen.getByLabelText("搜索模型"),{target:{value:"other-model"}});
-  expect(choose).not.toHaveBeenCalled();expect(screen.getByText(/千问 · other-model/)).toBeTruthy();
+  expect(choose).not.toHaveBeenCalled();
+  const result = screen.getByRole("button", {name:"其他服务商模型", exact:true});
+  expect(result.textContent).toBe("其他服务商模型默认（low）千问Qwen");
   fireEvent.click(screen.getByRole("button",{name:"其他服务商模型",exact:true}));
   expect(choose).toHaveBeenCalledWith({provider:"qwen",model:"other-model",effort:"low",preset:"default"});
 });

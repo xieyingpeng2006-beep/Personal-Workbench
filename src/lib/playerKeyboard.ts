@@ -49,7 +49,8 @@ export class PlayerKeyboard {
     if (!key) return;
     if (this.pressed.has(key)) { consume(event); return; }
     if (!this.active() || event.defaultPrevented || event.isComposing || event.keyCode === 229
-      || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || editingTarget(event)) return;
+      || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || editingTarget(event)
+      || (key === " " && event.target instanceof Element && event.target.closest("[data-player-space-native]"))) return;
     consume(event);
     this.pressed.add(key);
     if (event.repeat) return;

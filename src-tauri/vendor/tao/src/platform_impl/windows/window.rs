@@ -709,7 +709,9 @@ impl Window {
         _ => (),
       }
 
-      unsafe {
+      if matches!(&old_fullscreen, Some(Fullscreen::Exclusive(_)))
+        || matches!(&fullscreen, Some(Fullscreen::Exclusive(_)))
+      {
         // There are some scenarios where calling `ChangeDisplaySettingsExW` takes long
         // enough to execute that the DWM thinks our program has frozen and takes over
         // our program's window. When that happens, the `SetWindowPos` call below gets
@@ -719,11 +721,22 @@ impl Window {
         // fine, taking control back from the DWM and ensuring that the `SetWindowPos` call
         // below goes through.
         let mut msg = MSG::default();
-        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+        let _ = unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE) };
       }
 
-      // Update window style
-      WindowState::set_window_flags(window_state.lock(), HWND(window_isize as _), |f| {
+      // Capture the original work-area placement before changing the native
+      // styles. Switching monitors while fullscreen must not overwrite it.
+      if old_fullscreen.is_none() && fullscreen.is_some() {
+        let mut placement = WINDOWPLACEMENT {
+          length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+          ..Default::default()
+        };
+        if unsafe { GetWindowPlacement(hwnd, &mut placement) }.is_ok() {
+          window_state.lock().saved_window = Some(SavedWindow { placement });
+        }
+      }
+
+      let defer_frame = WindowState::set_fullscreen_flags(window_state.lock(), hwnd, |f| {
         f.set(
           WindowFlags::MARKER_EXCLUSIVE_FULLSCREEN,
           matches!(fullscreen, Some(Fullscreen::Exclusive(_))),
@@ -737,15 +750,6 @@ impl Window {
       // Update window bounds
       match &fullscreen {
         Some(fullscreen) => {
-          // Save window bounds before entering fullscreen
-          let placement = unsafe {
-            let mut placement = WINDOWPLACEMENT::default();
-            let _ = GetWindowPlacement(hwnd, &mut placement);
-            placement
-          };
-
-          window_state.lock().saved_window = Some(SavedWindow { placement });
-
           let monitor = match &fullscreen {
             Fullscreen::Exclusive(video_mode) => video_mode.monitor(),
             Fullscreen::Borderless(Some(monitor)) => monitor.clone(),
@@ -758,6 +762,11 @@ impl Window {
           let size: (u32, u32) = monitor.size().into();
 
           unsafe {
+            let flags = if defer_frame {
+              SWP_FRAMECHANGED | SWP_NOZORDER
+            } else {
+              SWP_ASYNCWINDOWPOS | SWP_NOZORDER
+            };
             let _ = SetWindowPos(
               hwnd,
               None,
@@ -765,24 +774,39 @@ impl Window {
               position.1,
               size.0 as i32,
               size.1 as i32,
-              SWP_ASYNCWINDOWPOS | SWP_NOZORDER,
+              flags,
             );
             let _ = InvalidateRgn(hwnd, None, false);
           }
         }
         None => {
-          let mut window_state_lock = window_state.lock();
-          if let Some(SavedWindow { placement }) = window_state_lock.saved_window.take() {
-            drop(window_state_lock);
+          let saved_window = window_state.lock().saved_window.take();
+          if let Some(SavedWindow { placement }) = saved_window {
             unsafe {
               let _ = SetWindowPlacement(hwnd, &placement);
-              let _ = InvalidateRgn(hwnd, None, false);
             }
+          }
+          unsafe {
+            if defer_frame {
+              // The restored position is already applied. Refresh its frame
+              // without moving or activating it again.
+              let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+              );
+            }
+            let _ = InvalidateRgn(hwnd, None, false);
           }
         }
       }
 
       unsafe {
+        // Explorer sees the final monitor/work-area bounds in either direction.
         taskbar_mark_fullscreen(hwnd, fullscreen.is_some());
       }
     });

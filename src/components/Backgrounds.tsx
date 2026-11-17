@@ -1,21 +1,52 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { ConfirmAction } from "./ConfirmAction";
 
-type Target = "app" | "player";
+const targetLabels = { app: "主界面", player: "播放器", player_fullscreen: "全屏播放器" } as const;
+type Target = keyof typeof targetLabels;
+const targets: Target[] = ["app", "player", "player_fullscreen"];
+const presets = [
+  { id: "curves", name: "双色弧形" },
+  { id: "original", name: "原色" },
+] as const;
+type Preset = typeof presets[number]["id"];
+type DefaultBackgrounds = Record<Target, Preset>;
+const presetKey = "wb_default_backgrounds_v1";
+const defaultPresets: DefaultBackgrounds = { app: "curves", player: "curves", player_fullscreen: "curves" };
+const parsePreset = (value: unknown): Preset => value === "original" ? "original" : "curves";
+function loadPresets(): DefaultBackgrounds {
+  try {
+    const saved = JSON.parse(localStorage.getItem(presetKey) ?? "{}");
+    return { app: parsePreset(saved?.app), player: parsePreset(saved?.player), player_fullscreen: parsePreset(saved?.player_fullscreen) };
+  } catch { return defaultPresets; }
+}
 type Kind = "image" | "gif" | "video";
 export interface BackgroundEntry { path: string; kind: Kind; width: number; height: number; bytes: number; modified: number; motion_photo?: { offset: number; length: number } }
 export interface BackgroundResource { entry: BackgroundEntry; url: string | null; error: string | null }
 type Choices = Record<Target, BackgroundResource | null>;
+type History = Record<Target, BackgroundEntry[]>;
+type SavedBackground = BackgroundResource & { history: BackgroundEntry[] };
 type Selection = { token: string; entry: BackgroundEntry; url: string };
-const empty: Choices = { app: null, player: null };
+const empty: Choices = { app: null, player: null, player_fullscreen: null };
+const emptyHistory: History = { app: [], player: [], player_fullscreen: [] };
 type Sound = Record<Target, boolean>;
-const silent: Sound = { app: false, player: false };
+const silent: Sound = { app: false, player: false, player_fullscreen: false };
+const noPlaybackErrors: Record<Target, string> = { app: "", player: "", player_fullscreen: "" };
 const soundKey = "wb_background_sound_v1";
 function loadSound(): Sound {
-  try { const value = JSON.parse(localStorage.getItem(soundKey) ?? "{}"); return { app: value?.app === true, player: value?.player === true }; } catch { return silent; }
+  try {
+    const value = JSON.parse(localStorage.getItem(soundKey) ?? "{}");
+    return {
+      app: value?.app === true,
+      player: value?.player === true,
+      player_fullscreen: (value?.player_fullscreen ?? value?.player) === true,
+    };
+  } catch { return silent; }
 }
 const BackgroundContext = createContext({ choices: empty, busy: false, ready: false, error: "", sound: silent,
-  playbackErrors: { app: "", player: "" }, setSound: (_target: Target, _enabled: boolean) => {},
+  history: emptyHistory, revisit: async (_target: Target, _path: string) => {}, forget: async (_target: Target, _path: string) => {},
+  defaultBackgrounds: defaultPresets, setDefaultBackground: (_target: Target, _preset: Preset) => {},
+  playbackErrors: noPlaybackErrors, setSound: (_target: Target, _enabled: boolean) => {},
   reportPlayback: (_target: Target, _error: string) => {}, choose: async (_target: Target) => {}, reset: async (_target: Target) => {} });
 export const useBackgrounds = () => useContext(BackgroundContext);
 
@@ -57,8 +88,23 @@ export function probeBackground(url: string, kind: Kind, signal: AbortSignal): P
 
 export function BackgroundProvider({ children }: { children: ReactNode }) {
   const [choices,setChoices] = useState<Choices>(empty), [busy,setBusy] = useState(false), [ready,setReady] = useState(false), [error,setError] = useState("");
+  const [history, setHistory] = useState(emptyHistory);
+  const [defaultBackgrounds, setDefaultBackgrounds] = useState(loadPresets);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.appBackdrop = defaultBackgrounds.app;
+    return () => { delete document.documentElement.dataset.appBackdrop; };
+  }, [defaultBackgrounds.app]);
+  const setDefaultBackground = (target: Target, preset: Preset) => {
+    if (defaultBackgrounds[target] === preset) return;
+    const next = { ...defaultBackgrounds, [target]: preset };
+    try {
+      localStorage.setItem(presetKey, JSON.stringify(next));
+      setDefaultBackgrounds(next);
+      setError("");
+    } catch { setError("默认背景设置保存失败"); }
+  };
   const [sound, updateSound] = useState<Sound>(loadSound), soundRef = useRef(sound);
-  const [playbackErrors, setPlaybackErrors] = useState({ app: "", player: "" });
+  const [playbackErrors, setPlaybackErrors] = useState(noPlaybackErrors);
   const setSound = (target: Target, enabled: boolean) => {
     const next = { ...soundRef.current, [target]: enabled };
     try { localStorage.setItem(soundKey, JSON.stringify(next)); soundRef.current = next; updateSound(next); }
@@ -68,7 +114,13 @@ export function BackgroundProvider({ children }: { children: ReactNode }) {
   const owner = useRef<{ active: boolean; controller: AbortController } | null>(null), guard = useRef(false);
   useEffect(() => {
     const current = {active:true,controller:new AbortController()}; owner.current=current;
-    if (isTauri()) void invoke<Choices>("backgrounds_read").then(result => {if(current.active){setChoices(result);setReady(true);}}).catch(cause => {if(current.active)setError(String(cause));});
+    if (isTauri()) void invoke<Choices & { history: History }>("backgrounds_read").then(result => {
+      if (!current.active) return;
+      const { history: savedHistory, ...savedChoices } = result;
+      setChoices({ ...empty, ...savedChoices });
+      setHistory({ ...emptyHistory, ...savedHistory });
+      setReady(true);
+    }).catch(cause => {if(current.active)setError(String(cause));});
     return () => {current.active=false;current.controller.abort();};
   }, []);
   const run = async (task: (current: NonNullable<typeof owner.current>) => Promise<void>) => {
@@ -77,21 +129,32 @@ export function BackgroundProvider({ children }: { children: ReactNode }) {
     try {await task(current);} catch(cause) {if(current.active)setError(String(cause));}
     finally {guard.current=false;if(current.active)setBusy(false);}
   };
-  const choose = (target: Target) => run(async current => {
-    const selected=await invoke<Selection|null>("backgrounds_pick",{target}); if(!selected)return;
+  const apply = (target: Target, selection: () => Promise<Selection | null>) => run(async current => {
+    const selected = await selection();
+    if (!selected) return;
     try {
       if (!current.active) return;
       const size=await probeBackground(selected.url,selected.entry.kind,current.controller.signal);
       if (!current.active) return;
-      const result=await invoke<BackgroundResource>("backgrounds_commit",{target,token:selected.token,...size});
-      if(current.active){setChoices(previous=>({...previous,[target]:result}));reportPlayback(target, "");}
+      const { history: savedHistory, ...resource } = await invoke<SavedBackground>("backgrounds_commit", {target,token:selected.token,...size});
+      if (current.active) {
+        setChoices(previous => ({ ...previous, [target]: resource }));
+        if (savedHistory) setHistory(previous => ({ ...previous, [target]: savedHistory }));
+        reportPlayback(target, "");
+      }
     } finally {await invoke("backgrounds_discard",{token:selected.token});}
+  });
+  const choose = (target: Target) => apply(target, () => invoke("backgrounds_pick", { target }));
+  const revisit = (target: Target, path: string) => apply(target, () => invoke("backgrounds_revisit", { target, path }));
+  const forget = (target: Target, path: string) => run(async current => {
+    const entries = await invoke<BackgroundEntry[]>("backgrounds_forget", { target, path });
+    if (current.active) setHistory(previous => ({ ...previous, [target]: entries }));
   });
   const reset = (target: Target) => run(async current => {
     await invoke("backgrounds_reset",{target});
     if(current.active){setChoices(previous=>({...previous,[target]:null}));reportPlayback(target, "");}
   });
-  return <BackgroundContext.Provider value={{choices,busy,ready,error,choose,reset,sound,setSound,playbackErrors,reportPlayback}}>{children}</BackgroundContext.Provider>;
+  return <BackgroundContext.Provider value={{choices,busy,ready,error,choose,reset,sound,setSound,playbackErrors,reportPlayback,defaultBackgrounds,setDefaultBackground,history,revisit,forget}}>{children}</BackgroundContext.Provider>;
 }
 
 function useMotionVisible(active: boolean) {
@@ -104,7 +167,7 @@ function useMotionVisible(active: boolean) {
   },[]);
   return active && visible && focused && !reduced;
 }
-export function BackgroundSurface({target,active,pure=false}:{target:Target;active:boolean;pure?:boolean}) {
+export function BackgroundSurface({target,active}:{target:Target;active:boolean}) {
   const {choices,sound,setSound,reportPlayback}=useBackgrounds(), resource=choices[target];
   const motion=useMotionVisible(active);
   const [failed,setFailed]=useState(""), [poster,setPoster]=useState<{url:string;data:string}|null>(null);
@@ -124,7 +187,8 @@ export function BackgroundSurface({target,active,pure=false}:{target:Target;acti
     return()=>{alive=false;image.onload=null;image.onerror=null;image.removeAttribute("src");};
   },[url,kind]);
   if(!url || failed===url)return null;
-  return <div className={`custom-background custom-background-${target}${pure?" custom-background-pure":""}`} aria-hidden="true" data-kind={kind} data-motion={motion?"playing":"paused"}>
+  const layerClass = target === "app" ? "custom-background-app" : "custom-background-player";
+  return <div className={`custom-background ${layerClass}`} aria-hidden="true" data-kind={kind} data-motion={motion?"playing":"paused"}>
     {kind==="video"?<BackgroundVideo key={url} url={url} motion={motion} muted={!sound[target]} onError={fail}
       onMutedFallback={()=>{setSound(target,false);reportPlayback(target,"浏览器暂未允许背景声音，画面继续静音播放；可重新开启背景声音。");}}/>
       :kind==="gif"?<img key={`${url}:${motion}`} src={motion?url:poster?.url===url?poster.data:undefined} onError={fail} alt="" />
@@ -155,18 +219,68 @@ function BackgroundVideo({url,motion,muted,onError,onMutedFallback}:{url:string;
   },[motion,url,muted]);
   return <video ref={video} src={url} muted={muted} loop playsInline preload="metadata" onError={onError} onLoadedMetadata={event=>{const el=event.currentTarget;if(!validBackgroundSize("video",el.videoWidth,el.videoHeight))onError();}}/>;
 }
-export function BackgroundSettings() {
-  const {choices,busy,ready,error,choose,reset,sound,setSound,playbackErrors}=useBackgrounds();
-  return <div className="card"><div className="card-h"><h2>个性化背景</h2></div><div className="settings-list">
-    <p className="d background-help">主界面与播放器独立保存。支持JPG动态照片、普通JPG/PNG（≤25MiB）、GIF（≤16MiB）与MP4（≤256MiB）。静态最多1600万像素，动态最多1920×1080等量像素。隐藏、失焦或减少动态效果时暂停动态背景；背景声音可独立关闭，关闭声音不停止画面。</p>
-    {(["app","player"] as const).map(target=><div className="setting-row" key={target}>
-      <div><div className="t">{target==="app"?"主界面背景":"播放器背景"}</div><div className="d background-path" title={choices[target]?.entry.path}>{choices[target]?.entry.path??"使用默认背景"}</div>
+export function BackgroundSettings({ children }: { children?: ReactNode }) {
+  const {choices,busy,ready,error,choose,reset,sound,setSound,playbackErrors,defaultBackgrounds,setDefaultBackground,history,revisit,forget}=useBackgrounds();
+  const [presetTarget, setPresetTarget] = useState<Target>("app");
+  return <div className="card"><div className="card-h"><h2>个性化</h2></div><div className="settings-list">
+    <section className="background-presets setting-row" aria-label="默认背景">
+      <div className="background-presets-heading">
+        <div className="t">默认背景</div>
+        <div className="d">{choices[presetTarget]?.url ? "当前使用自定义背景，恢复默认后将应用所选款式。" : "选择内置款式，随亮暗主题变化。"}</div>
+      </div>
+      <div className="background-preset-targets" role="group" aria-label="默认背景应用位置">
+        {targets.map(target => <button key={target} type="button" aria-pressed={presetTarget === target}
+          onClick={() => setPresetTarget(target)}>{targetLabels[target]}</button>)}
+      </div>
+      <div className="background-preset-strip" data-target={presetTarget} role="group" aria-label={targetLabels[presetTarget] + "默认款式"}>
+        {presets.map(({id,name}) => <button key={id} type="button" className="background-preset" data-preset={id}
+          aria-pressed={defaultBackgrounds[presetTarget] === id} onClick={() => setDefaultBackground(presetTarget,id)}>
+          <span className="background-preset-preview" aria-hidden="true" />
+          <span>{name}</span>
+        </button>)}
+      </div>
+    </section>
+    <p className="d background-help">主界面、普通播放器和全屏播放器分别设置。支持 JPG 动态照片、JPG/PNG（≤25 MiB）、GIF（≤16 MiB）和 MP4（≤256 MiB）。静态最多 1600 万像素，动态最多 1920×1080 等量像素。窗口隐藏、失焦或启用减少动态效果时暂停动态背景。</p>
+    {targets.map(target=><div className="background-custom-settings" key={target}>
+    <div className="setting-row">
+      <div><div className="t">{targetLabels[target]}背景</div><div className="d background-path" title={choices[target]?.entry.path}>{choices[target]?.entry.path??"使用默认背景"}</div>
         {choices[target]?.error&&<div role="alert" className="mp-error">{choices[target]?.error}，已使用默认背景。</div>}
         {choices[target]?.entry.motion_photo&&<div className="d">已识别动态照片</div>}
-        {choices[target]?.entry.kind==="video"&&<label className="background-sound-toggle"><input type="checkbox" role="switch" aria-label={`${target==="app"?"主界面":"播放器"}背景声音`} checked={sound[target]} onChange={event=>setSound(target,event.currentTarget.checked)}/> 背景声音{sound[target]?"已开启":"已关闭"}</label>}
+        {choices[target]?.entry.kind==="video"&&<label className="background-sound-toggle"><input type="checkbox" role="switch" aria-label={`${targetLabels[target]}背景声音`} checked={sound[target]} onChange={event=>setSound(target,event.currentTarget.checked)}/> 背景声音{sound[target]?"已开启":"已关闭"}</label>}
         {playbackErrors[target]&&<div role="status" className="mp-error">{playbackErrors[target]}</div>}</div>
-      <div className="background-actions"><button className="btn btn-soft btn-sm" disabled={busy||!ready} onClick={()=>void choose(target)}>选择{target==="app"?"主界面":"播放器"}背景</button><button className="btn btn-ghost btn-sm" disabled={busy||!ready||!choices[target]} onClick={()=>void reset(target)}>恢复默认</button></div>
+      <div className="background-actions">
+        <button className="btn btn-soft btn-sm" disabled={busy||!ready} onClick={()=>void choose(target)}>选择{targetLabels[target]}背景</button>
+        <ConfirmAction className="btn btn-ghost btn-sm" disabled={busy||!ready||!choices[target]}
+          title={`恢复默认${targetLabels[target]}背景？`}
+          description="将取消当前自定义背景，恢复为默认背景。"
+          confirmLabel="确认恢复" onConfirm={()=>void reset(target)}>恢复默认</ConfirmAction>
+      </div>
+    </div>
+    <details className="background-history">
+      <summary>{targetLabels[target]}背景历史 <span>{history[target].length}</span></summary>
+      {history[target].length === 0 ? <p>暂无历史背景</p> : <ul>
+        {history[target].map(entry => {
+          const name = entry.path.split(/[\\/]/).pop() || entry.path;
+          const current = choices[target]?.entry.path === entry.path && !!choices[target]?.url;
+          return <li key={entry.path}>
+            <div className="background-history-entry">
+              <strong>{name}</strong>{current && <span className="tag tag-soft">当前使用</span>}
+              <div className="background-path" title={entry.path}>{entry.path}</div>
+            </div>
+            <div className="background-actions">
+              <ConfirmAction className="btn btn-soft btn-sm" disabled={busy || !ready || current}
+                title="重新应用背景？" description={`将「${name}」应用到${targetLabels[target]}。`}
+                confirmLabel="确认应用" onConfirm={() => void revisit(target, entry.path)}>重新应用</ConfirmAction>
+              <ConfirmAction className="btn btn-ghost btn-sm" disabled={busy || !ready}
+                title="删除背景历史？" description={`从${targetLabels[target]}的历史中删除「${name}」。${current ? "当前背景和原文件会保留。" : "原文件会保留。"}`}
+                confirmLabel="确认删除" onConfirm={() => void forget(target, entry.path)}>删除记录</ConfirmAction>
+            </div>
+          </li>;
+        })}
+      </ul>}
+    </details>
     </div>)}
-    {busy&&<p role="status">正在校验并保存背景…</p>}{error&&<p role="alert" className="mp-error">{error}</p>}
+    {busy&&<p role="status">正在处理背景设置…</p>}{error&&<p role="alert" className="mp-error">{error}</p>}
+    {children}
   </div></div>;
 }

@@ -6,13 +6,13 @@ export function installAgentFixture({dark}) {
       window.__fileAction=async(id,data)=>{const db=await fileDb;return new Promise((resolve,reject)=>{const tx=db.transaction('files',data===undefined?'readonly':'readwrite');const store=tx.objectStore('files');const request=data===undefined?store.get(id):store.put(data,id);tx.oncomplete=()=>resolve(request.result);tx.onerror=()=>reject(tx.error);});};
 
       window.__emit=(event,payload)=>callbacks.get(listeners.get(event))?.({event,id:1,payload});
-      window.__web=[]; window.__saved=[]; window.isTauri = true; window.__requests = []; window.__badCatalog = false;
+      window.__web=[]; window.__saved=[]; window.__workspaceActions=[]; window.isTauri = true; window.__requests = []; window.__badCatalog = false;
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
         transformCallback: callback => { const id = ++sequence; callbacks.set(id, callback); return id; }, unregisterCallback: id => callbacks.delete(id),
         invoke: async (command, args = {}) => {
-          if (command === 'plugin:sql|load') { await new Promise(resolve=>setTimeout(resolve,180)); return args.db; }
           if (command === 'plugin:sql|select') {
+            if (args.query === 'SELECT 1 AS ready') { await new Promise(resolve=>setTimeout(resolve,180)); return [{ready:1}]; }
             if(args.query.includes('FROM meta WHERE key=') && args.values[0]==='agent_profile') { const profile=localStorage.getItem('_fixture_profile'); return profile ? [{value:profile}] : []; }
             if(args.query.includes('FROM memory')) return JSON.parse(localStorage.getItem('_fixture_memory')||'[]');
             if(args.query.includes('FROM agent_session')) { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); if(args.query.includes('WHERE id=')) return sessions[args.values[0]] ? [{payload:JSON.stringify(sessions[args.values[0]])}] : []; return Object.values(sessions).sort((a,b)=>b.updated-a.updated); }
@@ -31,7 +31,8 @@ export function installAgentFixture({dark}) {
           if (command === 'plugin:event|listen') { listeners.set(args.event, args.handler); return ++sequence; }
           if (command === 'backgrounds_read') return { app: null, player: null };
           if (command.startsWith('agent_web_')) { window.__web.push({command,args}); return null; }
-          if(command==='agent_workspace_pick') return {id:'fixture',path:'D:\\Fixture'};
+          if(command==='agent_workspace_pick') return {id:'fixture',path:'D:\\Fixture',permission:'assist'};
+          if(command==='agent_workspace_permission' || command==='agent_workspace_revoke') { window.__workspaceActions.push({command,args}); return true; }
           if(command==='agent_artifact_save') { window.__saved.push({name:args.name,bytes:atob(args.data).length}); return 'D:\\Fixture\\'+args.name; }
           if (command === 'agent_file_store') { const files=JSON.parse(localStorage.getItem('_fixture_files')||'{}'); const id=String(Object.keys(files).length+1).padStart(64,'0'); files[id]=true; await window.__fileAction(id,args.data); localStorage.setItem('_fixture_files',JSON.stringify(files)); return {id,bytes:atob(args.data).length}; }
           if (command === 'agent_file_read') return window.__fileAction(args.id);
@@ -44,12 +45,16 @@ export function installAgentFixture({dark}) {
           if (command === 'save_api_key' || command === 'delete_api_key') {
             if(window.__failProviderSave) throw Error('合成保存失败');
             const keys=JSON.parse(localStorage.getItem('_fixture_provider_keys')||'{}'); keys[args.provider]=command==='save_api_key'; localStorage.setItem('_fixture_provider_keys',JSON.stringify(keys));
-            if(command==='save_api_key') { const configs=JSON.parse(localStorage.getItem('_fixture_provider_config')||'{}'); configs[args.provider]={region:args.region,workspace:args.workspace}; localStorage.setItem('_fixture_provider_config',JSON.stringify(configs)); }
+            if(command==='save_api_key') { const configs=JSON.parse(localStorage.getItem('_fixture_provider_config')||'{}'); configs[args.provider]={region:args.region,workspace:args.workspace,baseUrl:args.baseUrl}; localStorage.setItem('_fixture_provider_config',JSON.stringify(configs)); }
             return null;
           }
           if (command === 'test_connection') return '合成连接测试完成（不是实际 API 验收）';
           if (command === 'deepseek_models') {
-            if(args?.provider && args.provider!=='deepseek') return [{id:({kimi:'kimi-k3.1-pro',glm:'glm-5.3-flash',qwen:'qwen3.8-flash'})[args.provider],input_modalities:['text']}];
+            if(args?.provider && args.provider!=='deepseek') {
+              const model = { kimi:'kimi-k3.1-pro', glm:'glm-5.3-flash', qwen:'qwen3.8-flash',
+                codex:'gpt-6.1-sol', grok:'grok-4.7', openai:'gpt-5.4-mini', xai:'grok-4.7', gemini:'models/gemini-3.8-flash' }[args.provider];
+              return [{ id: model, ...(['kimi', 'glm', 'qwen'].includes(args.provider) ? { input_modalities: ['text'] } : {}) }];
+            }
             if (window.__badCatalog) throw Error('synthetic unavailable');
             return [ { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash', input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'] } }, { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', input_modalities: ['text'], effort: { supported_levels: ['low', 'high', 'max'] } } ];
           }

@@ -7,7 +7,7 @@ import { Icon } from "../../lib/icons";
 import type { SourceId } from "../../lib/music/types";
 import { CoverImage } from "./CoverImage";
 import { requestAddToPlaylist } from "../../lib/music/playlists";
-import { activeLyricIndex } from "../../lib/music/lrc";
+import { useCurrentLyric } from "../../hooks/useCurrentLyric";
 
 export const MusicProgress = memo(function MusicProgress() {
   const cur = usePlayerValue(() => player.cur);
@@ -26,13 +26,16 @@ export const MusicControls = memo(function MusicControls({ onToggleList }: { onT
   const mode = usePlayerValue(() => player.mode);
   const volume = usePlayerValue(() => player.volume);
   const loading = usePlayerValue(() => player.loading);
-  const p = { playing, mode, volume };
+  const p = { mode, volume };
   return (
         <div className="mp-ctrl">
           <button title="列表" onClick={event => onToggleList(event.currentTarget)}><Icon name="plan" size={17} /></button>
           <button title="上一首" onClick={() => player.prev()}><Icon name="arrow-l" size={18} /></button>
-          <button className="mp-play" title="播放/暂停" aria-busy={loading} onClick={() => player.toggle()}>
-            <Icon name={p.playing ? "pause" : "play"} size={22} />
+          <button className="mp-play" title="播放/暂停" data-playing={playing} aria-busy={loading} onClick={() => player.toggle()}>
+            <span className="mp-play-symbol" aria-hidden="true">
+              <Icon name="play" size={22} />
+              <Icon name="pause" size={22} />
+            </span>
           </button>
           <button title="下一首" onClick={() => player.next()}><Icon name="arrow-r" size={18} /></button>
           <button title={p.mode === "all" ? "列表循环" : "单曲循环"} onClick={() => player.toggleMode()}>
@@ -44,28 +47,38 @@ export const MusicControls = memo(function MusicControls({ onToggleList }: { onT
   );
 });
 
-export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: boolean }) {
+export const MusicLyrics = memo(function MusicLyrics({ full = false, visible = true, offset = 0 }: {
+  full?: boolean; visible?: boolean; offset?: number;
+}) {
   const lyrics = usePlayerValue(() => player.lyrics);
   const loading = usePlayerValue(() => player.lyricsLoading);
   const notice = usePlayerValue(() => player.lyricNotice);
   const local = usePlayerValue(() => player.song?.source === "local" && !player.song.localUrl);
   const song = usePlayerValue(() => player.song);
   const identity = `${song?.source}:${song?.id}`;
+  const panel = useRef<HTMLDivElement | null>(null);
   const lyricBox = useRef<HTMLDivElement | null>(null);
-  const seekToLine = (t: number) => { if (t >= 0) player.seek(t); };
-  const lines = useMemo(() => parseLrc(lyrics), [lyrics]);
-  const activeLine = usePlayerValue(() => activeLyricIndex(lines, player.cur + 0.2));
+  const previewButton = useRef<HTMLButtonElement | null>(null);
+  const lines = useMemo(() => parseLrc(lyrics, offset), [lyrics, offset]);
+  const singingLine = useCurrentLyric(lines, visible);
+  // Keep the first lyric in view during the intro; scaling starts at its cue.
+  const activeLine = lines.length ? Math.max(0, singingLine) : -1;
 
-  /* 歌词自动滚动（只滚容器自身）；用户手动滚动后暂停跟滚 2.5s，前奏不回弹 */
+  /* While browsing, hold the preview long enough to choose either seek action. */
   const holdRef = useRef(0);
-  useEffect(() => { holdRef.current = 0; }, [identity]);
   const cancelScroll = useRef(() => {}), follow = useRef(() => {});
   const drag = useRef<{ id: number; y: number; top: number; moved: boolean; box: HTMLDivElement } | null>(null);
   const suppressClick = useRef(false);
-  const [preview, setPreview] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [preview, setPreview] = useState<{ index: number; top: number } | null>(null);
+  const holdScroll = () => {
+    if (!lines.length || !visible) return;
+    holdRef.current = Date.now() + 5000;
+    follow.current();
+  };
   const previewLine = () => {
-    const box = lyricBox.current;
-    if (!box || !lines.length) return;
+    const box = lyricBox.current, container = panel.current;
+    if (!box || !container || !box.clientHeight || !lines.length) return;
     const rect = box.getBoundingClientRect(), middle = rect.top + box.clientTop + box.clientHeight / 2;
     // Row centres are ordered even when lyrics wrap. Read only the two nearest
     // candidates instead of forcing a layout read for every lyric on each move.
@@ -82,15 +95,25 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
     }
     let closest = Math.min(low, rows.length - 1);
     if (low > 0 && (low === rows.length || middle - centre(low - 1) <= centre(low) - middle)) closest = low - 1;
-    setPreview(closest);
+    const halfRange = Math.max(0, box.clientHeight / 2 - 17);
+    const rowCenter = centre(closest);
+    const top = Math.min(middle + halfRange, Math.max(middle - halfRange, rowCenter)) - container.getBoundingClientRect().top;
+    setPreview(previous => previous?.index === closest && previous.top === top ? previous : { index: closest, top });
+  };
+  const finishBrowse = () => {
+    holdRef.current = 0;
+    setPreview(null);
+    follow.current();
   };
   useEffect(() => {
+    if (!visible) return;
     const move = (event: PointerEvent) => {
       const current = drag.current;
       if (!current || event.pointerId !== current.id) return;
       const delta = event.clientY - current.y;
       if (!current.moved && Math.abs(delta) > 5) {
         current.moved = true;
+        setDragging(true);
         try { current.box.setPointerCapture?.(current.id); } catch { /* pointer already ended */ }
       }
       if (!current.moved) return;
@@ -104,9 +127,12 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
       suppressClick.current = current.moved;
       drag.current = null;
       try { current.box.releasePointerCapture?.(current.id); } catch { /* already released */ }
-      setPreview(null); holdRef.current = 0; follow.current();
+      setDragging(false);
+      if (current.moved && event?.type === "pointerup") holdScroll();
+      else if (event?.type !== "pointerup") finishBrowse();
+      else follow.current();
     };
-    const blur = () => end();
+    const blur = () => { if (drag.current) end(); else finishBrowse(); };
     window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
@@ -116,18 +142,20 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
       window.removeEventListener("pointercancel", end); window.removeEventListener("blur", blur);
       const current = drag.current; drag.current = null; holdRef.current = 0; suppressClick.current = false;
       try { if (current) current.box.releasePointerCapture?.(current.id); } catch { /* detached */ }
-      setPreview(null);
+      setPreview(null); setDragging(false);
     };
-  }, [identity, lines, full]);
-  const holdScroll = () => { holdRef.current = Date.now() + 2500; cancelScroll.current(); follow.current(); };
+  }, [identity, lines, full, visible]);
   useEffect(() => {
+    if (!visible) return;
     let frame = 0, timer: ReturnType<typeof setTimeout> | undefined;
     const cancel = () => { cancelAnimationFrame(frame); clearTimeout(timer); };
     const scroll = () => {
       cancel();
       if (drag.current) return;
       const remaining = holdRef.current - Date.now();
+      if (holdRef.current && previewButton.current?.matches(":focus, :hover")) return;
       if (remaining > 0) { timer = setTimeout(scroll, remaining); return; }
+      if (holdRef.current) { holdRef.current = 0; setPreview(null); }
       const box = lyricBox.current;
       const el = box?.querySelector<HTMLElement>(`[data-line="${activeLine}"]`);
       if (!box || !el || activeLine < 0) return;
@@ -136,10 +164,11 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
       const row = el.getBoundingClientRect(), viewport = box.getBoundingClientRect();
       const target = Math.max(0, Math.min(box.scrollHeight - box.clientHeight,
         box.scrollTop + row.top + row.height / 2 - viewport.top - box.clientTop - box.clientHeight / 2));
-      if (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { box.scrollTop = target; return; }
+      if (document.body.classList.contains("reduce-motion") || !window.matchMedia
+        || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { box.scrollTop = target; return; }
       const from = box.scrollTop, started = performance.now();
       const tick = (time: number) => {
-        const progress = Math.min(1, Math.max(0, (time - started) / 360));
+        const progress = Math.min(1, Math.max(0, (time - started) / 280));
         box.scrollTop = from + (target - from) * (1 - Math.pow(1 - progress, 3));
         if (progress < 1) frame = requestAnimationFrame(tick);
       };
@@ -148,6 +177,7 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
     const resize = () => {
       const box = lyricBox.current;
       if (box && box.clientHeight > 0) box.style.setProperty("--lyric-viewport-height", `${box.clientHeight}px`);
+      if (holdRef.current || drag.current?.moved) previewLine();
       scroll();
     };
     follow.current = scroll; cancelScroll.current = cancel; resize();
@@ -157,28 +187,55 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false }: { full?: 
     if (current) observer?.observe(current);
     window.addEventListener("resize", scroll);
     return () => { cancel(); observer?.disconnect(); window.removeEventListener("resize", scroll); follow.current = () => {}; cancelScroll.current = () => {}; };
-  }, [activeLine, lines, full, identity]);
+  }, [activeLine, lines, full, identity, visible]);
 
+  const target = preview && lines[preview.index];
+  const previewTime = target ? fmtTime(target.time).padStart(5, "0") : "";
   return (
-          <div className={"mp-lyric-panel" + (full ? " mp-lyric-panel-full" : "")}>
+          <div ref={panel} className={"mp-lyric-panel" + (full ? " mp-lyric-panel-full" : "")}>
           {notice && <div className="mp-lyric-hint" role="status">{notice}</div>}
-          {preview !== null && lines[preview] && <div className="mp-lyric-preview-time" role="status" aria-label="拖动歌词时间预览">{fmtTime(lines[preview].time)}</div>}
-          <div className={"mp-lyric" + (full ? " mp-lyric-full" : "") + (preview !== null ? " dragging" : "")} ref={lyricBox} onWheel={holdScroll}
+          <div className={"mp-lyric" + (full ? " mp-lyric-full" : "") + (dragging ? " dragging" : "")}
+            data-timed={lines.length > 0} data-browsing={!!target} ref={lyricBox}
+            role="region" aria-label="歌词" tabIndex={0}
+            onWheel={holdScroll} onScroll={() => { if (holdRef.current || drag.current?.moved) previewLine(); }}
             onPointerDown={event => {
               suppressClick.current = false;
               if (event.button !== 0 || !lines.length || drag.current) return;
-              cancelScroll.current(); holdRef.current = 0;
+              cancelScroll.current();
               drag.current = { id: event.pointerId, y: event.clientY, top: event.currentTarget.scrollTop, moved: false, box: event.currentTarget };
-              previewLine();
             }}
-            onKeyDown={event => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) holdScroll(); }}>
+            onKeyDown={event => {
+              if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) holdScroll();
+            }}>
             {lines.length === 0 && lyrics.trim() ? <div className="mp-untimed-lyrics">{lyrics}</div> : lines.length === 0 ? (
               <div className="mp-lyric-empty">{local && loading ? "♪ 正在匹配歌词" : "♪ 暂无歌词"}{local && <div className="mp-lyric-hint">{loading ? "正在读取本地歌词并查找匹配…" : "可在歌曲详情中重新加载或导入歌词"}</div>}</div>
             ) : lines.map((l, i) => (
-              <div key={i} data-line={i} onClick={event => { if (event.detail > 0 && suppressClick.current) { suppressClick.current = false; return; } seekToLine(l.time); }}
-                className={"mp-line" + (full ? " mp-line-big" : "") + (i === activeLine ? " on" : Math.abs(i - activeLine) <= 2 ? " near" : " distant")}>{l.text}</div>
+              <button key={i} type="button" data-line={i} data-player-space-native
+                data-preview={preview?.index === i} tabIndex={i === (preview?.index ?? activeLine) ? 0 : -1}
+                aria-current={i === singingLine ? "true" : undefined}
+                onClick={event => {
+                  if (event.detail > 0 && suppressClick.current) { suppressClick.current = false; return; }
+                  player.seek(l.time);
+                  finishBrowse();
+                }}
+                className={"mp-line" + (full ? " mp-line-big" : "") + (i === activeLine ? " on" : Math.abs(i - activeLine) <= 2 ? " near" : " distant")}>
+                <span className="mp-line-text">{l.text}</span>
+              </button>
             ))}
           </div>
+          {target && <div className="mp-lyric-guide" style={{ top: preview.top }}>
+            <span className="mp-lyric-guide-time" aria-label="歌词时间预览">{previewTime}</span>
+            <button ref={previewButton} type="button" className="mp-lyric-guide-play" data-player-space-native
+              aria-label={`从 ${previewTime} 播放：${target.text}`} title={`从 ${previewTime} 播放`}
+              onPointerLeave={holdScroll} onBlur={holdScroll}
+              onClick={() => {
+                if (document.activeElement === previewButton.current) lyricBox.current?.focus({ preventScroll: true });
+                player.playFrom(target.time);
+                finishBrowse();
+              }}>
+              <Icon name="play" size={15} />
+            </button>
+          </div>}
           </div>
   );
 });
@@ -202,7 +259,9 @@ function VinylRecord({full,playing,url,identity}:{full:boolean;playing:boolean;u
   </div>;
 }
 
-export const MusicSong = memo(function MusicSong({ full, localLayout = false }: { full: boolean; localLayout?: boolean }) {
+export const MusicSong = memo(function MusicSong({ full, localLayout = false, visible = true, lyricOffset = 0 }: {
+  full: boolean; localLayout?: boolean; visible?: boolean; lyricOffset?: number;
+}) {
   const song = usePlayerValue(() => player.displaySong);
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const playing = usePlayerValue(() => player.playing);
@@ -218,7 +277,7 @@ export const MusicSong = memo(function MusicSong({ full, localLayout = false }: 
             <div className="mp-song-name">{song ? song.name : "还没有播放歌曲"}</div>
             <div className="mp-song-artist">{song ? `${song.artist}${song.album ? " · " + song.album : ""}` : ""}</div>
             {song && <span className="mp-source-label" aria-label="当前播放音源">{sourceLabel}</span>}
-            <MusicLyrics full />
+            <MusicLyrics full visible={visible} offset={lyricOffset} />
           </div>
         </div>
       ) : localLayout ? (
@@ -229,7 +288,7 @@ export const MusicSong = memo(function MusicSong({ full, localLayout = false }: 
           <div className="mp-local-copy">
             <div className="mp-song-name" title={song?.name}>{song ? song.name : "还没有播放歌曲"}</div>
             <div className="mp-song-artist" title={song ? `${song.artist}${song.album ? " · " + song.album : ""}` : undefined}>{song ? `${song.artist}${song.album ? " · " + song.album : ""}` : "从下方曲库选择歌曲播放"}</div>
-            <MusicLyrics />
+            <MusicLyrics visible={visible} offset={lyricOffset} />
           </div>
         </div>
       ) : (
@@ -240,7 +299,7 @@ export const MusicSong = memo(function MusicSong({ full, localLayout = false }: 
             <div className="mp-song-artist">{song ? `${song.artist}${song.album ? " · " + song.album : ""}` : "搜索或从本地曲库添加，双击列表播放"}</div>
             {song && <span className="mp-source-label" aria-label="当前播放音源">{sourceLabel}</span>}
           </div>
-          <MusicLyrics />
+          <MusicLyrics visible={visible} offset={lyricOffset} />
         </div>
       )}
 

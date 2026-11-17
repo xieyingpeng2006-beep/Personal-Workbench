@@ -1,20 +1,20 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AppState, ScheduleEvent, TodoItem, Txn, Priority, TodoStatus, TxnKind, todayStr, RecordInput, AttachmentMeta, EXP_CATS, INC_CATS, ACCOUNTS } from "../lib/types";
+import { AppState, ScheduleEvent, TodoItem, Txn, Priority, TodoStatus, TxnKind, todayStr, RecordInput, AttachmentMeta, EXP_CATS, INC_CATS, ACCOUNTS, type ScheduleDraft } from "../lib/types";
 import { Icon } from "../lib/icons";
 
 export function Modal(props: {
-  type: "schedule" | "todo" | "txn"; id?: string; parentId?: string; state: AppState;
+  type: "schedule" | "todo" | "txn"; id?: string; parentId?: string; scheduleDraft?: ScheduleDraft; state: AppState;
   onSave: (type: "schedule" | "todo" | "txn", id: string | undefined, obj: RecordInput) => Promise<void>;
   onClose: () => void;
 }) {
-  const { type, id, parentId, state, onSave, onClose } = props;
+  const { type, id, parentId, scheduleDraft, state, onSave, onClose } = props;
   const existing = id ? (state[type] as { id: string }[]).find((x) => x.id === id) : undefined;
 
   const [title, setTitle] = useState((existing as ScheduleEvent | TodoItem | undefined)?.标题 || "");
-  const [date, setDate] = useState((existing as ScheduleEvent | Txn | undefined)?.日期 || todayStr());
-  const [start, setStart] = useState((existing as ScheduleEvent | undefined)?.开始时间 || "");
-  const [end, setEnd] = useState((existing as ScheduleEvent | undefined)?.结束时间 || "");
+  const [date, setDate] = useState((existing as ScheduleEvent | Txn | undefined)?.日期 || scheduleDraft?.date || todayStr());
+  const [start, setStart] = useState((existing as ScheduleEvent | undefined)?.开始时间 || scheduleDraft?.start || "");
+  const [end, setEnd] = useState((existing as ScheduleEvent | undefined)?.结束时间 || scheduleDraft?.end || "");
   const [allDay, setAllDay] = useState((existing as ScheduleEvent | undefined)?.全天 || false);
   const [remind, setRemind] = useState((existing as ScheduleEvent | undefined)?.remind || false);
   const [loc, setLoc] = useState((existing as ScheduleEvent | undefined)?.地点 || "");

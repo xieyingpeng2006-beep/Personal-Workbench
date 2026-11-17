@@ -44,7 +44,7 @@ pub fn decide(input: RefreshInput) -> RefreshDecision {
     RefreshDecision::AfterSeconds(10 * 60)
 }
 
-fn backoff_seconds(failure_count: u32) -> u64 {
+pub(super) fn backoff_seconds(failure_count: u32) -> u64 {
     const STEPS: [u64; 5] = [60, 120, 300, 900, 1800];
     let index = failure_count.saturating_sub(1) as usize;
     STEPS[index.min(STEPS.len() - 1)]

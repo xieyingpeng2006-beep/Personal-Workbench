@@ -24,6 +24,7 @@ beforeEach(()=>{
 });
 afterEach(async()=>{cleanup();(await import("../src/lib/player")).player.dispose();vi.useRealTimers();vi.unstubAllGlobals();});
 async function setup(){const {player}=await import("../src/lib/player");await player.setQueue([song],0);await vi.waitFor(()=>expect(player.lyrics).toContain("原歌词"));const {MusicLyrics}=await import("../src/components/music/PlayerParts");render(<MusicLyrics full/>);return player;}
+const lyricRow = (text: string) => screen.getByRole("button", { name: text, exact: true });
 it("searching lyrics from the metadata editor does not submit or close the parent form",async()=>{
   const {LibraryMetadataEditor}=await import("../src/components/music/LibraryDialog");
   const save=vi.fn(async()=>{}),close=vi.fn();
@@ -42,37 +43,46 @@ it("shows untimed embedded lyrics without stage tools or invented seek timestamp
   expect(screen.queryByRole("button",{name:"重新加载歌词"})).toBeNull();
   expect(document.querySelectorAll('[data-line]').length).toBe(0);
 });
-it("drags lyrics with a timestamp, holds follow across timeupdate, and resumes on release without seeking",async()=>{
+it("keeps the dragged lyric and its play action available on release without seeking",async()=>{
   class Pointer extends MouseEvent {pointerId:number;constructor(type:string,init:PointerEventInit){super(type,init);this.pointerId=init.pointerId??1;}}
   vi.stubGlobal("PointerEvent",Pointer);vi.stubGlobal("matchMedia",()=>({matches:true}));
   const player=await setup(),audio=player.audio,src=audio.src,queue=player.queue;
-  const first=screen.getByText("原歌词"),second=screen.getByText("第二句"),box=first.parentElement!;
+  const first=lyricRow("原歌词"),second=lyricRow("第二句"),box=first.parentElement!;
   Object.defineProperties(box,{clientHeight:{value:100},scrollHeight:{value:700}});
   vi.spyOn(box,"getBoundingClientRect").mockReturnValue({top:100,height:100} as DOMRect);
   vi.spyOn(first,"getBoundingClientRect").mockImplementation(()=>({top:240-box.scrollTop,height:20} as DOMRect));
   vi.spyOn(second,"getBoundingClientRect").mockImplementation(()=>({top:440-box.scrollTop,height:20} as DOMRect));
   box.scrollTop=100;fireEvent.pointerDown(first,{pointerId:1,button:0,clientY:300});
   fireEvent.pointerMove(window,{pointerId:1,clientY:150});expect(box.scrollTop).toBe(250);
-  expect(screen.getByLabelText("拖动歌词时间预览").textContent).toBe("0:10");
+  expect(screen.getByLabelText("歌词时间预览").textContent).toBe("00:10");
+  expect(second.getAttribute("data-preview")).toBe("true");
   act(()=>player.seek(11));expect(box.scrollTop).toBe(250);
-  fireEvent.pointerUp(window,{pointerId:1});expect(screen.queryByLabelText("拖动歌词时间预览")).toBeNull();expect(box.scrollTop).toBe(300);
+  fireEvent.pointerUp(window,{pointerId:1});expect(screen.getByLabelText("歌词时间预览")).toBeTruthy();expect(box.scrollTop).toBe(250);
   fireEvent.click(first,{detail:1});expect(audio.currentTime).toBe(11);
+  act(()=>player.toggle());
+  fireEvent.click(screen.getByRole("button",{name:"从 00:10 播放：第二句"}));
+  await vi.waitFor(()=>expect(audio.paused).toBe(false));
+  expect(audio.currentTime).toBe(10);
+  expect(screen.queryByLabelText("歌词时间预览")).toBeNull();
   fireEvent.pointerDown(first,{pointerId:2,button:0,clientY:100});fireEvent.pointerUp(window,{pointerId:2});fireEvent.click(first,{detail:1});expect(audio.currentTime).toBe(0);
   expect(player.audio).toBe(audio);expect(audio.src).toBe(src);expect(player.queue).toBe(queue);
 });
 it("pointer cancellation and focus loss release lyric dragging and unmount removes listeners",async()=>{
   class Pointer extends MouseEvent {pointerId:number;constructor(type:string,init:PointerEventInit){super(type,init);this.pointerId=init.pointerId??1;}}
-  vi.stubGlobal("PointerEvent",Pointer);await setup();const first=screen.getByText("原歌词");
-  fireEvent.pointerDown(first,{pointerId:1,button:0,clientY:100});expect(screen.getByLabelText("拖动歌词时间预览")).toBeTruthy();
-  fireEvent.pointerCancel(window,{pointerId:1});expect(screen.queryByLabelText("拖动歌词时间预览")).toBeNull();
-  fireEvent.pointerDown(first,{pointerId:2,button:0,clientY:100});fireEvent(window,new Event("blur"));expect(screen.queryByLabelText("拖动歌词时间预览")).toBeNull();
+  vi.stubGlobal("PointerEvent",Pointer);await setup();const first=lyricRow("原歌词"),box=first.parentElement!;
+  Object.defineProperties(box,{clientHeight:{value:100},scrollHeight:{value:700}});
+  fireEvent.pointerDown(first,{pointerId:1,button:0,clientY:100});
+  fireEvent.pointerMove(window,{pointerId:1,clientY:75});expect(screen.getByLabelText("歌词时间预览")).toBeTruthy();
+  fireEvent.pointerCancel(window,{pointerId:1});expect(screen.queryByLabelText("歌词时间预览")).toBeNull();
+  fireEvent.pointerDown(first,{pointerId:2,button:0,clientY:100});
+  fireEvent.pointerMove(window,{pointerId:2,clientY:75});fireEvent(window,new Event("blur"));expect(screen.queryByLabelText("歌词时间预览")).toBeNull();
   const remove=vi.spyOn(window,"removeEventListener");cleanup();expect(remove).toHaveBeenCalledWith("pointermove",expect.any(Function));expect(remove).toHaveBeenCalledWith("pointerup",expect.any(Function));
 });
 it("retains the preceding highlight through interlude markers and seeks zero-time lyrics",async()=>{
   const player=await setup(),audio=player.audio;
-  act(()=>player.seek(7));expect(screen.queryByText("...")).toBeNull();expect(screen.getByText("原歌词").classList.contains("on")).toBe(true);
-  act(()=>player.seek(11));expect(screen.getByText("第二句").classList.contains("on")).toBe(true);
-  fireEvent.click(screen.getByText("原歌词"));expect(audio.currentTime).toBe(0);expect(player.audio).toBe(audio);
+  act(()=>player.seek(7));expect(screen.queryByText("...")).toBeNull();expect(lyricRow("原歌词").classList.contains("on")).toBe(true);
+  act(()=>player.seek(11));expect(lyricRow("第二句").classList.contains("on")).toBe(true);
+  fireEvent.click(lyricRow("原歌词"));expect(audio.currentTime).toBe(0);expect(player.audio).toBe(audio);
 });
 it("previews and explicitly binds a searched lyric without changing Audio, position, pause or queue",async()=>{
   const player=await setup();act(()=>{player.seek(27);player.toggle();});const audio=player.audio,src=audio.src,queue=player.queue;
@@ -104,24 +114,25 @@ it("a slow save after switching songs cannot refresh or overwrite the new song",
   await act(async()=>{resolve();});expect(player.song?.id).toBe("new");expect(player.lyrics).toContain("原歌词");
   expect(vi.mocked(invoke).mock.calls.filter(([name])=>name==="lyric_state")).toHaveLength(calls);
 });
-it("smooth scroll cancels during manual browsing, resumes after 2.5s and cleans animation frames",async()=>{
+it("wheel browsing previews the centered lyric for five seconds before following again",async()=>{
   const player=await setup();vi.useFakeTimers();
   vi.stubGlobal("matchMedia",()=>({matches:false}));const frames=new Map<number,FrameRequestCallback>();let sequence=0;
   vi.stubGlobal("requestAnimationFrame",(callback:FrameRequestCallback)=>{frames.set(++sequence,callback);return sequence;});
   vi.stubGlobal("cancelAnimationFrame",(id:number)=>{frames.delete(id);});
-  const line=screen.getByText("第二句"),box=line.parentElement!;
+  const line=lyricRow("第二句"),box=line.parentElement!;
   Object.defineProperty(line,"offsetTop",{value:240});Object.defineProperty(box,"clientHeight",{value:100});
   act(()=>player.seek(11));expect(frames.size).toBe(1);
-  fireEvent.wheel(box);expect(frames.size).toBe(0);box.scrollTop=20;
-  act(()=>{vi.advanceTimersByTime(2499);});expect(box.scrollTop).toBe(20);expect(frames.size).toBe(0);
-  act(()=>{vi.advanceTimersByTime(1);});expect(frames.size).toBe(1);
+  fireEvent.wheel(box);expect(frames.size).toBe(0);box.scrollTop=20;fireEvent.scroll(box);
+  expect(screen.getByLabelText("歌词时间预览")).toBeTruthy();
+  act(()=>{vi.advanceTimersByTime(4999);});expect(box.scrollTop).toBe(20);expect(frames.size).toBe(0);
+  act(()=>{vi.advanceTimersByTime(1);});expect(frames.size).toBe(1);expect(screen.queryByLabelText("歌词时间预览")).toBeNull();
   cleanup();expect(frames.size).toBe(0);expect(vi.getTimerCount()).toBe(0);
 });
 it.each([false,true])("centers within the lyric viewport despite a different offsetParent and follows resized containers (full=%s)",async full=>{
   const player=await setup();cleanup();
   const {MusicLyrics}=await import("../src/components/music/PlayerParts");render(<MusicLyrics full={full}/>);
   vi.stubGlobal("matchMedia",()=>({matches:true}));
-  const line=screen.getByText("第二句"),box=line.parentElement!;
+  const line=lyricRow("第二句"),box=line.parentElement!;
   let height=100,changed!:()=>void;const disconnect=vi.fn();
   vi.stubGlobal("ResizeObserver",class{constructor(callback:()=>void){changed=callback;}observe(){}disconnect=disconnect;});
   Object.defineProperty(line,"offsetTop",{value:1240});
@@ -155,7 +166,38 @@ it("keeps the original song/artist locations through normal/fullscreen toggles w
 async function openTools(){const {LyricTools}=await import("../src/components/music/LyricTools");const view=render(<LyricTools song={song} onClose={()=>view.unmount()}/>);}
 it("centers and highlights the first future lyric during a long introduction without seeking",async()=>{
  const player=await setup(),audio=player.audio;act(()=>{player.lyrics="[00:40]前奏后的第一句\n[00:50]后一句";player.seek(0);});
- expect(screen.getByText("前奏后的第一句").classList.contains("on")).toBe(true);expect(audio.currentTime).toBe(0);
- act(()=>player.seek(51));expect(screen.getByText("后一句").classList.contains("on")).toBe(true);
- act(()=>player.seek(5));expect(screen.getByText("前奏后的第一句").classList.contains("on")).toBe(true);expect(player.audio).toBe(audio);
+ expect(lyricRow("前奏后的第一句").classList.contains("on")).toBe(true);expect(audio.currentTime).toBe(0);
+ expect(lyricRow("前奏后的第一句").hasAttribute("aria-current")).toBe(false);
+ act(()=>player.seek(51));expect(lyricRow("后一句").classList.contains("on")).toBe(true);
+ act(()=>player.seek(5));expect(lyricRow("前奏后的第一句").classList.contains("on")).toBe(true);expect(player.audio).toBe(audio);
+});
+
+it("uses the media clock at the exact cue between timeupdate events and seeks to the calibrated time", async () => {
+  const { player } = await import("../src/lib/player");
+  await player.setQueue([song], 0);
+  await vi.waitFor(() => expect(player.lyrics).toContain("第二句"));
+  Object.defineProperty(player.audio, "readyState", { value: 4 });
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  const frames = new Map<number, FrameRequestCallback>();
+  let sequence = 0;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.set(++sequence, callback); return sequence; });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+  const { MusicLyrics } = await import("../src/components/music/PlayerParts");
+  render(<MusicLyrics offset={-100} />);
+  const advance = (time: number) => act(() => {
+    player.audio.currentTime = time;
+    const pending = [...frames.values()];
+    frames.clear();
+    pending.forEach(callback => callback(performance.now()));
+  });
+  advance(9.89);
+  expect(lyricRow("原歌词").getAttribute("aria-current")).toBe("true");
+  advance(9.9);
+  expect(player.cur).toBe(0);
+  expect(lyricRow("第二句").getAttribute("aria-current")).toBe("true");
+  act(() => player.toggle());
+  expect(frames.size).toBe(0);
+  fireEvent.click(lyricRow("第二句"));
+  expect(player.audio.currentTime).toBe(9.9);
+  expect(player.audio.paused).toBe(true);
 });

@@ -58,6 +58,11 @@ pub struct Completion {
     pub usage: (i64, i64),
     pub usage_received: bool,
     pub done: bool,
+    pub keep_gemini_signature: bool,
+    pub keep_deepseek_extension: bool,
+    pub server_tool_calls: serde_json::Value,
+    pub annotations: serde_json::Value,
+    pub title: Option<String>,
 }
 impl Completion {
     pub fn accept(&mut self, event: &str) -> Result<Option<String>, String> {
@@ -78,6 +83,20 @@ impl Completion {
             self.usage_received = true;
         }
         let delta = &json["choices"][0]["delta"];
+        if self.keep_deepseek_extension {
+            if json["choices"][0]["server_tool_event"]["type"] == "step_reasoning_done" {
+                self.reasoning.clear();
+            }
+            if let Some(calls) = delta.get("server_tool_calls").filter(|value| value.is_array()) {
+                self.server_tool_calls = calls.clone();
+            }
+            if let Some(annotations) = delta.get("annotations").filter(|value| value.is_array()) {
+                self.annotations = annotations.clone();
+            }
+            if let Some(title) = delta["title"].as_str().filter(|title| !title.trim().is_empty()) {
+                self.title = Some(title.chars().take(80).collect());
+            }
+        }
         if let Some(reason) = json["choices"][0]["finish_reason"].as_str() {
             self.finish_reason = Some(reason.into());
         }
@@ -96,6 +115,14 @@ impl Completion {
                 let entry = self.tools.entry(index).or_insert_with(|| serde_json::json!({ "id": "", "type": "function", "function": { "name": "", "arguments": "" } }));
                 if let Some(id) = call["id"].as_str() {
                     entry["id"] = id.into();
+                }
+                if let Some(signature) = call
+                    .pointer("/extra_content/google/thought_signature")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|_| self.keep_gemini_signature)
+                {
+                    entry["extra_content"] =
+                        serde_json::json!({"google":{"thought_signature":signature}});
                 }
                 for field in ["name", "arguments"] {
                     if let Some(part) = call["function"][field].as_str() {
@@ -123,6 +150,18 @@ pub fn parse_usage(value: &serde_json::Value) -> Option<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preserves_signed_deepseek_steps_and_only_the_final_reasoning_for_replay() {
+        let mut completion = Completion { keep_deepseek_extension: true, ..Default::default() };
+        completion.accept(r#"{"choices":[{"delta":{"reasoning_content":"search plan"}}]}"#).unwrap();
+        completion.accept(r#"{"choices":[{"server_tool_event":{"type":"step_reasoning_done"},"delta":{}}]}"#).unwrap();
+        completion.accept(r#"{"choices":[{"delta":{"reasoning_content":"final reasoning","content":"answer"}}]}"#).unwrap();
+        completion.accept(r#"{"choices":[{"delta":{"title":"Example","server_tool_calls":[{"calls":[{"signature":"fixture"}]}],"annotations":[{"type":"url_citation"}]},"finish_reason":"stop"}]}"#).unwrap();
+        assert_eq!(completion.reasoning, "final reasoning");
+        assert_eq!(completion.server_tool_calls[0]["calls"][0]["signature"], "fixture");
+        assert_eq!(completion.annotations[0]["type"], "url_citation");
+        assert_eq!(completion.title.as_deref(), Some("Example"));
+    }
     #[test]
     fn thinking_context_and_usage_survive_null_usage_chunks() {
         let mut completion = Completion::default();
@@ -164,15 +203,22 @@ mod tests {
     }
     #[test]
     fn assembles_tool_fragments_and_requires_done_marker() {
-        let mut completion = Completion::default();
+        let mut completion = Completion {
+            keep_gemini_signature: true,
+            ..Default::default()
+        };
         for part in [
-            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"create_","arguments":"{"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"create_","arguments":"{"},"extra_content":{"google":{"thought_signature":"fixture"}}}]}}]}"#,
             r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"todo","arguments":"}"}}]}}]}"#,
         ] {
             completion.accept(part).unwrap();
         }
         assert_eq!(completion.tools[&0]["function"]["name"], "create_todo");
         assert_eq!(completion.tools[&0]["function"]["arguments"], "{}");
+        assert_eq!(
+            completion.tools[&0]["extra_content"]["google"]["thought_signature"],
+            "fixture"
+        );
         assert!(!completion.done);
         completion.accept("[DONE]").unwrap();
         assert!(completion.done);

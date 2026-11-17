@@ -208,10 +208,34 @@ try {
     await page.getByRole('button',{name:'选择文件夹…'}).click();
     await page.getByRole('button',{name:'选择工作区'}).click();
     await page.getByLabel('搜索工作区').fill('Fixture');
+    const menuChevron = async (trigger, open) => {
+      await trigger.locator('.agent-menu-chevron svg').evaluate(async (arrow, expected) => {
+        await Promise.all(arrow.getAnimations().map(animation => animation.finished.catch(() => {})));
+        const { y, height } = arrow.getBoundingClientRect();
+        const button = arrow.closest('button');
+        const label = button.querySelector('span:not(.agent-menu-chevron)').getBoundingClientRect();
+        if (Math.abs(y + height / 2 - label.y - label.height / 2) > 1) throw Error('chevron is vertically misaligned');
+        const transform = getComputedStyle(arrow).transform;
+        if (expected ? new DOMMatrix(transform).a !== -1 : transform !== 'none') throw Error('chevron did not rotate correctly');
+      }, open);
+    };
+    await menuChevron(page.getByRole('button',{name:'选择工作区'}), true);
+    const workspaceAlignment = await page.locator('.agent-workspace-picker').evaluate(el => ({
+      menu: el.querySelector('.agent-workspace-menu').getBoundingClientRect().right,
+      picker: el.getBoundingClientRect().right,
+      trigger: el.querySelector('[aria-label="选择工作区"]').getBoundingClientRect().right,
+    }));
+    assert(Math.abs(workspaceAlignment.menu - workspaceAlignment.picker) < 1 &&
+      Math.abs(workspaceAlignment.trigger - workspaceAlignment.picker) < 1, 'workspace menu and trigger align to the right');
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-workspace-recent.png');
     await page.getByRole('button',{name:'不在工作区中工作'}).click();
     await page.getByRole('button',{name:'选择工作区'}).click();
-    await page.locator('.agent-workspace-recents button').click();
+    await page.locator('button.agent-workspace-choice').click();
+    await page.getByRole('button',{name:'工作区权限：帮我批准'}).click();
+    await menuChevron(page.getByRole('button',{name:'工作区权限：帮我批准'}), true);
+    await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-workspace-permissions.png');
+    await page.getByRole('button',{name:/^请求批准/}).click();
+    await page.getByRole('button',{name:'工作区权限：请求批准'}).waitFor();
     await page.locator('input[type=file]').setInputFiles([{name:'song.flac',mimeType:'audio/flac',buffer:Buffer.from('synthetic')},{name:'notes.md',mimeType:'text/markdown',buffer:Buffer.from('Synthetic project notes.')}]);
     await page.getByRole('textbox').fill('请按附件制作三份文件');
     await page.getByRole('button',{name:'发送',exact:true}).click();
@@ -234,7 +258,44 @@ try {
     const pdfBase64=await page.evaluate(()=>{const sessions=Object.values(JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'));const a=sessions.find(s=>s.mode==='work').artifacts.find(a=>a.name==='中文报告.pdf');return window.__fileAction(a.sourceId);});
     await writeFile(output+'/'+(dark?'dark':'light')+'-'+width+'-report.pdf',Buffer.from(pdfBase64,'base64'));
 
-    await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'设置',exact:true}).click();
+    await page.getByRole('button',{name:'选择工作区'}).click();
+    assert.equal(await page.locator('.agent-context-usage[open]').count(),0);
+    await page.getByRole('button',{name:'管理工作区 Fixture'}).click();
+    const assertHover = async name => {
+      const button = page.getByRole('button',{name,exact:true});
+      await page.mouse.move(3, 3);
+      const base = await button.evaluate(el => getComputedStyle(el).boxShadow);
+      await button.hover();
+      assert.notEqual(await button.evaluate(el => getComputedStyle(el).boxShadow), base, name + ' should respond to hover');
+    };
+    await assertHover('归档工作区');
+    await assertHover('删除工作区');
+    await page.getByRole('button',{name:'归档工作区',exact:true}).click();
+    await assertHover('取消');
+    await page.getByRole('button',{name:'确认归档'}).click();
+    await page.getByRole('button',{name:'已归档'}).click();
+    await page.getByRole('button',{name:'管理工作区 Fixture'}).click();
+    await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-workspace-archive.png');
+    await page.getByRole('button',{name:'恢复工作区'}).click();
+    await page.getByRole('button',{name:'最近',exact:true}).click();
+    await page.getByRole('button',{name:'管理工作区 Fixture'}).click();
+    await page.getByRole('button',{name:'删除工作区',exact:true}).click();
+    await page.getByRole('button',{name:'确认删除'}).click();
+    await page.getByText('暂无最近工作区').waitFor();
+    assert.equal(await page.evaluate(()=>window.__workspaceActions.filter(row=>row.command==='agent_workspace_revoke').length),1);
+    await page.keyboard.press('Escape');
+    if (process.env.WB_UI_WORKSPACE_ONLY) {
+      const sessions = page.locator('.agent-panel').getByRole('button',{name:'历史会话'});
+      await sessions.click();
+      await menuChevron(sessions, true);
+      await page.keyboard.press('Escape');
+      await menuChevron(sessions, false);
+      report.scenarios.push({width,height,dark,workspaceAlignment,archived:true,restored:true,deleted:true,permission:"ask",saved});
+      await context.close();
+      continue;
+    }
+    await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'用量中心',exact:true}).click();
+    await page.getByRole('button',{name:'凭据管理',exact:true}).click();
     await page.getByText('ElevenLabs 音频服务',{exact:true}).scrollIntoViewIfNeeded();
     assert.equal(await page.getByLabel('ElevenLabs API Key').getAttribute('type'),'password');
     await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-audio-settings.png'});
@@ -287,7 +348,7 @@ try {
     await page.locator('.agent-artifact').filter({hasText:'测试歌曲.mp3'}).getByRole('button',{name:'另存为'}).click();
     await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'设置',exact:true}).click();
     const providerSettings=page.locator('.agent-provider-form');
-    for(const [provider,label,model] of [['kimi','Kimi','kimi-k3.1-pro'],['glm','智谱 GLM','glm-5.3-flash'],['qwen','千问','qwen3.8-flash']]) {
+    for(const [provider,label,model] of [['kimi','Kimi','Kimi K3.1 Pro'],['glm','智谱 GLM','GLM-5.3-Flash'],['qwen','千问','Qwen3.8-Flash']]) {
       await page.getByRole('group',{name:'配置 API 服务商'}).getByRole('button',{name:label,exact:true}).click();
       await providerSettings.getByLabel(label+' API Key',{exact:true}).fill('synthetic-browser-key');
       if(provider==='qwen') {

@@ -51,19 +51,24 @@ it("discovers a chrome class added to an existing node and releases it when remo
   el.classList.remove("chrome-surface");await settle();expect(el.dataset.liquidGlass).toBeUndefined();expect(published).toHaveLength(0);
 });
 
-it("enables compact chrome only over its visible wallpaper and restores theme surfaces on removal", async () => {
+it("enables sidebar and compact chrome refraction over wallpaper and restores theme surfaces on removal", async () => {
   const controls=surface(); controls.className="window-controls chrome-surface";
   const identity=surface(); identity.className="topbar-identity chrome-surface";
-  const io=install(); io.show(controls); io.show(identity); await settle();
+  const sidebar=document.createElement("aside"); sidebar.className="sidebar-shell";
+  const rail=surface(); rail.className="island-surface"; sidebar.append(rail); document.body.append(sidebar);
+  const io=install(); io.show(controls); io.show(identity); io.show(rail); await settle();
   expect(published).toHaveLength(0);
+  expect(rail.dataset.liquidGlass).toBeUndefined();
   const app=document.createElement("div");app.className="custom-background custom-background-app";app.dataset.kind="image";document.body.append(app);await settle();
   expect(controls.dataset.liquidGlass).toBe("ready");expect(identity.dataset.liquidGlass).toBe("ready");
+  expect(rail.dataset.liquidGlass).toBe("ready");
   expect(published[0].singleRefraction).toBe(false);
   app.dataset.kind="video";await settle();expect(published[0].singleRefraction).toBe(true);
   const player=document.createElement("div");player.className="mp-mask hidden";document.body.append(player);await settle();
   player.classList.remove("hidden");await settle();expect(controls.dataset.liquidGlass).toBeUndefined();expect(identity.dataset.liquidGlass).toBe("ready");
   player.classList.add("hidden");await settle();expect(controls.dataset.liquidGlass).toBe("ready");
   app.remove();await settle();expect(published).toHaveLength(0);expect(controls.style.getPropertyValue("--liquid-filter")).toBe("");
+  expect(rail.dataset.liquidGlass).toBeUndefined();
 });
 
 it("selects moving-background refraction independently, reuses maps, and restores RGB after reset", async () => {
@@ -87,6 +92,22 @@ it("selects moving-background refraction independently, reuses maps, and restore
   appBackground.remove(); await settle(); expect(mode(app)).toBe(false);
   expect(material.createLensMap).toHaveBeenCalledTimes(1);
   document.body.classList.add("reduce-transparency"); await settle(); expect(published).toHaveLength(0);
+});
+
+it("uses frosted controls on the default light background and preserves wallpaper and fullscreen refraction", async () => {
+  document.documentElement.dataset.theme = "light";
+  const dock = surface(), bar = surface(); bar.className = "mp-bar";
+  const player = document.createElement("div"); player.className = "mp-mask"; player.append(bar); document.body.append(player);
+  const io = install(); io.show(dock); io.show(bar); await settle();
+  expect(published).toHaveLength(0);
+  const wallpaper = document.createElement("div"); wallpaper.className = "custom-background custom-background-app"; document.body.append(wallpaper);
+  await settle();
+  expect(dock.dataset.liquidGlass).toBe("ready");
+  expect(bar.dataset.liquidGlass).toBeUndefined();
+  wallpaper.remove();
+  player.classList.add("mp-pure"); await settle();
+  expect(dock.dataset.liquidGlass).toBeUndefined();
+  expect(bar.dataset.liquidGlass).toBe("ready");
 });
 
 it("retains lens texture, neutral correction and alpha while removing two color passes only in the dynamic mode", () => {

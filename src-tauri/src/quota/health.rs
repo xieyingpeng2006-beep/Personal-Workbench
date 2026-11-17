@@ -79,6 +79,7 @@ mod tests {
 
     fn snapshot(status: ProviderStatus, remaining: Option<f64>) -> ProviderSnapshot {
         ProviderSnapshot {
+            subscription_resets: None,
             provider: ProviderId::Codex,
             account_id: None,
             display_name: "Codex".into(),

@@ -1,8 +1,8 @@
 {
   "verified": "2026-11-01",
   "deepseek": [
-    {"id":"deepseek-flash","name":"DeepSeek-V4.1-Flash-1017","image":true,"context":1000000,"reasoning":"deepseek","default":"low"},
-    {"id":"deepseek-v4-pro","name":"DeepSeek-V4-Pro-0813","context":1000000,"reasoning":"deepseek","default":"low"}
+    {"id":"deepseek-flash","name":"DeepSeek-V4.1-Flash","image":true,"context":1000000,"reasoning":"deepseek","default":"low"},
+    {"id":"deepseek-v4-pro","name":"DeepSeek-V4-Pro","context":1000000,"reasoning":"deepseek","default":"low"}
   ],
   "kimi": [
     {"id":"kimi-k3.1-pro-highspeed","name":"Kimi K3.1 Pro Highspeed","context":1000000,"reasoning":"effort","default":"max"},
@@ -18,6 +18,29 @@
     {"id":"glm-5.3-flashx","name":"GLM-5.3-FlashX","image":true,"context":1000000,"reasoning":"glm","default":"max"},
     {"id":"glm-5.2","name":"GLM-5.2","context":1000000,"reasoning":"glm-high-max","default":"max"},
     {"id":"glm-4.7-flash","name":"GLM-4.7-Flash","context":200000}
+  ],
+  "codex": [
+    {"id":"gpt-6.1-sol","name":"GPT-6.1 Sol","context":500000,"levels":["low","medium","high","xhigh","max","ultra"]},
+    {"id":"gpt-6-astra","name":"GPT-6 Astra","levels":["low","medium","high","xhigh","max","ultra"]},
+    {"id":"gpt-6.1-terra","name":"GPT-6.1 Terra","levels":["low","medium","high","xhigh","max"]},
+    {"id":"gpt-6-luna","name":"GPT-6 Luna","levels":["low","medium","high","xhigh","max"]}
+  ],
+  "grok": [
+    {"id":"grok-4.7","name":"Grok 4.7","context":500000,"levels":["low","medium","high","xhigh"]},
+    {"id":"grok-4.6","name":"Grok 4.6","levels":["low","medium","high","xhigh"]},
+    {"id":"grok-4.5","name":"Grok 4.5","levels":["low","medium","high"]},
+    {"id":"grok-build-0.1","name":"Grok Build 0.1"}
+  ],
+  "openai": [
+    {"id":"gpt-5.4-mini","name":"GPT-5.4 Mini","image":true,"context":400000,"levels":["low","medium","high","xhigh"]},
+    {"id":"gpt-6.1-sol","name":"GPT-6.1 Sol","image":true,"levels":["low","medium","high","xhigh","max"]},
+    {"id":"gpt-6-astra","name":"GPT-6 Astra","image":true,"levels":["low","medium","high","xhigh","max"]}
+  ],
+  "xai": [
+    {"id":"grok-4.7","name":"Grok 4.7","image":true,"context":500000,"levels":["low","medium","high","xhigh"]}
+  ],
+  "gemini": [
+    {"id":"gemini-3.8-flash","name":"Gemini 3.8 Flash","image":true,"context":1000000,"levels":["low","medium","high"]}
   ],
   "qwen": [
     {"id":"qwen3.8-flash","name":"Qwen3.8-Flash","image":true,"reasoning":"qwen38","default":"xhigh"},

@@ -13,7 +13,7 @@ export function AppDialogs({ dialogs, applications, state, onSave, showToast }: 
   const { modal, closeModal, appsManage, setAppsManage, searchOpen, setSearchOpen, searchQuery, setSearchQuery, searchResults, searchInputRef, helpOpen, setHelpOpen } = dialogs;
   return <>
     <AppsManagerDialog open={appsManage} applications={applications} showToast={showToast} onClose={() => setAppsManage(false)} />
-      {modal && (        <Modal type={modal.type} id={modal.id} parentId={modal.parentId} state={state}
+      {modal && (        <Modal type={modal.type} id={modal.id} parentId={modal.parentId} scheduleDraft={modal.scheduleDraft} state={state}
           onSave={onSave}
           onClose={closeModal} />
       )}

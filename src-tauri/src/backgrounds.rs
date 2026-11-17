@@ -6,7 +6,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    io::Read,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -18,12 +19,15 @@ use tauri_plugin_dialog::DialogExt;
 pub enum Target {
     App,
     Player,
+    #[serde(rename = "player_fullscreen")]
+    PlayerFullscreen,
 }
 impl Target {
     fn slot(self) -> &'static str {
         match self {
             Self::App => "app",
             Self::Player => "player",
+            Self::PlayerFullscreen => "player_fullscreen",
         }
     }
 }
@@ -44,19 +48,57 @@ pub struct Entry {
     height: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     motion_photo: Option<crate::motion_photo::Clip>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backup_id: Option<String>,
 }
 #[derive(Deserialize, Serialize)]
 struct Config {
     version: u8,
     app: Option<Entry>,
     player: Option<Entry>,
+    player_fullscreen: Option<Entry>,
+    #[serde(default)]
+    history: History,
+}
+const HISTORY_LIMIT: usize = 20;
+
+#[derive(Default, Deserialize, Serialize)]
+struct History {
+    app: Vec<Entry>,
+    player: Vec<Entry>,
+    player_fullscreen: Vec<Entry>,
+}
+impl History {
+    fn get_mut(&mut self, target: Target) -> &mut Vec<Entry> {
+        match target {
+            Target::App => &mut self.app,
+            Target::Player => &mut self.player,
+            Target::PlayerFullscreen => &mut self.player_fullscreen,
+        }
+    }
+    fn find(&self, target: Target, path: &str) -> Option<&Entry> {
+        let entries = match target {
+            Target::App => &self.app,
+            Target::Player => &self.player,
+            Target::PlayerFullscreen => &self.player_fullscreen,
+        };
+        entries.iter().find(|entry| entry.path == path)
+    }
+    fn remember(&mut self, target: Target, entry: &Entry) {
+        let entries = self.get_mut(target);
+        entries.retain(|old| old.path != entry.path);
+        entries.insert(0, entry.clone());
+        entries.truncate(HISTORY_LIMIT);
+    }
 }
 impl Default for Config {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 3,
             app: None,
             player: None,
+            player_fullscreen: None,
+            history: History::default(),
         }
     }
 }
@@ -65,12 +107,14 @@ impl Config {
         match target {
             Target::App => &self.app,
             Target::Player => &self.player,
+            Target::PlayerFullscreen => &self.player_fullscreen,
         }
     }
     fn set(&mut self, target: Target, entry: Option<Entry>) {
         match target {
             Target::App => self.app = entry,
             Target::Player => self.player = entry,
+            Target::PlayerFullscreen => self.player_fullscreen = entry,
         }
     }
 }
@@ -79,6 +123,7 @@ struct Pending {
     target: Target,
     entry: Entry,
     expires: Instant,
+    from_history: bool,
 }
 #[derive(Default)]
 pub struct BackgroundState(tokio::sync::Mutex<HashMap<String, Pending>>);
@@ -92,6 +137,14 @@ pub struct Resource {
 pub struct Backgrounds {
     app: Option<Resource>,
     player: Option<Resource>,
+    player_fullscreen: Option<Resource>,
+    history: History,
+}
+#[derive(Serialize)]
+pub struct SavedBackground {
+    #[serde(flatten)]
+    resource: Resource,
+    history: Vec<Entry>,
 }
 #[derive(Serialize)]
 pub struct Selection {
@@ -199,6 +252,7 @@ fn inspect(path: &Path) -> Result<Entry, String> {
         width,
         height,
         motion_photo,
+        backup_id: None,
     })
 }
 fn unchanged(entry: &Entry) -> Result<(), String> {
@@ -213,24 +267,232 @@ fn unchanged(entry: &Entry) -> Result<(), String> {
     }
     dimensions(entry.kind, entry.width, entry.height)
 }
+fn upgrade_motion_photo(entry: Entry) -> Entry {
+    if entry.backup_id.is_none() && entry.kind == Kind::Image && entry.motion_photo.is_none() {
+        if let Ok(current) = inspect(Path::new(&entry.path)) {
+            if current.motion_photo.is_some()
+                && current.bytes == entry.bytes
+                && current.modified == entry.modified
+            {
+                return current;
+            }
+        }
+    }
+    entry
+}
+fn backup_dir(config_path: &Path) -> PathBuf {
+    config_path.with_file_name("background-backups")
+}
+
+fn backup_path(config_path: &Path, entry: &Entry) -> Result<PathBuf, String> {
+    let id = entry.backup_id.as_deref().ok_or("此背景暂无副本")?;
+    let uuid = uuid::Uuid::parse_str(id).map_err(|_| "背景副本编号无效")?;
+    let extension = Path::new(&entry.path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !["jpg", "jpeg", "png", "gif", "mp4"].contains(&extension.as_str()) {
+        return Err("背景副本格式无效".into());
+    }
+    Ok(backup_dir(config_path).join(format!("{uuid}.{extension}")))
+}
+
+fn media_path(config_path: &Path, entry: &Entry) -> Result<PathBuf, String> {
+    if entry.backup_id.is_none() {
+        unchanged(entry)?;
+        return Ok(PathBuf::from(&entry.path));
+    }
+    let path = backup_path(config_path, entry)?;
+    let metadata = fs::symlink_metadata(&path).map_err(|_| "背景副本已丢失，请重新选择原文件")?;
+    if !metadata.is_file() || metadata.len() != entry.bytes {
+        return Err("背景副本已损坏，请重新选择原文件".into());
+    }
+    let expected = fs::canonicalize(config_path.parent().ok_or("背景配置目录无效")?)
+        .map_err(|e| e.to_string())?
+        .join("background-backups")
+        .join(path.file_name().ok_or("背景副本文件名无效")?);
+    let actual = fs::canonicalize(&path).map_err(|e| e.to_string())?;
+    if actual != expected {
+        return Err("背景副本路径无效".into());
+    }
+    Ok(actual)
+}
+
+fn create_backup(config_path: &Path, entry: &mut Entry) -> Result<(), String> {
+    if entry.backup_id.is_some() {
+        return media_path(config_path, entry).map(|_| ());
+    }
+    unchanged(entry)?;
+    let dir = backup_dir(config_path);
+    fs::create_dir_all(&dir).map_err(|e| format!("无法创建背景副本目录：{e}"))?;
+    let parent = fs::canonicalize(config_path.parent().ok_or("背景配置目录无效")?)
+        .map_err(|e| e.to_string())?;
+    if fs::canonicalize(&dir).map_err(|e| e.to_string())? != parent.join("background-backups") {
+        return Err("背景副本目录无效".into());
+    }
+    let mut snapshot = entry.clone();
+    snapshot.backup_id = Some(uuid::Uuid::new_v4().to_string());
+    let path = backup_path(config_path, &snapshot)?;
+    let input = fs::File::open(&entry.path).map_err(|e| format!("无法读取原背景：{e}"))?;
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| format!("无法创建背景副本：{e}"))?;
+    let result = (|| {
+        let bytes = io::copy(&mut input.take(entry.bytes + 1), &mut output)
+            .map_err(|e| format!("保存背景副本失败：{e}"))?;
+        if bytes != entry.bytes {
+            return Err("复制期间背景文件已改变".into());
+        }
+        unchanged(entry)?;
+        let copied = inspect(&path)?;
+        if copied.kind != entry.kind
+            || copied.motion_photo != entry.motion_photo
+            || (entry.kind != Kind::Video
+                && (copied.width, copied.height) != (entry.width, entry.height))
+        {
+            return Err("背景副本校验失败".into());
+        }
+        output
+            .sync_all()
+            .map_err(|e| format!("保存背景副本失败：{e}"))
+    })();
+    drop(output);
+    if let Err(error) = result {
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
+    entry.backup_id = snapshot.backup_id;
+    Ok(())
+}
 fn load(path: &Path) -> Result<Config, String> {
     let Some(text) = files::read_optional(path)? else {
         return Ok(Config::default());
     };
-    let config: Config =
+    let mut config: Config =
         serde_json::from_str(&text).map_err(|e| format!("背景配置损坏，原文件已保留：{e}"))?;
-    if config.version != 1 {
-        return Err("不支持的背景配置版本，原文件已保留".into());
+    if config.version == 1 {
+        config.player_fullscreen = config.player.clone();
+    }
+    match config.version {
+        1 | 2 => {
+            for target in [Target::App, Target::Player, Target::PlayerFullscreen] {
+                if let Some(entry) = config.get(target).clone() {
+                    let entry = upgrade_motion_photo(entry);
+                    config.history.remember(target, &entry);
+                    config.set(target, Some(entry));
+                }
+            }
+            config.version = 3;
+        }
+        3 => {}
+        _ => return Err("不支持的背景配置版本，原文件已保留".into()),
     }
     Ok(config)
 }
-fn save(path: &Path, target: Target, entry: Option<Entry>) -> Result<(), String> {
+fn save(path: &Path, target: Target, entry: Option<Entry>) -> Result<Vec<Entry>, String> {
     let mut config = load(path)?;
+    if let Some(entry) = &entry {
+        config.history.remember(target, entry);
+    }
     config.set(target, entry);
+    write_config(path, &config)?;
+    Ok(std::mem::take(config.history.get_mut(target)))
+}
+fn write_config(path: &Path, config: &Config) -> Result<(), String> {
     files::atomic_write(
         path,
-        &serde_json::to_vec(&config).map_err(|e| e.to_string())?,
+        &serde_json::to_vec(config).map_err(|e| e.to_string())?,
     )
+}
+fn prune_backups(path: &Path, config: &Config) {
+    let mut retained = std::collections::HashSet::new();
+    for target in [Target::App, Target::Player, Target::PlayerFullscreen] {
+        let history = match target {
+            Target::App => &config.history.app,
+            Target::Player => &config.history.player,
+            Target::PlayerFullscreen => &config.history.player_fullscreen,
+        };
+        for entry in config.get(target).iter().chain(history) {
+            if let Ok(path) = backup_path(path, entry) {
+                if let Some(name) = path.file_name() {
+                    retained.insert(name.to_os_string());
+                }
+            }
+        }
+    }
+    let dir = backup_dir(path);
+    let Some(parent) = path
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok())
+    else {
+        return;
+    };
+    if fs::canonicalize(&dir).ok().as_ref() != Some(&parent.join("background-backups")) {
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for file in entries.flatten() {
+            let file_path = file.path();
+            let managed = file_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| uuid::Uuid::parse_str(stem).is_ok())
+                && file_path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ["jpg", "jpeg", "png", "gif", "mp4"].contains(&ext));
+            if managed && !retained.contains(&file.file_name()) {
+                let _ = fs::remove_file(file_path);
+            }
+        }
+    }
+}
+
+fn backfill_backups(path: &Path, config: &mut Config) -> Result<(), String> {
+    let mut changed = false;
+    let mut copies: HashMap<String, Entry> = HashMap::new();
+    let mut backfill = |entry: &mut Entry| {
+        if entry.backup_id.is_some() {
+            return;
+        }
+        if let Some(copy) = copies.get(&entry.path).filter(|copy| {
+            copy.bytes == entry.bytes && copy.modified == entry.modified && copy.kind == entry.kind
+        }) {
+            entry.backup_id.clone_from(&copy.backup_id);
+            changed = true;
+        } else if create_backup(path, entry).is_ok() {
+            copies.insert(entry.path.clone(), entry.clone());
+            changed = true;
+        }
+    };
+    for target in [Target::App, Target::Player, Target::PlayerFullscreen] {
+        if let Some(mut entry) = config.get(target).clone() {
+            backfill(&mut entry);
+            config.set(target, Some(entry));
+        }
+        for entry in config.history.get_mut(target) {
+            backfill(entry);
+        }
+    }
+    if changed {
+        write_config(path, config)?;
+    }
+    prune_backups(path, config);
+    Ok(())
+}
+
+fn remove_history(path: &Path, target: Target, entry_path: &str) -> Result<Vec<Entry>, String> {
+    let mut config = load(path)?;
+    config
+        .history
+        .get_mut(target)
+        .retain(|entry| entry.path != entry_path);
+    write_config(path, &config)?;
+    prune_backups(path, &config);
+    Ok(std::mem::take(config.history.get_mut(target)))
 }
 fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let directory = app.path().app_config_dir().map_err(|e| e.to_string())?;
@@ -243,9 +505,18 @@ fn grant(
     slot: &str,
     entry: &Entry,
 ) -> Result<String, String> {
+    let (path, url) = prepare_grant(window, entry)?;
+    library
+        .grants
+        .background(window.label(), slot, Some(path))?;
+    prune_motion_cache(window.app_handle(), library);
+    Ok(url)
+}
+fn prepare_grant(window: &tauri::Webview, entry: &Entry) -> Result<(PathBuf, String), String> {
+    let path = media_path(&config_path(window.app_handle())?, entry)?;
     let path = if let Some(clip) = &entry.motion_photo {
         crate::motion_photo::extract(
-            Path::new(&entry.path),
+            &path,
             clip,
             &window
                 .app_handle()
@@ -255,7 +526,7 @@ fn grant(
                 .join("background-motion"),
         )?
     } else {
-        PathBuf::from(&entry.path)
+        path
     };
     window
         .asset_protocol_scope()
@@ -264,11 +535,7 @@ fn grant(
     let url = window
         .convert_file_src(&path, None)
         .map_err(|e| e.to_string())?;
-    library
-        .grants
-        .background(window.label(), slot, Some(path))?;
-    prune_motion_cache(window.app_handle(), library);
-    Ok(url)
+    Ok((path, url))
 }
 fn prune_motion_cache(app: &tauri::AppHandle, library: &LibraryState) {
     if let Err(error) = try_prune_motion_cache(app, library) {
@@ -290,20 +557,11 @@ fn resource(
     target: Target,
     entry: Option<Entry>,
 ) -> Option<Resource> {
-    entry.map(|mut entry| {
+    entry.map(|entry| {
         // Existing JPG preferences predate motion-photo support. Upgrade the
         // returned resource only when the original file is still unchanged.
-        if entry.kind == Kind::Image && entry.motion_photo.is_none() {
-            if let Ok(current) = inspect(Path::new(&entry.path)) {
-                if current.motion_photo.is_some()
-                    && current.bytes == entry.bytes
-                    && current.modified == entry.modified
-                {
-                    entry = current;
-                }
-            }
-        }
-        let result = unchanged(&entry).and_then(|()| grant(window, library, target.slot(), &entry));
+        let entry = upgrade_motion_photo(entry);
+        let result = grant(window, library, target.slot(), &entry);
         match result {
             Ok(url) => Resource {
                 entry,
@@ -326,7 +584,14 @@ pub async fn backgrounds_read(
     library: tauri::State<'_, LibraryState>,
 ) -> Result<Backgrounds, String> {
     let _guard = state.0.lock().await;
-    let config = load(&config_path(&app)?)?;
+    let path = config_path(&app)?;
+    let config = tauri::async_runtime::spawn_blocking(move || {
+        let mut config = load(&path)?;
+        backfill_backups(&path, &mut config)?;
+        Ok::<_, String>(config)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     Ok(Backgrounds {
         app: resource(
             &window,
@@ -340,6 +605,13 @@ pub async fn backgrounds_read(
             Target::Player,
             config.get(Target::Player).clone(),
         ),
+        player_fullscreen: resource(
+            &window,
+            &library,
+            Target::PlayerFullscreen,
+            config.get(Target::PlayerFullscreen).clone(),
+        ),
+        history: config.history,
     })
 }
 #[tauri::command]
@@ -369,6 +641,62 @@ pub async fn backgrounds_pick(
         return Ok(None);
     };
     let mut pending = state.0.lock().await;
+    preview(&window, &library, &mut pending, target, entry, false).map(Some)
+}
+
+#[tauri::command]
+pub async fn backgrounds_revisit(
+    window: tauri::Webview,
+    state: tauri::State<'_, BackgroundState>,
+    library: tauri::State<'_, LibraryState>,
+    target: Target,
+    path: String,
+) -> Result<Selection, String> {
+    let mut pending = state.0.lock().await;
+    let config = load(&config_path(window.app_handle())?)?;
+    let entry = config
+        .history
+        .find(target, &path)
+        .ok_or("这条背景历史已不存在")?
+        .clone();
+    preview(&window, &library, &mut pending, target, entry, true)
+}
+
+#[tauri::command]
+pub async fn backgrounds_forget(
+    window: tauri::Webview,
+    state: tauri::State<'_, BackgroundState>,
+    library: tauri::State<'_, LibraryState>,
+    target: Target,
+    path: String,
+) -> Result<Vec<Entry>, String> {
+    let mut pending = state.0.lock().await;
+    let history = remove_history(&config_path(window.app_handle())?, target, &path)?;
+    let stale: Vec<_> = pending
+        .iter()
+        .filter(|(_, entry)| {
+            entry.from_history && entry.target == target && entry.entry.path == path
+        })
+        .map(|(token, entry)| (token.clone(), entry.owner.clone()))
+        .collect();
+    for (token, owner) in stale {
+        library
+            .grants
+            .background(&owner, &format!("preview:{token}"), None)?;
+        pending.remove(&token);
+    }
+    prune_motion_cache(window.app_handle(), &library);
+    Ok(history)
+}
+
+fn preview(
+    window: &tauri::Webview,
+    library: &LibraryState,
+    pending: &mut HashMap<String, Pending>,
+    target: Target,
+    entry: Entry,
+    from_history: bool,
+) -> Result<Selection, String> {
     let expired: Vec<_> = pending
         .iter()
         .filter(|(_, p)| p.expires <= Instant::now())
@@ -384,7 +712,7 @@ pub async fn backgrounds_pick(
         return Err("待保存背景过多，请关闭预览后重试".into());
     }
     let token = uuid::Uuid::new_v4().to_string();
-    let url = grant(&window, &library, &format!("preview:{token}"), &entry)?;
+    let url = grant(window, library, &format!("preview:{token}"), &entry)?;
     pending.insert(
         token.clone(),
         Pending {
@@ -392,9 +720,10 @@ pub async fn backgrounds_pick(
             target,
             entry: entry.clone(),
             expires: Instant::now() + Duration::from_secs(900),
+            from_history,
         },
     );
-    Ok(Some(Selection { token, entry, url }))
+    Ok(Selection { token, entry, url })
 }
 #[tauri::command]
 pub async fn backgrounds_commit(
@@ -405,13 +734,17 @@ pub async fn backgrounds_commit(
     token: String,
     width: u32,
     height: u32,
-) -> Result<Resource, String> {
+) -> Result<SavedBackground, String> {
     let mut pending = state.0.lock().await;
     let selected = pending
         .get(&token)
         .filter(|p| p.owner == window.label() && p.target == target && p.expires > Instant::now())
         .ok_or("背景选择已过期，请重新选择")?;
     let mut entry = selected.entry.clone();
+    let path = config_path(window.app_handle())?;
+    if selected.from_history && load(&path)?.history.find(target, &entry.path) != Some(&entry) {
+        return Err("这条背景历史已更改，请重新选择".into());
+    }
     dimensions(entry.kind, width, height)?;
     if entry.kind == Kind::Video {
         entry.width = width;
@@ -419,21 +752,33 @@ pub async fn backgrounds_commit(
     } else if entry.width != width || entry.height != height {
         return Err("图片尺寸校验不一致".into());
     }
-    unchanged(&entry)?;
-    save(
-        &config_path(window.app_handle())?,
-        target,
-        Some(entry.clone()),
-    )?;
-    let url = grant(&window, &library, target.slot(), &entry)?;
+    let config_file = path.clone();
+    let app_window = window.clone();
+    let entry = tauri::async_runtime::spawn_blocking(move || {
+        create_backup(&config_file, &mut entry)?;
+        let (media, url) = prepare_grant(&app_window, &entry)?;
+        Ok::<_, String>((entry, media, url))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let (entry, media, url) = entry;
+    let history = save(&path, target, Some(entry.clone()))?;
+    library
+        .grants
+        .background(window.label(), target.slot(), Some(media))?;
     library
         .grants
         .background(window.label(), &format!("preview:{token}"), None)?;
     pending.remove(&token);
-    Ok(Resource {
-        entry,
-        url: Some(url),
-        error: None,
+    prune_motion_cache(window.app_handle(), &library);
+    prune_backups(&path, &load(&path)?);
+    Ok(SavedBackground {
+        resource: Resource {
+            entry,
+            url: Some(url),
+            error: None,
+        },
+        history,
     })
 }
 #[tauri::command]
@@ -445,11 +790,13 @@ pub async fn backgrounds_reset(
     target: Target,
 ) -> Result<(), String> {
     let _guard = state.0.lock().await;
-    save(&config_path(&app)?, target, None)?;
+    let path = config_path(&app)?;
+    save(&path, target, None)?;
     library
         .grants
         .background(window.label(), target.slot(), None)?;
     prune_motion_cache(&app, &library);
+    prune_backups(&path, &load(&path)?);
     Ok(())
 }
 #[tauri::command]
@@ -508,6 +855,87 @@ mod tests {
         assert!(reopened.app.is_none());
         assert_eq!(reopened.player, Some(entry));
         assert!(!std::fs::read_to_string(path).unwrap().contains("asset"));
+    }
+    #[test]
+    fn legacy_player_is_copied_once_and_modes_can_be_reset_separately() {
+        let folder = Folder::new();
+        let entry = picture(&folder);
+        let path = folder.0.join("backgrounds.json");
+        let legacy = serde_json::to_vec(&serde_json::json!({
+            "version": 1, "app": null, "player": &entry
+        }))
+        .unwrap();
+        std::fs::write(&path, &legacy).unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.player, Some(entry.clone()));
+        assert_eq!(loaded.player_fullscreen, Some(entry.clone()));
+        assert_eq!(
+            loaded.history.find(Target::PlayerFullscreen, &entry.path),
+            Some(&entry)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), legacy);
+
+        save(&path, Target::PlayerFullscreen, None).unwrap();
+        let reopened = load(&path).unwrap();
+        assert_eq!(reopened.player, Some(entry.clone()));
+        assert!(reopened.player_fullscreen.is_none());
+        save(&path, Target::PlayerFullscreen, Some(entry.clone())).unwrap();
+        save(&path, Target::Player, None).unwrap();
+        let reopened = load(&path).unwrap();
+        assert!(reopened.player.is_none());
+        assert_eq!(reopened.player_fullscreen, Some(entry));
+    }
+    #[test]
+    fn history_reorders_and_forgets_without_changing_the_active_background_or_other_slots() {
+        let folder = Folder::new();
+        let first = picture(&folder);
+        let second_path = folder.0.join("second.png");
+        image::RgbImage::new(20, 10).save(&second_path).unwrap();
+        let second = inspect(&second_path).unwrap();
+        let path = folder.0.join("backgrounds.json");
+        save(&path, Target::App, Some(first.clone())).unwrap();
+        save(&path, Target::Player, Some(first.clone())).unwrap();
+        save(&path, Target::App, Some(second.clone())).unwrap();
+        save(&path, Target::App, None).unwrap();
+        let saved = load(&path).unwrap();
+        assert_eq!(saved.history.app, [second.clone(), first.clone()]);
+        assert!(saved.app.is_none());
+        assert_eq!(
+            save(&path, Target::App, Some(first.clone())).unwrap(),
+            [first.clone(), second.clone()],
+        );
+        assert_eq!(
+            remove_history(&path, Target::App, &first.path).unwrap(),
+            [second]
+        );
+        let saved = load(&path).unwrap();
+        assert_eq!(saved.app, Some(first.clone()));
+        assert_eq!(saved.history.player, std::slice::from_ref(&first));
+        assert!(saved.history.find(Target::App, &first.path).is_none());
+        assert!(Path::new(&first.path).is_file());
+    }
+    #[test]
+    fn backed_up_history_works_after_source_removal_and_prunes_only_unused_copies() {
+        let folder = Folder::new();
+        let entry = picture(&folder);
+        let path = folder.0.join("backgrounds.json");
+        save(&path, Target::App, Some(entry.clone())).unwrap();
+        let mut config = load(&path).unwrap();
+        backfill_backups(&path, &mut config).unwrap();
+        let mut archived = load(&path).unwrap().history.app.remove(0);
+        let backup = media_path(&path, &archived).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), fs::read(&entry.path).unwrap());
+        fs::remove_file(&entry.path).unwrap();
+        save(&path, Target::App, None).unwrap();
+        let restored = load(&path).unwrap();
+        assert_eq!(media_path(&path, &restored.history.app[0]).unwrap(), backup);
+        create_backup(&path, &mut archived).unwrap();
+        save(&path, Target::App, Some(archived)).unwrap();
+        remove_history(&path, Target::App, &entry.path).unwrap();
+        assert!(backup.is_file());
+        save(&path, Target::App, None).unwrap();
+        prune_backups(&path, &load(&path).unwrap());
+        assert!(!backup.exists());
     }
     #[test]
     fn corrupt_config_and_failed_save_preserve_original() {

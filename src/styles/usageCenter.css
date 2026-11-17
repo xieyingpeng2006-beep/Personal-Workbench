@@ -1,6 +1,4 @@
-/* The view owns its scroll port. Shell chrome and the sidebar stay in place. */
-.app-shell:has(.usage-center) > .main { height: 100dvh; overflow: hidden; padding-bottom: 16px; }
-.app-shell.player-docked:has(.usage-center) > .main { padding-bottom: calc(var(--wb-player-dock-height) + 16px); }
+/* Use the shell's normal page scroll and bottom clearance for the floating dock. */
 .usage-center,.uc-entry-dialog {
   --uc-bg: #f4f8fc;
   --uc-panel: #fff;
@@ -29,8 +27,6 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
   container-type: inline-size;
 }
 [data-theme="dark"] :is(.usage-center,.uc-entry-dialog) {
@@ -49,16 +45,26 @@
   --uc-bad: #ff9caf;
   --uc-good: #8de0bb;
 }
-.uc-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.uc-heading { display: flex; align-items: center; gap: 12px; padding: var(--uc-pad) var(--uc-pad) 14px; }
 .uc-heading-icon { display: grid; place-items: center; width: 48px; height: 48px; flex: none; border-radius: 14px; background: var(--uc-selected); color: var(--uc-accent); }
 .uc-heading h1 { margin: 0; font-size: clamp(22px, 2.4vw, 30px); }
 .uc-heading p,.uc-intro,.uc-muted,.uc-empty,.uc-panel small { color: var(--uc-muted); }
 .uc-heading p { margin: 3px 0 0; }
 .uc-tabs,.uc-pills { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
-.uc-tabs { padding-bottom: 10px; }
+.uc-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 6px var(--uc-pad) 10px;
+  border-bottom: 1px solid var(--uc-border);
+  background: var(--uc-bg);
+}
 .uc-tabs button,.uc-pill { color: var(--uc-muted); font-weight: 600; min-height: 36px; padding: 7px 12px; border-radius: 9px; }
 .uc-tabs button:hover,.uc-pill:hover { background: var(--uc-inset); color: var(--uc-text); }
 .uc-tabs button[aria-current],.uc-pill[aria-pressed="true"] { background: var(--uc-selected); color: var(--uc-accent); }
+@media (max-width: 850px) {
+  .uc-tabs { top: 52px; } /* Keep the tabs below the fixed window controls. */
+}
 .uc-body { display: grid; gap: var(--uc-gap); min-width: 0; align-content: start; }
 .uc-body[hidden] { display: none; }
 .uc-intro,.uc-panel p { margin: 0; font-size: .92rem; line-height: 1.55; }
@@ -72,6 +78,7 @@
 }
 .uc-panel h2 { color: var(--uc-text); margin: 0 0 7px; font-size: 1rem; }
 .uc-row,.uc-monitor,.uc-fields { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+.uc-fields.uc-access-fields { align-items: end; }
 .uc-row { justify-content: space-between; }
 .uc-row h2 { margin: 0; }
 .uc-monitor { padding: 10px 0; }
@@ -128,6 +135,9 @@
 .uc-provider-value { font-size: clamp(17px, 2vw, 25px); }
 .uc-provider-card:hover,.uc-provider-card[aria-pressed="true"] { background: var(--uc-selected); border-color: var(--uc-accent); }
 .uc-badge { background: var(--uc-inset); color: var(--uc-muted); border-radius: 8px; padding: 3px 7px; font-size: .8rem; }
+.uc-provider-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.uc-member-badge { display: inline-flex; align-items: center; background: #fff3cf; color: #784b00; border: 1px solid #dbb45b; border-radius: 999px; padding: 2px 8px; font-size: .73rem; font-weight: 700; white-space: nowrap; }
+[data-theme="dark"] .uc-member-badge { background: #3e3019; color: #ffe09a; border-color: #886631; }
 .uc-normal { color: var(--uc-good); }
 .uc-warning,.uc-critical { color: var(--uc-warn); }
 .uc-error { color: var(--uc-bad); }
@@ -166,10 +176,7 @@
 .usage-center .agent-provider-fields[hidden] { display: none; }
 .usage-center .agent-provider-fields label { max-width: 100%; min-width: 0; }
 .usage-center .agent-provider-fields .input { max-width: 100%; }
-.uc-chrome,.uc-scroll { scrollbar-gutter: stable both-edges; padding-inline: var(--uc-pad); }
-.uc-chrome { flex: none; padding-top: var(--uc-pad); overflow-y: hidden; border-bottom: 1px solid var(--uc-border); }
-.uc-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; padding-block: 14px 24px; }
-.uc-scroll:focus-visible { outline-offset: -3px !important; }
+.uc-content { min-width: 0; padding: 14px var(--uc-pad) 24px; }
 .uc-page-head { margin-bottom: var(--uc-gap); }
 .uc-page-head h2 { margin: 0; font-size: 1.15rem; }
 .uc-page-head p,.uc-section-head p { margin: 4px 0 0; color: var(--uc-muted); }
@@ -180,6 +187,15 @@
 .usage-center .agent-provider-tabs .btn { min-height: 34px; }
 .usage-center .agent-provider-fields .input { min-height: var(--uc-control); width: 100%; }
 .usage-center .agent-provider-fields .agent-provider-key { flex: 0 1 340px; max-width: min(340px, 100%); }
+.usage-center .agent-provider-fields .agent-provider-base { flex: 1 0 100%; }
+.usage-center .agent-provider-test label { flex: 1 1 245px; }
+.uc-custom-models { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--uc-border); }
+.uc-custom-models h3,.uc-custom-models p { margin: 0; }
+.uc-model-list { list-style: none; display: grid; gap: 6px; margin: 0; padding: 0; max-height: 280px; overflow: auto; }
+.uc-model-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.uc-model-identity { min-width: 0; overflow-wrap: anywhere; }
+.uc-model-identity small { display: block; }
+.uc-custom-models .agent-provider-fields label { flex: 1 1 180px; }
 .usage-center .agent-provider-region { flex: 0 1 160px; }
 .usage-center .setting-row { padding-block: 12px; }
 .usage-center .agent-provider-form .d { color: var(--uc-muted); }
@@ -187,12 +203,14 @@
 .uc-credential-fields { margin-top: 10px; }
 .uc-credential-fields > label:has(select) { flex-basis: 160px; }
 .uc-loading { min-height: 125px; display: grid; place-content: center; color: var(--uc-muted); }
-.uc-cli-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.uc-cli-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 10px; }
 .uc-cli-card { display: flex; flex-direction: column; gap: 9px; }
 .uc-cli-card .uc-cli-command { margin-top: auto; }
 .uc-cli-card h3 { margin: 0; font-size: 1rem; }
-.uc-cli-command { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--uc-border); border-radius: 9px; padding-inline: 10px 3px; background: var(--uc-panel); }
-.uc-cli-command .btn.btn-sm { min-height: 32px; }
+.uc-cli-command { display: flex; align-items: stretch; justify-content: space-between; gap: 8px; border: 1px solid var(--uc-border); border-radius: 9px; padding-inline-start: 10px; background: var(--uc-panel); overflow: hidden; }
+.uc-cli-command code { align-self: center; }
+.uc-cli-command .btn.btn-sm { flex: none; min-height: 32px; border-radius: 0; }
+.usage-center .uc-cli-command .btn:focus-visible { outline-offset: -3px; }
 @container (max-width: 620px) {
   .uc-metrics,.uc-provider-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .uc-cli-grid { grid-template-columns: minmax(0,1fr); }
@@ -216,13 +234,13 @@
 .uc-quota-group > .uc-actions,.uc-quota-group > .btn { margin-top: auto; }
 .uc-reset { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; color: var(--uc-muted); font-size: .82rem; padding-top: 4px; }
 .uc-reset .uc-badge { background: var(--uc-selected); color: var(--uc-accent); }
+.uc-reset-expirations { margin: 0; padding-inline-start: 1.3em; color: var(--uc-muted); font-size: .85rem; }
 
 @container (max-width: 620px) {
   .uc-quota-groups-cli { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-height: 660px) {
-  .uc-chrome { padding-top: 12px; }
-  .uc-heading { margin-bottom: 8px; }
+  .uc-heading { padding-block: 12px 8px; }
   .uc-heading-icon { width: 38px; height: 38px; border-radius: 11px; }
   .uc-tabs { padding-bottom: 6px; }
 }
@@ -277,6 +295,7 @@
 .uc-entry-body:focus-visible { outline-offset: -2px !important; }
 .uc-entry-table { min-width: 595px; }
 .uc-entry-table :is(th,td):nth-child(2) { text-align: left; overflow-wrap: anywhere; max-width: 320px; }
+.uc-entry-table :is(th,td):nth-child(3) { text-align: center; }
 .uc-entry-table :is(th,td):first-child { white-space: nowrap; }
 .uc-entry-dialog .uc-entry-table th { position: sticky; top: 0; background: var(--uc-panel); box-shadow: inset 0 -1px var(--uc-border); }
 .uc-entry-footer { justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--uc-border); }

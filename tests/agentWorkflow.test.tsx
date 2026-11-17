@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { AgentView } from "../src/components/views/AgentView";
 import { AgentPanel } from "../src/components/AgentPanel";
-import { FALLBACK_MODELS } from "../src/lib/agentModels";
+import { AGENT_OPTIONS_KEY, FALLBACK_MODELS, providerModels } from "../src/lib/agentModels";
 import { newSession, editSession, persistSession, readSession, removeSessions, listSessions, saveSessionWorkspace, type AgentSession } from "../src/lib/agentConversation";
 import type { ToolDoneResp } from "../src/lib/agentStream";
 import { invoke } from "@tauri-apps/api/core";
@@ -19,7 +19,7 @@ vi.mock("../src/lib/db", () => ({
   getUsageDashboard: vi.fn().mockResolvedValue({total:{},week:{},month:{},days:[]}),
 }));
 vi.mock("../src/lib/agentStream", () => ({ AgentStream: class {
-  start(history: unknown, tools: unknown, callbacks: {done: typeof fixture.done; error: typeof fixture.error}) { fixture.start(history,tools); fixture.done=callbacks.done; fixture.error=callbacks.error; }
+  start(history: unknown, tools: unknown, callbacks: {done: typeof fixture.done; error: typeof fixture.error}, options: unknown, research?: unknown) { fixture.start(history,tools,options,...(research ? [research] : [])); fixture.done=callbacks.done; fixture.error=callbacks.error; }
   cancel() {} dispose() {}
 } }));
 vi.mock("../src/components/PetOverlay", () => ({ PetOverlay: () => null, PetMenuPanel: () => null, petAnim: () => "", WHISPERS: [] }));
@@ -33,6 +33,72 @@ afterEach(async () => { cleanup(); await act(async () => {}); });
 async function ready() { await waitFor(() => expect((screen.getByRole("button",{name:"发送",exact:true}) as HTMLButtonElement).disabled).toBe(false)); }
 async function send(q:string) { await ready(); fireEvent.change(screen.getByRole("textbox"),{target:{value:q}}); await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"发送",exact:true}));}); }
 async function done(content:string, calls:ToolDoneResp["tool_calls"]=[]) { await act(async()=>{ await fixture.done!({requestId:"test",content,tool_calls:calls,usage:{token_in:120,token_out:30}},()=>true); }); }
+it.each([false, true])("reads links by default and restores the Chat search toggle on remount (drawer=%s)", async chatOnly => {
+  localStorage.setItem(chatOnly ? "wb_chat_drawer_channel" : "wb_chat_channel", "api");
+  const view = render(<AgentPanel {...props} chatOnly={chatOnly} />);
+  await ready();
+  expect(screen.getByRole("button", { name: "智能搜索" }).getAttribute("aria-pressed")).toBe("false");
+  await send("总结 https://example.com/");
+  expect(fixture.start.mock.calls.at(-1)?.[1]).toEqual([]);
+  expect(fixture.start.mock.calls.at(-1)?.[3]).toEqual({ mode: "read", title: true });
+  const hosted = [{ index: 0, calls: [{ status: "completed", page: { url: "https://example.com/", title: "来源页面" }, signature: "fixture" }] }];
+  await act(async () => fixture.done!({ requestId: "test", content: "网页总结", tool_calls: [], usage: null, server_tool_calls: hosted, title: "示例网页总结" }, () => true));
+  expect(screen.getByRole("button", { name: "来源页面" })).toBeTruthy();
+  expect([...fixture.sessions.values()].some(s => s.title === "示例网页总结")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "智能搜索" }));
+  await send("再找一条相关资料");
+  expect(fixture.start.mock.calls.at(-1)?.[3]).toEqual({ mode: "search", title: false });
+  expect(fixture.start.mock.calls.at(-1)?.[0]).toEqual(expect.arrayContaining([expect.objectContaining({ server_tool_calls: hosted })]));
+  await done("第二轮完成");
+  view.unmount();
+  render(<AgentPanel {...props} chatOnly={chatOnly} />);
+  await ready();
+  expect(screen.getByRole("button", { name: "智能搜索" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+it("keeps Work research embedded and resumes the existing artifact tool pipeline", async () => {
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => command === "deepseek_research"
+    ? Promise.resolve({ content: "已核实的文字", annotations: [{ type: "url_citation", url_citation: { url: "https://example.com/", title: "参考来源" } }] })
+    : previous(command, args));
+  render(<AgentView {...props} workOnly />);
+  expect(screen.queryByRole("button", { name: "智能搜索" })).toBeNull();
+  await send("查公开资料后写报告");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[1])).toContain("research_web");
+  await done("", [{ id: "research", function: { name: "research_web", arguments: '{"mode":"search","query":"公开资料"}' } }]);
+  expect(invoke).toHaveBeenCalledWith("deepseek_research", expect.objectContaining({ query: "公开资料" }));
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[0])).toContain("已核实的文字");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[1])).toContain("create_artifact");
+  await done("报告依据已准备");
+  expect(screen.getByRole("button", { name: "参考来源" })).toBeTruthy();
+});
+
+it("reads public links before a Work turn while leaving private and explicitly excluded links alone", async () => {
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => command === "deepseek_research"
+    ? Promise.resolve({ content: "网页的原文数据" }) : previous(command, args));
+  render(<AgentView {...props} workOnly />);
+  await send("阅读 https://example.com/report，并制作报告");
+  expect(invoke).toHaveBeenCalledWith("deepseek_research", expect.objectContaining({ mode: "read", query: expect.stringContaining("https://example.com/report") }));
+  const context = fixture.start.mock.calls.at(-1)?.[0];
+  expect(context.at(-1)).toEqual(expect.objectContaining({ role: "tool", content: expect.stringContaining("网页的原文数据") }));
+  await done("已读取");
+  const reads = vi.mocked(invoke).mock.calls.filter(([command]) => command === "deepseek_research").length;
+  await send("不要打开 https://example.com/report，只整理路径 http://localhost:8080");
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "deepseek_research")).toHaveLength(reads);
+});
+
+it("requires confirmation before changing a workbench preference in Chat", async () => {
+  const change = vi.fn(async () => {});
+  render(<AgentView {...props} desktop={{ change, settings: () => ({}), shortcut: vi.fn() }} />);
+  await send("切换为深色");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[1])).toContain("set_workbench_setting");
+  await done("", [{ id: "setting", function: { name: "set_workbench_setting", arguments: '{"key":"theme","value":"dark"}' } }]);
+  expect(change).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "确认执行" })));
+  expect(change).toHaveBeenCalledExactlyOnceWith("theme", "dark");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[0])).toContain("saved");
+});
 it("preserves prior context after failure, stop, unmount and reopening", async () => {
   const view=render(<AgentView {...props}/>); await send("项目名称是蓝鲸"); await done("记住了蓝鲸");
   await send("继续"); act(()=>fixture.error!("network error"));
@@ -144,6 +210,25 @@ it("switching to an unconfigured provider keeps the draft and ignores a stale ke
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("保留草稿");
   expect(screen.getByText(/请在设置中配置所选服务商/)).toBeTruthy();
 });
+it.each([["codex", "chat", "gpt-6.1-sol", "low"], ["grok", "work", "grok-4.7", "low"], ["grok", "chat", "grok-4.7", "none"]] as const)("uses %s CLI in %s and preserves the draft while signed out", async (provider, mode, model, effort) => {
+  localStorage.setItem(AGENT_OPTIONS_KEY, JSON.stringify({ provider, model: "cli-default", effort: "none" }));
+  let signedIn = false;
+  vi.mocked(invoke).mockImplementation(async name => name === "has_api_key" ? signedIn : name === "deepseek_models" ? (effort === "none" ? [{ id: model, cli_route: "cursor" }] : providerModels(provider)) : null);
+  render(<AgentView {...props} />);
+  if (mode === "work") fireEvent.click(screen.getByRole("button", { name: "Work", exact: true }));
+  await screen.findByText("请先在用量中心的凭据管理中登录所选 CLI");
+  await send("解释这段文字");
+  expect(fixture.start).not.toHaveBeenCalled();
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("解释这段文字");
+  signedIn = true;
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await screen.findByText("CLI 已连接");
+  await send("解释这段文字");
+  expect(fixture.start).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ role: "user", content: "解释这段文字" })]), [], expect.objectContaining({ provider, model, effort }));
+  expect(JSON.stringify(fixture.start.mock.calls[0][0])).not.toContain("当前状态快照");
+  await done("CLI 回答");
+  expect(screen.getByText("CLI 回答")).toBeTruthy();
+});
 it("serializes rename and pin against stale autosaves and prevents deleted session resurrection", async () => {
   const value=newSession("chat"); await persistSession(value);
   await editSession(value.id,{pinned:true});
@@ -248,14 +333,53 @@ it("deduplicates Windows workspace paths and does not reconnect the current fold
   localStorage.setItem("wb_agent_recent_workspaces",JSON.stringify(["D:\\Fixture", "d:/fixture/", "D:\\Fixture\\"]));
   render(<AgentView {...props} workOnly/>); await ready();
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择工作区"}));});
-  expect(document.querySelectorAll('.agent-workspace-recents button')).toHaveLength(1);
+  expect(document.querySelectorAll('button.agent-workspace-choice')).toHaveLength(1);
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择文件夹…"}));});
   const picks=vi.mocked(invoke).mock.calls.filter(([name])=>name==="agent_workspace_pick").length;
   const before=JSON.stringify([...fixture.sessions.values()]);
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"选择工作区"}));});
-  await act(async()=>{fireEvent.click(document.querySelector('.agent-workspace-recents button')!);});
+  await act(async()=>{fireEvent.click(document.querySelector('button.agent-workspace-choice')!);});
   expect(vi.mocked(invoke).mock.calls.filter(([name])=>name==="agent_workspace_pick")).toHaveLength(picks);
   expect(JSON.stringify([...fixture.sessions.values()])).toBe(before);
+});
+it("archives, restores and deletes the workspace record without deleting the Work session", async () => {
+  const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name, exact: true })); });
+  render(<AgentView {...props} workOnly/>); await ready();
+  await click("选择工作区"); await click("选择文件夹…");
+  const work = [...fixture.sessions.values()].find(s => s.mode === "work")!;
+  await click("选择工作区"); await click("管理工作区 Fixture"); await click("归档工作区"); await click("确认归档");
+  expect(invoke).toHaveBeenCalledWith("agent_workspace_revoke", { workspaceId: "grant" });
+  expect(fixture.sessions.get(work.id)?.workspace).toBeUndefined();
+  expect(screen.getByText("暂无最近工作区")).toBeTruthy();
+  await click("已归档");
+  expect(screen.getByText("Fixture")).toBeTruthy();
+  await click("管理工作区 Fixture"); await click("恢复工作区");
+  expect(screen.getByText("暂无已归档工作区")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "工作区权限：未连接" })).toHaveProperty("disabled", true);
+  await click("最近"); await click("管理工作区 Fixture"); await click("删除工作区"); await click("确认删除");
+  expect(localStorage.getItem("wb_agent_recent_workspaces")).toBe("[]");
+  expect(fixture.sessions.has(work.id)).toBe(true);
+});
+it("applies a workspace mode only after backend approval and keeps a denied save in the artifact card", async () => {
+  const click = async (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "agent_workspace_permission") return (args as {permission: string}).permission === "ask";
+    if (command === "agent_artifact_save") return null;
+    return base(command, args);
+  });
+  render(<AgentView {...props} workOnly/>); await ready();
+  await click("选择工作区"); await click("选择文件夹…");
+  await click("工作区权限：帮我批准"); await click(/^工作区内自动/);
+  expect(screen.getByRole("button", { name: "工作区权限：帮我批准" })).toBeTruthy();
+  await click(/^请求批准/);
+  expect(invoke).toHaveBeenCalledWith("agent_workspace_permission", { workspaceId: "grant", permission: "ask" });
+  expect(screen.getByRole("button", { name: "工作区权限：请求批准" })).toBeTruthy();
+  await send("生成成果");
+  await done("", [{ id: "save", function: { name: "create_artifact", arguments: JSON.stringify({name:"成果.md",format:"md",title:"方案",content:"# 正文"}) } }]);
+  expect(screen.getByText("成果.md", { selector: ".agent-artifact strong" })).toBeTruthy();
+  expect([...fixture.sessions.values()].find(s => s.mode === "work")?.artifacts[0]).toMatchObject({ name: "成果.md" });
+  expect([...fixture.sessions.values()].find(s => s.mode === "work")?.artifacts[0].path).toBeUndefined();
 });
 it("waits for app initialization before loading sessions and then preserves a real read error", async()=>{
   const {loadAgentSessions}=await import("../src/lib/db");

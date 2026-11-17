@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AppState } from "../src/lib/types";
 import { useAppDialogs } from "../src/hooks/useAppDialogs";
@@ -33,6 +33,7 @@ beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks(); localStorage.clear(); localStorage.setItem("wb_agent_open", "0");
   AudioStub.instances = []; vi.stubGlobal("Audio", AudioStub);
   mocks.toast = null;
+  state.schedule = [];
 });
 afterEach(async () => { cleanup(); (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
 
@@ -91,6 +92,45 @@ it("preserves the real App dialog and inputs on failed save, then closes after r
   expect((input as HTMLInputElement).value).toBe("保留我的输入");
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "保存" })); });
   expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+});
+
+it("opens the 24-hour timetable and uses the existing schedule editor at the chosen time", async () => {
+  const fixture = {
+    日期: "2026-11-11", 开始时间: "09:15", 结束时间: "10:20", 全天: false,
+    地点: "A4-204", 备注: "", remind: false,
+  };
+  state.schedule = [
+    { ...fixture, id: "review", 标题: "项目评审" },
+    { ...fixture, id: "overlap", 标题: "讨论", 开始时间: "09:45" },
+    { ...fixture, id: "all-day", 标题: "全天安排", 全天: true },
+    { ...fixture, id: "untimed", 标题: "时间待定", 开始时间: "" },
+  ];
+  mocks.createRecord.mockResolvedValueOnce("created");
+  const { default: App } = await import("../src/App");
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "24h时间安排" }));
+  const timetable = within(screen.getByRole("region", { name: "24h时间安排" }));
+  fireEvent.change(timetable.getByLabelText("跳转日期"), { target: { value: fixture.日期 } });
+  expect(timetable.getByText("00:00")).toBeTruthy();
+  expect(timetable.getByText("24:00")).toBeTruthy();
+  expect(timetable.getByRole("button", { name: "全天安排" })).toBeTruthy();
+  expect(timetable.getByRole("button", { name: "时间待定" })).toBeTruthy();
+  const review = timetable.getByRole("button", { name: /项目评审 · 09:15/ });
+  const overlap = timetable.getByRole("button", { name: /讨论 · 09:45/ });
+  expect(review.style.top).toBe("666px");
+  expect(review.style.left).not.toBe(overlap.style.left);
+  fireEvent.click(review);
+  expect(screen.getByRole("dialog", { name: "编辑日程" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "关闭编辑窗口" }));
+  fireEvent.click(timetable.getByRole("button", { name: "周", exact: true }));
+  expect(timetable.getAllByRole("button", { name: /新建日程$/ })).toHaveLength(7 * 48 + 1);
+  fireEvent.click(timetable.getByRole("button", { name: "11月12日 周四 14:30 新建日程" }));
+  const dialog = screen.getByRole("dialog", { name: "新建日程" });
+  fireEvent.change(within(dialog).getByPlaceholderText("例如：项目评审会"), { target: { value: "复习" } });
+  await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "保存" })); });
+  expect(mocks.createRecord).toHaveBeenCalledWith("schedule", expect.objectContaining({
+    标题: "复习", 日期: "2026-11-12", 开始时间: "14:30", 结束时间: "15:00",
+  }));
 });
 
 it("cleans keyboard navigation on unmount and uses the current navigation callback", () => {

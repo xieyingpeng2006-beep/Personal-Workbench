@@ -7,18 +7,25 @@ export function newId(): string {
 }
 
 export const VIEW_TITLES: Record<ViewKey, string> = {
-  today: "今日", schedule: "日程", todo: "待办", finance: "资金", plan: "任务计划", review: "复盘", agent: "Agent", settings: "设置", usage: "用量中心",
+  today: "今日", schedule: "日程", timeline: "24h时间安排", todo: "待办", finance: "资金", plan: "任务计划", review: "复盘", agent: "Agent", settings: "设置", usage: "用量中心",
 };
+
+export const FEATURE_ICONS = {
+  music: "music",
+  usage: "chart",
+  review: "review",
+} as const;
 
 export const NAV: { key: ViewKey; icon: string }[] = [
   { key: "today", icon: "today" },
   { key: "schedule", icon: "cal" },
+  { key: "timeline", icon: "clock" },
   { key: "todo", icon: "check" },
   { key: "finance", icon: "wallet" },
   { key: "plan", icon: "plan" },
-  { key: "review", icon: "chart" },
+  { key: "review", icon: FEATURE_ICONS.review },
   { key: "agent", icon: "chat" },
-  { key: "usage", icon: "chart" },
+  { key: "usage", icon: FEATURE_ICONS.usage },
   { key: "settings", icon: "gear" },
 ];
 
@@ -26,7 +33,7 @@ export const NAV: { key: ViewKey; icon: string }[] = [
 /* 悬浮岛侧边栏多级分组（Word APP3 需求2 / APP7 需求1-2）：
    复盘并入工作台；启动默认只展开 defaultOpen 的组 */
 export const NAV_GROUPS: { label: string; icon: string; items: ViewKey[]; defaultOpen?: boolean }[] = [
-  { label: "工作台", icon: "today", items: ["today", "schedule", "todo", "finance", "plan", "review"], defaultOpen: true },
+  { label: "工作台", icon: "today", items: ["today", "schedule", "timeline", "todo", "finance", "plan", "review"], defaultOpen: true },
   { label: "常用应用", icon: "star", items: [], defaultOpen: true },
   { label: "应用", icon: "folder", items: [] },
 ];
@@ -34,7 +41,7 @@ export const NAV_GROUPS: { label: string; icon: string; items: ViewKey[]; defaul
 /* 独立按键（不分组，Word APP7 需求1） */
 export const NAV_STANDALONE: { key: ViewKey; icon: string }[] = [
   { key: "agent", icon: "chat" },
-  { key: "usage", icon: "chart" },
+  { key: "usage", icon: FEATURE_ICONS.usage },
   { key: "settings", icon: "gear" },
 ];
 

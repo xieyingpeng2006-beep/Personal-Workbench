@@ -1,6 +1,6 @@
 import { useAgentProfile } from "./lib/agentProfile";
 import { BackgroundSurface } from "./components/Backgrounds";
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTaskPlan } from "./hooks/useTaskPlan";
 import { useToday } from "./hooks/useToday";
@@ -8,10 +8,12 @@ import { Icon } from "./lib/icons";
 import { TopbarClock } from "./components/ui/TopbarClock";
 
 import { VIEW_TITLES } from "./lib/constants";
+import { parseDate } from "./lib/types";
 import { getLockConfig } from "./lib/lock";
 import { useAppState } from "./hooks/useAppState";
 import { TodayView as TodayContent } from "./components/views/TodayView";
 import { ScheduleView as ScheduleContent } from "./components/views/ScheduleView";
+import { TimelineView } from "./components/views/TimelineView";
 import { TodoView as TodoContent } from "./components/views/TodoView";
 import { FinanceView as FinanceContent } from "./components/views/FinanceView";
 import { PlanView as PlanContent } from "./components/views/PlanView";
@@ -28,6 +30,8 @@ import { Sidebar } from "./components/navigation/Sidebar";
 import { AppDialogs } from "./components/AppDialogs";
 import { useSystemControls } from "./hooks/useSystemControls";
 import { usePlayerValue } from "./hooks/usePlayerValue";
+import { useRhythmMode } from "./hooks/useRhythmMode";
+import { openWindowsSetting, type DesktopToolHost } from "./lib/agentDesktop";
 import { player } from "./lib/player";
 import "./App.css";
 import "./styles/ui.css";
@@ -56,28 +60,65 @@ export default function App() {
     createRecord, updateRecord, removeRecord,
     toggleTodo, setTodoStatus, moveEvent, toggleFocus,
     createAccount, updateAccount, removeAccount,
-    setBudget, toggleReduce, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup, repairLegacyData,
+    setBudget, toggleReduce, changeTransparency, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup, repairLegacyData,
   } = useAppState();
   useSystemControls(showToast);
   const { profile: agentProfile } = useAgentProfile(initializing);
 
   const navigation = useNavigation();
-  const { openUsage } = navigation;
-  const openUsageCredentials = useCallback(() => openUsage("settings"), [openUsage]);
   const { view, setView, calCursor, setCalCursor, calSelected, setCalSelected, todoFilter, setTodoFilter, txnCat, setTxnCat, qType, setQType, agentOpen, toggleAgent } = navigation;
+  useLayoutEffect(() => {
+    if (window.scrollY) window.scrollTo(0, 0);
+  }, [view]);
+  const selectTimelineDate = useCallback((date: string) => {
+    setCalSelected(date);
+    setCalCursor(parseDate(date));
+  }, [setCalSelected, setCalCursor]);
   const applications = useApps(showToast);
   const dialogs = useAppDialogs(state, setView);
   const { openModal } = dialogs;
   const [musicPlayerOpen, setMusicPlayerOpen] = useState(false);
   const openMusicPlayer = useCallback(() => setMusicPlayerOpen(true), []);
   const closeMusicPlayer = useCallback(() => setMusicPlayerOpen(false), []);
-  const hasDock = usePlayerValue(() => !!player.song) && !musicPlayerOpen;
+  const [keepPlayerDock, setKeepPlayerDock] = useState(() => localStorage.getItem("wb_keep_player_dock") !== "0");
+  const [rhythmMode, setRhythmMode] = useRhythmMode(showToast);
+  const changePlayerDock = useCallback((keep: boolean) => {
+    try {
+      localStorage.setItem("wb_keep_player_dock", keep ? "1" : "0");
+      setKeepPlayerDock(keep);
+    } catch {
+      showToast("播放岛设置保存失败，请重试。");
+    }
+  }, [showToast]);
+  const hasDock = usePlayerValue(() => !!player.song) && keepPlayerDock && !musicPlayerOpen && view !== "agent";
   useReminders(state);
   const [locked, setLocked] = useState<boolean>(() => {
     const c = getLockConfig();
     return c.enabled && !!c.hash;
   });
   const [darkMode, setDarkMode] = useState<boolean>(() => localStorage.getItem("wb_dark") === "1");
+  const desktop: DesktopToolHost = {
+    settings: () => ({ theme: darkMode ? "dark" : "light", reduce_transparency: state.settings.reduceTransparency, player_dock: keepPlayerDock, music_rhythm: rhythmMode }),
+    change: async (key, value) => {
+      if (key === "theme") {
+        localStorage.setItem("wb_dark", value === "dark" ? "1" : "0");
+        setDarkMode(value === "dark");
+      } else if (key === "reduce_transparency") await changeTransparency(value === "on");
+      else if (key === "music_rhythm") {
+        if (!setRhythmMode(value === "album" ? "album" : value === "fixed" ? "fixed" : "off")) throw Error("律动光效设置保存失败");
+      } else {
+        localStorage.setItem("wb_keep_player_dock", value === "on" ? "1" : "0");
+        setKeepPlayerDock(value === "on");
+      }
+    },
+    shortcut: async name => {
+      if (name === "player") openMusicPlayer();
+      else if (name === "quick_todo") openModal("todo");
+      else if (name === "quick_schedule") openModal("schedule");
+      else if (name === "quick_expense") openModal("txn");
+      else await openWindowsSetting(name);
+    },
+  };
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", darkMode ? "dark" : "light");
     localStorage.setItem("wb_dark", darkMode ? "1" : "0");
@@ -117,6 +158,11 @@ export default function App() {
             openModal={openModal} removeRecord={removeRecord} moveEvent={moveEvent} showToast={showToast} />
         )}
 
+        {view === "timeline" && (
+          <TimelineView today={today} selected={calSelected} events={state.schedule} onSelectDate={selectTimelineDate}
+            openModal={openModal} onCreate={dialogs.openSchedule} />
+        )}
+
         {view === "todo" && (
           <TodoView renderDay={today} state={state} todoFilter={todoFilter} setTodoFilter={setTodoFilter} openModal={openModal} removeRecord={removeRecord} toggleTodo={toggleTodo} setTodoStatus={setTodoStatus} toggleFocus={toggleFocus} />
         )}
@@ -132,23 +178,23 @@ export default function App() {
         {view === "review" && <ReviewView state={state} showToast={showToast} />}
 
         {view === "agent" && (
-          <AgentView initializing={initializing} runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} showPet />
+          <AgentView desktop={desktop} initializing={initializing} runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} showPet />
         )}
 
-        {view === "usage" && <UsageCenterView initialPage={navigation.usageStart} initializing={initializing} showToast={showToast} />}
+        {view === "usage" && <UsageCenterView showToast={showToast} />}
 
         {view === "settings" && (
-          <SettingsView onManageCredentials={openUsageCredentials} repairLegacyData={repairLegacyData} restoreBackup={restoreBackup} state={state} setBudget={setBudget} toggleReduce={toggleReduce} showToast={showToast} importRecords={importRecords} clearData={clearData} darkMode={darkMode} setDarkMode={setDarkMode} />
+          <SettingsView keepPlayerDock={keepPlayerDock} onChangePlayerDock={changePlayerDock} rhythmMode={rhythmMode} onChangeRhythmMode={setRhythmMode} repairLegacyData={repairLegacyData} restoreBackup={restoreBackup} state={state} setBudget={setBudget} toggleReduce={toggleReduce} showToast={showToast} importRecords={importRecords} clearData={clearData} darkMode={darkMode} setDarkMode={setDarkMode} />
         )}
       </main>
 
       {agentOpen && view !== "agent" && (
         <aside className="agent-drawer">
-          <AgentView initializing={initializing} chatOnly runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} />
+          <AgentView desktop={desktop} initializing={initializing} chatOnly runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} />
         </aside>
       )}
 
-      <MusicPlayer open={musicPlayerOpen} onClose={closeMusicPlayer} onOpen={openMusicPlayer} showToast={showToast} />
+      <MusicPlayer open={musicPlayerOpen} showDock={hasDock} rhythmMode={rhythmMode} onClose={closeMusicPlayer} onOpen={openMusicPlayer} showToast={showToast} />
 
       <AppDialogs dialogs={dialogs} applications={applications} state={state} showToast={showToast}
         onSave={async (type, id, obj) => { await (id ? updateRecord(type, id, obj) : createRecord(type, obj)); }} />

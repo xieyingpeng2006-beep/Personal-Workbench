@@ -1,0 +1,50 @@
+.confirm-action {
+  position: fixed;
+  z-index: 80;
+  width: min(290px, calc(100vw - 24px));
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--color-surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  font-size: 14px;
+}
+
+.confirm-action::before {
+  content: "";
+  position: absolute;
+  left: var(--confirm-arrow);
+  top: -5px;
+  width: 8px;
+  height: 8px;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  background: inherit;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.confirm-action[data-side="above"]::before {
+  top: auto;
+  bottom: -5px;
+  transform: translateX(-50%) rotate(225deg);
+}
+
+.confirm-action-description {
+  margin: 6px 0 12px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.confirm-action-description ul {
+  margin: 0;
+  padding-inline-start: 1.25em;
+}
+
+.confirm-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}

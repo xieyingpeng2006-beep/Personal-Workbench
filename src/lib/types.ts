@@ -65,7 +65,13 @@ export interface AppState {
   settings: Settings;
 }
 
-export type ViewKey = "today" | "schedule" | "todo" | "finance" | "plan" | "review" | "agent" | "usage" | "settings";
+export type ViewKey = "today" | "schedule" | "timeline" | "todo" | "finance" | "plan" | "review" | "agent" | "usage" | "settings";
+
+export interface ScheduleDraft {
+  date: string;
+  start?: string;
+  end?: string;
+}
 
 /* 新增/写入时不含 id 的输入类型 */
 export type ScheduleInput = Omit<ScheduleEvent, "id">;

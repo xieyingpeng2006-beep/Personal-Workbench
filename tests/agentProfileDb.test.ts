@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import Database from "@tauri-apps/plugin-sql";
 import { initDb, readAgentProfile, writeAgentProfile, saveMemory, listMemory, editMemory, deleteMemory } from "../src/lib/db";
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
-vi.mock("@tauri-apps/plugin-sql",()=>({default:{load:vi.fn()}}));
+vi.mock("@tauri-apps/plugin-sql",()=>({default:{get:vi.fn()}}));
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 let sqlite: InstanceType<typeof DatabaseSync>;
 const event=vi.fn();
@@ -12,7 +12,7 @@ const bindings=(values:unknown[])=>Object.fromEntries(values.map((v,i)=>[String(
 beforeEach(async()=>{
   event.mockClear();vi.stubGlobal("window",{dispatchEvent:event});
   sqlite=new DatabaseSync(":memory:");sqlite.exec("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE memory(id TEXT PRIMARY KEY,content TEXT,created_at INTEGER)");
-  vi.mocked(Database.load).mockResolvedValue({select:async(sql:string,values:unknown[]=[])=>sqlite.prepare(sql).all(bindings(values)),execute:async(sql:string,values:unknown[]=[])=>sqlite.prepare(sql).run(bindings(values))} as unknown as Database);
+  vi.mocked(Database.get).mockReturnValue({select:async(sql:string,values:unknown[]=[])=>sqlite.prepare(sql).all(bindings(values)),execute:async(sql:string,values:unknown[]=[])=>sqlite.prepare(sql).run(bindings(values))} as unknown as Database);
   await initDb();
 });
 afterEach(()=>{sqlite.close();vi.unstubAllGlobals();});

@@ -1,4 +1,7 @@
-use std::{io::Read, time::Duration};
+use std::{
+    io::{ErrorKind, Read},
+    time::Duration,
+};
 
 use crate::quota::model::ProviderError;
 
@@ -15,13 +18,29 @@ pub struct HttpResponse {
 
 pub trait HttpTransport: Send + Sync {
     fn get(&self, request: &HttpRequest) -> Result<HttpResponse, ProviderError>;
+
+    fn get_with_timeout(
+        &self,
+        request: &HttpRequest,
+        _timeout: Duration,
+    ) -> Result<HttpResponse, ProviderError> {
+        self.get(request)
+    }
 }
 
 pub struct ReqwestTransport(reqwest::blocking::Client);
 
 impl HttpTransport for ReqwestTransport {
     fn get(&self, request: &HttpRequest) -> Result<HttpResponse, ProviderError> {
-        self.execute(reqwest::Method::GET, request, None)
+        self.execute(reqwest::Method::GET, request, None, None)
+    }
+
+    fn get_with_timeout(
+        &self,
+        request: &HttpRequest,
+        timeout: Duration,
+    ) -> Result<HttpResponse, ProviderError> {
+        self.execute(reqwest::Method::GET, request, None, Some(timeout))
     }
 }
 
@@ -42,6 +61,7 @@ impl ReqwestTransport {
         method: reqwest::Method,
         request: &HttpRequest,
         body: Option<&str>,
+        timeout: Option<Duration>,
     ) -> Result<HttpResponse, ProviderError> {
         let allowed = reqwest::Url::parse(&request.url).ok().is_some_and(|u| {
             u.scheme() == "https"
@@ -76,6 +96,9 @@ impl ReqwestTransport {
         if let Some(body) = body {
             builder = builder.body(body.to_string());
         }
+        if let Some(timeout) = timeout {
+            builder = builder.timeout(timeout);
+        }
         let response = builder.send().map_err(|error| ProviderError {
             code: if error.is_timeout() {
                 "TIMEOUT"
@@ -109,10 +132,22 @@ impl ReqwestTransport {
         response
             .take(2 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| ProviderError {
-                code: "NETWORK".to_string(),
-                message: "读取响应失败".to_string(),
-                retryable: true,
+            .map_err(|error| {
+                let timed_out = error.kind() == ErrorKind::TimedOut
+                    || error
+                        .get_ref()
+                        .and_then(|cause| cause.downcast_ref::<reqwest::Error>())
+                        .is_some_and(reqwest::Error::is_timeout);
+                ProviderError {
+                    code: if timed_out { "TIMEOUT" } else { "NETWORK" }.into(),
+                    message: if timed_out {
+                        "读取额度响应超时"
+                    } else {
+                        "读取响应失败"
+                    }
+                    .into(),
+                    retryable: true,
+                }
             })?;
         if bytes.len() > 2 * 1024 * 1024 {
             return Err(ProviderError {

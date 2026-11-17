@@ -6,9 +6,10 @@ import { FALLBACK_MODELS, builtInModels, knownModel, upgradedOptions, CUSTOM_MOD
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn()}));
 afterEach(()=>{vi.useRealTimers();vi.clearAllMocks();localStorage.clear();});
 it("search catalog includes every provider, keeps colliding IDs distinct and deletes from the requested provider only",()=>{
-  localStorage.setItem(CUSTOM_MODELS_KEY,JSON.stringify({kimi:[{id:"my-model",name:"同名"}],qwen:[{id:"my-model",name:"同名"}]}));
+  localStorage.setItem(CUSTOM_MODELS_KEY,JSON.stringify({kimi:[{id:"my-model",name:"同名"}],qwen:[{id:"my-model",name:"同名"}],custom:[{id:"gateway/model:free",name:"第三方模型"}]}));
   const {result,unmount}=renderHook(()=>useAgentModels(false,vi.fn()));
-  expect(new Set(result.current.allModels.map(m=>m.provider))).toEqual(new Set(["deepseek","kimi","glm","qwen"]));
+  expect(new Set(result.current.allModels.map(m=>m.provider))).toEqual(new Set(["deepseek","kimi","glm","qwen","custom","codex","grok","gemini"]));
+  expect(result.current.allModels.find(m=>m.provider==="custom")?.id).toBe("gateway/model:free");
   expect(result.current.allModels.filter(m=>m.id==="my-model").map(m=>m.provider)).toEqual(["kimi","qwen"]);
   act(()=>result.current.removeCustom("my-model","qwen"));
   expect(result.current.allModels.filter(m=>m.id==="my-model").map(m=>m.provider)).toEqual(["kimi"]);
@@ -51,7 +52,7 @@ it("automatically replaces outdated built-ins but never replaces a custom old mo
   expect(upgradedOptions(before,rows,[{...knownModel(before.model,"glm"),custom:true}])).toBe(before);
   const newer={...before,model:"glm-5.4-flash"}; expect(upgradedOptions(newer,rows,[])).toBe(newer);
 });
-it("an hourly sync updates an active built-in selection and persists custom names through reopening",async()=>{
+it("updates the active built-in and keeps known model labels official after reopening",async()=>{
   vi.useFakeTimers(); localStorage.setItem(AGENT_OPTIONS_KEY,JSON.stringify({provider:"glm",model:"glm-5.3-flash",effort:"none"}));
   vi.mocked(invoke).mockResolvedValue([{id:"glm-5.3-flash"},{id:"glm-5.3"}]);
   const {result,unmount}=renderHook(()=>useAgentModels(true,vi.fn())); await act(async()=>{});
@@ -60,8 +61,8 @@ it("an hourly sync updates an active built-in selection and persists custom name
   await act(async()=>{await vi.advanceTimersByTimeAsync(3600000);});
   expect(result.current.options.model).toBe("glm-5.4-flash");
   expect(result.current.models.some(m=>m.id==="glm-5.3-flash")).toBe(false);
-  expect(result.current.models.find(m=>m.id==="glm-4.7-flash")?.name).toBe("旧版专用");
-  expect(JSON.parse(localStorage.getItem(CUSTOM_MODELS_KEY)!).glm[0].id).toBe("glm-4.7-flash");
+  expect(result.current.models.find(m=>m.id==="glm-4.7-flash")?.name).toBe("GLM-4.7-Flash");
+  expect(JSON.parse(localStorage.getItem(CUSTOM_MODELS_KEY)!).glm[0]).toEqual({id:"glm-4.7-flash",name:"旧版专用"});
   act(()=>result.current.choose({provider:"glm",model:"glm-4.7-flash",effort:"none"}));
   await act(async()=>{await result.current.refresh();});expect(result.current.options.model).toBe("glm-4.7-flash");
   act(()=>result.current.removeCustom("glm-4.7-flash"));
@@ -69,5 +70,5 @@ it("an hourly sync updates an active built-in selection and persists custom name
   expect(result.current.options.model).toBe("glm-5.4-flash");
   act(()=>{result.current.addCustom("glm-4.7-flash","旧版专用");});
   unmount();const again=renderHook(()=>useAgentModels(false,vi.fn()));
-  expect(again.result.current.models.find(m=>m.id==="glm-4.7-flash")?.name).toBe("旧版专用");again.unmount();
+  expect(again.result.current.models.find(m=>m.id==="glm-4.7-flash")?.name).toBe("GLM-4.7-Flash");again.unmount();
 });

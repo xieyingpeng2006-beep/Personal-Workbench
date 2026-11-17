@@ -127,7 +127,7 @@ it("rescan commit refreshes current local lyrics while retaining display, Audio,
   expect(player.audio).toBe(audio); expect(audio.src).toBe(source); expect(audio.currentTime).toBe(6); expect(audio.paused).toBe(true);
   expect((audio as unknown as AudioStub).play).toHaveBeenCalledTimes(plays);
   await act(async () => lyrics.resolve({ status: "available", lrc: "[00:00]新歌词\n[00:05]刷新第二行" }));
-  expect(screen.getByText("刷新第二行").classList.contains("on")).toBe(true);
+  expect(screen.getByRole("button", { name: "刷新第二行" }).getAttribute("aria-current")).toBe("true");
   expect(screen.queryByText("第二行")).toBeNull(); expect(audio.currentTime).toBe(6); expect(audio.paused).toBe(true);
 });
 
@@ -173,7 +173,7 @@ it("the lyric retry button bypasses an empty match and preserves Audio, seek and
   expect(screen.getByText("♪ 正在匹配歌词")).toBeTruthy();
   expect(audio.src).toBe(src); expect(audio.currentTime).toBe(6); expect(audio.paused).toBe(true);
   await act(async () => remote.resolve("[00:00]开头\n[00:05]重试高亮"));
-  expect(screen.getByText("重试高亮").classList.contains("on")).toBe(true);
+  expect(screen.getByRole("button", { name: "重试高亮" }).getAttribute("aria-current")).toBe("true");
   expect(screen.getByRole("button", { name: "重新加载歌词" }).hasAttribute("disabled")).toBe(false);
   expect(player.audio).toBe(audio); expect(audio.src).toBe(src); expect(audio.currentTime).toBe(6); expect(audio.paused).toBe(true);
   expect((audio as unknown as AudioStub).play).toHaveBeenCalledTimes(plays);
@@ -304,7 +304,7 @@ it("plays registered asset media through the same Audio and scrolls LRC after se
   const audio = player.audio;
   await player.setQueue([toSong(libraryTrack(track))], 0);
   render(<MusicLyrics />); await screen.findByText("第二行");
-  const line = screen.getByText("第二行"), box = line.parentElement!;
+  const line = screen.getByRole("button", { name: "第二行" }), box = line.parentElement!;
   Object.defineProperty(line, "offsetTop", { value: 240 }); Object.defineProperty(box, "clientHeight", { value: 100 });
   Object.defineProperty(box, "scrollHeight", { value: 600 });
   vi.spyOn(box,"getBoundingClientRect").mockReturnValue({top:100,height:100} as DOMRect);

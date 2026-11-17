@@ -1,0 +1,182 @@
+.mp-lyric-panel {
+  position: relative;
+  --lyric-guide-ink: #ffdfa4;
+  --lyric-guide-text: #fff;
+  --lyric-guide-edge: 48px;
+}
+
+[data-theme="light"] .mp-mask:not(:has(>.custom-background-player)):is(:not(.mp-pure),[data-player-backdrop="original"]) .mp-lyric-panel {
+  --lyric-guide-ink: #205b88;
+  --lyric-guide-text: #183a55;
+}
+
+.mp-lyric-panel > .mp-lyric {
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+
+.mp-lyric-panel > .mp-lyric::-webkit-scrollbar { display: none; }
+.mp-lyric-panel > .mp-lyric[data-timed="true"] {
+  padding-inline: var(--lyric-guide-edge);
+  touch-action: none;
+  cursor: grab;
+}
+.mp-lyric-panel > .mp-lyric.dragging { cursor: grabbing; user-select: none; }
+.mp-lyric .mp-line { padding: 0 clamp(5px, 8%, 56px); }
+.mp-line-text {
+  display: block;
+  transform: scale(1);
+  transition: transform .25s cubic-bezier(.2,.75,.25,1);
+}
+.mp-lyric:not([data-browsing="true"]) .mp-line[aria-current="true"] > .mp-line-text { transform: scale(1.14); }
+.mp-lyric-full:not([data-browsing="true"]) .mp-line[aria-current="true"] > .mp-line-text { transform: scale(1.18); }
+.mp-lyric .mp-line:focus-visible { outline-offset: -2px; border-radius: 6px; }
+.mp-mask .mp-lyric[data-browsing="true"] .mp-line.on:not([data-preview="true"]) { opacity: .6; }
+.mp-mask .mp-lyric-panel > .mp-lyric[data-timed="true"][data-browsing="true"] button.mp-line[data-preview="true"] {
+  color: var(--lyric-guide-text);
+  opacity: 1;
+  font-weight: 750;
+  transition: none;
+}
+.mp-lyric-timing-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
+}
+.mp-mask .mp-lyric-timing-trigger[aria-expanded="true"] { background: var(--wb-island-selected); }
+.confirm-action.mp-lyric-timing-bubble { z-index: 325; width: min(310px, calc(100vw - 24px)); }
+.mp-lyric-timing-bubble output { display: block; margin-top: 6px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.mp-lyric-timing-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.mp-lyric-timing-actions button[aria-disabled="true"] { opacity: .5; cursor: default; }
+
+body.reduce-motion .mp-lyric .mp-line,
+body.reduce-motion .mp-lyric .mp-line-text { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .mp-lyric .mp-line-text { transition: none; }
+}
+
+.mp-lyric-guide {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transform: translateY(-50%);
+  color: var(--lyric-guide-ink);
+  pointer-events: none;
+}
+.mp-lyric-guide::before {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 1px;
+  content: "";
+  background: linear-gradient(90deg, transparent 35px, currentColor 44px, transparent var(--lyric-guide-edge),
+    transparent calc(100% - var(--lyric-guide-edge)), currentColor calc(100% - 35px), transparent calc(100% - 30px));
+  opacity: .5;
+}
+.mp-lyric-guide-time { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.mp-lyric-guide-play {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: inherit;
+  background: var(--wb-island-hover);
+  pointer-events: auto;
+}
+.mp-lyric-guide-play:hover { background: var(--wb-island-selected); }
+.mp-lyric-guide-play .icon { width: 13px; height: 13px; fill: currentColor; }
+.mp-mask:has(>.custom-background-player) .mp-lyric-guide-time { text-shadow: 0 1px 4px #07111c, 0 0 8px #07111c; }
+.mp-mask:has(>.custom-background-player) .mp-lyric-guide-play { background: #132437bd; }
+
+:is(.mp-rhythm-background,.mp-rhythm-island) {
+  --rhythm-sat: var(--rhythm-saturation, 78%);
+  --rhythm-light: 65%;
+  --rhythm-main: hsl(var(--rhythm-hue, 220) var(--rhythm-sat) var(--rhythm-light));
+  --rhythm-secondary: hsl(var(--rhythm-hue-secondary, 254) var(--rhythm-sat) var(--rhythm-light));
+  --rhythm-crest: color-mix(in srgb, var(--rhythm-main) 66%, white);
+}
+[data-theme="light"] :is(.player-dock,.mp-mask:is(:not(.mp-pure),[data-player-backdrop="original"]):not(:has(>.custom-background-player)))
+  :is(.mp-rhythm-background,.mp-rhythm-island) {
+  --rhythm-light: 48%;
+  --rhythm-crest: var(--rhythm-main);
+}
+.mp-rhythm-background {
+  position: absolute;
+  z-index: 0;
+  inset: 16% 0 4%;
+  opacity: 0;
+  transform: scale(.98);
+  background:
+    radial-gradient(ellipse 46% 59% at 30% 45%, color-mix(in srgb, var(--rhythm-main) 31%, transparent), transparent 74%),
+    radial-gradient(ellipse 48% 32% at 68% 80%, color-mix(in srgb, var(--rhythm-secondary) 30%, transparent), transparent 76%);
+  pointer-events: none;
+}
+.mp-rhythm-background::after {
+  position: absolute;
+  inset: 12% 8% 0;
+  content: "";
+  background: var(--rhythm-artwork, none) center / cover;
+  filter: blur(50px) saturate(1.45);
+  mask-image: radial-gradient(ellipse at 50% 70%, #000 8%, transparent 67%);
+  opacity: .55;
+}
+.mp-rhythm-island {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  width: 66.6667%;
+  height: 32px;
+  opacity: 0;
+  transform: translateX(-50%);
+  isolation: isolate;
+  pointer-events: none;
+}
+.mp-rhythm-island::before, .mp-rhythm-island::after {
+  position: absolute;
+  z-index: -1;
+  inset: -15px 0 -14px;
+  content: "";
+}
+.mp-rhythm-island::before {
+  background:
+    radial-gradient(ellipse 58% 52% at 28% 73%, color-mix(in srgb, var(--rhythm-main) 42%, transparent), transparent 92%),
+    radial-gradient(ellipse 58% 52% at 72% 73%, color-mix(in srgb, var(--rhythm-secondary) 40%, transparent), transparent 92%);
+  mask-image: linear-gradient(90deg, transparent, #000 13% 87%, transparent);
+}
+.mp-rhythm-island::after {
+  background: var(--rhythm-artwork, none) center / cover;
+  filter: blur(13px) saturate(1.7);
+  mask-image: radial-gradient(ellipse 52% 75% at center 72%, #000 15%, transparent 99%);
+  opacity: .78;
+}
+.mp-rhythm-island > span {
+  width: clamp(2px, 1.15%, 6px);
+  height: 30px;
+  border-radius: 4px;
+  background: linear-gradient(var(--rhythm-crest), var(--rhythm-main) 34%, transparent);
+  transform: scaleY(.12);
+  transform-origin: bottom;
+}
+.mp-rhythm-island > span:nth-child(n+18) {
+  background: linear-gradient(color-mix(in srgb, var(--rhythm-crest) 55%, var(--rhythm-secondary)), var(--rhythm-secondary) 34%, transparent);
+}
+
+body.reduce-motion :is(.mp-rhythm-background,.mp-rhythm-island),
+body.reduce-transparency .mp-rhythm-background { display: none; }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  :is(.mp-rhythm-background,.mp-rhythm-island) { display: none; }
+}
+@media (max-width: 620px) {
+  .mp-lyric-panel { --lyric-guide-edge: 44px; }
+}

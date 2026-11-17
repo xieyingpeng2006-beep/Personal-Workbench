@@ -104,7 +104,6 @@ export function useAppState() {
       initialization.current = (async () => {
         if (!await initDb()) throw new Error("SQLite 初始化失败，未保存更改");
         const data = await loadAllFromDb();
-        if (!data) throw new Error("读取数据库失败");
         // Empty data is valid after clearing; accounts/settings also count as existing data.
         if (await hasStoredState() || data.schedule.length || data.todo.length || data.txn.length || data.accounts.length) {
           commit(data);
@@ -257,12 +256,13 @@ export function useAppState() {
     commit({ ...s, settings });
   }), [commit, mutate]);
 
-  const toggleReduce = useCallback(() => mutate(async () => {
+  const changeTransparency = useCallback((value?: boolean) => mutate(async () => {
     const s = stateRef.current;
-    const settings = { ...s.settings, reduceTransparency: !s.settings.reduceTransparency };
+    const settings = { ...s.settings, reduceTransparency: value ?? !s.settings.reduceTransparency };
     await saveSettingsToDb(settings);
     commit({ ...s, settings });
   }), [commit, mutate]);
+  const toggleReduce = useCallback(() => changeTransparency(), [changeTransparency]);
 
   const importRecords = useCallback((records: { kind: "schedule" | "todo" | "txn"; input: RecordInput }[]) => mutate(async () => {
     const batch: { schedule: ScheduleEvent[]; todo: TodoItem[]; txn: Txn[] } = { schedule: [], todo: [], txn: [] };
@@ -309,6 +309,6 @@ export function useAppState() {
     createRecord, updateRecord, removeRecord,
     toggleTodo, setTodoStatus, moveEvent, toggleFocus,
     createAccount, updateAccount, removeAccount,
-    setBudget, toggleReduce, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup,
+    setBudget, toggleReduce, changeTransparency, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup,
   };
 }

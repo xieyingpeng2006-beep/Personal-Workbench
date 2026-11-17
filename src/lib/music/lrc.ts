@@ -1,19 +1,30 @@
+const offsetTag = /\[offset\s*:\s*([+-]?\d+)\s*\]/gi;
+
 /** Empty/interlude markers are not timed lyric rows: retain the preceding line. */
-export function parseLrc(lrc: string): { time: number; text: string }[] {
+export function parseLrc(lrc: string, adjustmentMs = 0): { time: number; text: string }[] {
   const out: { time: number; text: string }[] = [];
-  const re = /\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
-  for (const line of lrc.split("\n")) {
-    re.lastIndex = 0;
-    const text = line.replace(re, "").trim();
+  const timeTag = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+  let fileOffset = 0;
+  const body = lrc.replace(offsetTag, (_, value: string) => {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed)) fileOffset = parsed;
+    return "";
+  });
+  for (const line of body.split(/\r?\n/)) {
+    const text = line.replace(timeTag, "").replace(/<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g, "").trim();
     if (!text || /^[.\s…]+$/.test(text)) continue;
-    let m: RegExpExecArray | null, last = 0;
-    while ((m = re.exec(line))) {
-      if (Number(m[2]) >= 60) continue;
-      const time = Number(m[1]) * 60 + Number(m[2]) + (m[3] ? Number(m[3].padEnd(3, "0")) / 1000 : 0);
-      if (time >= last) { out.push({ time, text }); last = time; }
+    const times = new Set<number>();
+    for (const [, minute, second, fraction = ""] of line.matchAll(timeTag)) {
+      if (Number(second) >= 60) continue;
+      times.add((Number(minute) * 60 + Number(second)) * 1000 + Number(fraction.padEnd(3, "0")));
     }
+    for (const time of times) out.push({ time, text });
   }
-  return out.sort((a, b) => a.time - b.time);
+  // Positive LRC offsets advance cues. User adjustments are signed delays.
+  return out.sort((a, b) => a.time - b.time).map(({ time, text }) => ({
+    time: Math.max(0, time - fileOffset + adjustmentMs) / 1000,
+    text,
+  }));
 }
 /** Sorted lyric timestamps; retain the first line during intro and the last duplicate at a cue. */
 export function activeLyricIndex(lines: readonly { time: number }[], time: number): number {

@@ -56,7 +56,7 @@ try {
     assert(Math.abs(geometry.center-geometry.viewport/2)<=1&&geometry.top>=15&&geometry.bottom<=geometry.viewport-15,JSON.stringify(geometry));
   };
   await assertSidebarCentered();
-  assert.deepEqual(await rail.locator("button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label"))), ["工作台","常用应用","应用","Agent","设置","音乐播放器"]);
+  assert.deepEqual(await rail.locator("button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label"))), ["工作台","常用应用","应用","Agent","用量中心","音乐播放器","设置"]);
   await rail.getByRole("button", { name:"应用", exact:true }).click();
   assert(await page.getByRole("button", { name:"管理应用", exact:true }).isVisible());
   await page.getByRole("button", { name:"管理应用", exact:true }).click();
@@ -272,13 +272,13 @@ try {
   for(const [width,height] of [[1600,900],[960,640],[400,800]]) {
     await page.setViewportSize({width,height});
     await page.waitForTimeout(50);
-    await assertSidebarCentered();
+    if(width>850) await assertSidebarCentered();
     const geometry=await page.evaluate(() => {
       const dock=document.querySelector(".player-dock"), d=dock.getBoundingClientRect(), sidebar=document.querySelector(".sidebar-shell").getBoundingClientRect();
       return {width:d.width,center:(d.left+d.right)/2,bottom:innerHeight-d.bottom,radius:getComputedStyle(dock).borderRadius,clearance:d.top-sidebar.bottom,reserved:parseInt(document.documentElement.style.getPropertyValue("--wb-player-dock-height")),height:d.height,overflow:document.documentElement.scrollWidth>innerWidth};
     });
     assert(geometry.width<=760&&Math.abs(geometry.center-width/2)<=1&&Math.abs(geometry.bottom-40)<=1,JSON.stringify(geometry));
-    assert.equal(geometry.radius,"999px"); assert(geometry.clearance>=15); assert.equal(geometry.reserved,Math.ceil(geometry.height)+56); assert.equal(geometry.overflow,false);
+    assert.equal(geometry.radius,"999px"); assert(geometry.clearance>=15); assert.equal(geometry.reserved,Math.ceil(geometry.height)); assert.equal(geometry.overflow,false);
   }
   await page.setViewportSize({width:1600,height:900});
   for(const theme of ["light","dark"]) {

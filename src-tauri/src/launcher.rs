@@ -21,6 +21,68 @@ pub fn launch_app(target: String, local_name: Option<String>) -> Result<(), Stri
     }
 }
 
+#[tauri::command]
+pub fn open_windows_setting(target: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let uri = match target.as_str() {
+            "windows_sound" => "ms-settings:sound",
+            "windows_display" => "ms-settings:display",
+            "windows_bluetooth" => "ms-settings:bluetooth",
+            "windows_network" => "ms-settings:network-status",
+            "windows_notifications" => "ms-settings:notifications",
+            _ => return Err("未知的 Windows 设置页面".into()),
+        };
+        open_native(uri)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = target;
+        Err("此快捷操作仅支持 Windows".into())
+    }
+}
+
+#[tauri::command]
+pub async fn windows_audio(volume: Option<f32>, muted: Option<bool>) -> Result<serde_json::Value, String> {
+    if volume.is_some_and(|value| !(0.0..=100.0).contains(&value)) {
+        return Err("系统音量应在 0 到 100 之间".into());
+    }
+    #[cfg(target_os = "windows")]
+    return tauri::async_runtime::spawn_blocking(move || system_audio(volume, muted))
+        .await.map_err(|_| "读取 Windows 音频设备失败".to_string())?;
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = muted;
+        Err("系统音量仅支持 Windows".into())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn system_audio(volume: Option<f32>, muted: Option<bool>) -> Result<serde_json::Value, String> {
+    use windows::Win32::{
+        Media::Audio::{eMultimedia, eRender, Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator},
+        System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED},
+    };
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) { unsafe { CoUninitialize() } }
+    }
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
+        .map_err(|error| format!("初始化系统音频失败: {error}"))?;
+    let _apartment = Apartment;
+    let operation = || -> windows::core::Result<serde_json::Value> {
+        let enumerator: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
+        let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia)? };
+        let endpoint: IAudioEndpointVolume = unsafe { device.Activate(CLSCTX_ALL, None)? };
+        unsafe {
+            if let Some(value) = volume { endpoint.SetMasterVolumeLevelScalar(value / 100.0, std::ptr::null())?; }
+            if let Some(value) = muted { endpoint.SetMute(value, std::ptr::null())?; }
+            Ok(serde_json::json!({"volume": (endpoint.GetMasterVolumeLevelScalar()? * 100.0).round(), "muted": endpoint.GetMute()?.as_bool() }))
+        }
+    };
+    operation().map_err(|error| format!("Windows 音频操作失败: {error}"))
+}
+
 fn validated_target(value: &str) -> Result<String, String> {
     let value = value.trim().trim_matches('"');
     if value.is_empty() || value.chars().any(char::is_control) {

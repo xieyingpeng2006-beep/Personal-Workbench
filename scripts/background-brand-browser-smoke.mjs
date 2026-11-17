@@ -12,7 +12,7 @@ await context.addInitScript(() => {
   localStorage.setItem("wb_agent_open","0");
   window.isTauri=true;
   let sequence=0;
-  window.fixtureChoices={app:null,player:null};
+  window.fixtureChoices={app:null,player:null,player_fullscreen:null};
   const canvas=document.createElement("canvas");canvas.width=1280;canvas.height=720;
   const ctx=canvas.getContext("2d");
   ["#e8384f","#16b2b5","#325bdd","#f4c435"].forEach((color,i)=>{ctx.fillStyle=color;ctx.fillRect(i*320,0,320,720);});
@@ -181,6 +181,7 @@ try {
   await page.setViewportSize({width:1280,height:840});await rail().getByRole('button',{name:'设置',exact:true}).click();
   await page.getByRole('button',{name:'选择主界面背景',exact:true}).click();await page.locator('.custom-background-app img').waitFor();
   await page.getByRole('button',{name:'选择播放器背景',exact:true}).click();await page.waitForFunction(()=>window.fixtureChoices.player!==null);
+  await page.getByRole('button',{name:'选择全屏播放器背景',exact:true}).click();await page.waitForFunction(()=>window.fixtureChoices.player_fullscreen!==null);
   for(const theme of ['light','dark']){
     await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await assertBackground('app');
     if(theme==='light'){

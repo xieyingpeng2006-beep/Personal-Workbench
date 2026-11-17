@@ -6,14 +6,14 @@ import {
   USAGE_PAGE_SIZE, type UsageEntry, type UsageFilter,
 } from "../../lib/usageCenter";
 
-export function UsageEntryTable({ entries }: { entries: UsageEntry[] }) {
+export function UsageEntryTable({ entries, modelLabel }: { entries: UsageEntry[]; modelLabel: (model: string) => string }) {
   return <table className="uc-table uc-entry-table">
     <thead><tr><th scope="col">调用时间</th><th scope="col">服务商 / 模型</th><th scope="col">思考档位</th>
       <th scope="col">输入 Token</th><th scope="col">输出 Token</th><th scope="col">耗时</th></tr></thead>
     <tbody>{entries.map(row => {
       const { provider, name } = usageIdentity(row.model);
       return <tr key={row.id}>
-        <td>{usageDateTime(row.created_at)}</td><td><small>{usageProviderLabel(provider)}</small>{name}</td>
+        <td>{usageDateTime(row.created_at)}</td><td title={name}><small>{usageProviderLabel(provider)}</small>{modelLabel(row.model)}</td>
         <td>{row.profile === "none" ? "默认" : row.profile || "—"}</td>
         <td>{usageNumber(row.token_in)}</td><td>{usageNumber(row.token_out)}</td><td>{usageNumber(row.latency_ms)} ms</td>
       </tr>;
@@ -21,8 +21,8 @@ export function UsageEntryTable({ entries }: { entries: UsageEntry[] }) {
   </table>;
 }
 
-export function UsageEntriesDialog({ filter, total, revision, onClose }: {
-  filter: UsageFilter; total: number; revision: number; onClose: () => void;
+export function UsageEntriesDialog({ filter, total, revision, modelLabel, onClose }: {
+  filter: UsageFilter; total: number; revision: number; modelLabel: (model: string) => string; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -52,7 +52,7 @@ export function UsageEntriesDialog({ filter, total, revision, onClose }: {
   const displayedPage = result?.page ?? page;
   const start = displayedPage * USAGE_PAGE_SIZE + 1;
   const end = start + (result?.entries.length ?? 0) - 1;
-  const model = filter.model ? usageIdentity(filter.model).name : "全部模型";
+  const model = filter.model ? modelLabel(filter.model) : "全部模型";
 
   return <dialog ref={dialog} className="uc-entry-dialog" aria-modal="true" aria-labelledby="uc-entry-title" onClose={onClose}>
     <header className="uc-entry-head">
@@ -66,7 +66,7 @@ export function UsageEntriesDialog({ filter, total, revision, onClose }: {
     </header>
     {error && <div className="uc-entry-error" role="alert">{error}<button className="btn btn-soft btn-sm" onClick={() => { setError(""); setRetry(v => v + 1); }}>重试</button></div>}
     <div className="uc-entry-body uc-table-scroll" aria-label="完整调用明细表" aria-busy={pending} ref={scroll} tabIndex={0}>
-      {result?.entries.length ? <UsageEntryTable entries={result.entries} /> :
+      {result?.entries.length ? <UsageEntryTable entries={result.entries} modelLabel={modelLabel} /> :
         <p className="uc-empty">{pending ? "正在读取调用明细…" : error ? "调用明细暂不可用。" : "此范围内暂无调用记录。"}</p>}
     </div>
     <footer className="uc-entry-footer">

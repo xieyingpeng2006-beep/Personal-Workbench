@@ -32,8 +32,6 @@
 .btn, .icon-btn, .rail-entry, .nav-item { touch-action:manipulation; }
 .btn:active, .rail-entry:active, .nav-item:active { transition:none; }
 .mp-time { font-variant-numeric:tabular-nums; }
-.player-dock-song { flex:0 1 160px; min-width:90px; }
-.player-dock-progress { min-width:110px; }
 .player-dock-song strong { font-size:13px; line-height:1.5; }
 .player-dock-song span { line-height:1.5; }
 .mp-mask.hidden .mp-disc, .mp-mask.hidden .mp-tonearm-arm { animation-play-state:paused; }

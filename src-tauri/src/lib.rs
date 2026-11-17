@@ -4,6 +4,8 @@ mod agent_media;
 mod agent_web;
 mod backgrounds;
 mod deepseek;
+mod agent_cli;
+mod cursor_cli;
 mod llm_providers;
 mod llm_catalog;
 mod quota;
@@ -81,6 +83,7 @@ pub fn run() {
             quota::quota_overview,
             quota::quota_history,
             quota::quota_refresh,
+            quota::quota_refresh_visible_subscription,
             quota::quota_monitor,
             quota::quota_credential,
             quota::quota_rule,
@@ -89,6 +92,8 @@ pub fn run() {
             agent_web::agent_web_hide,
             agent_web::agent_web_reload,
             agent_workspace::agent_workspace_pick,
+            agent_workspace::agent_workspace_permission,
+            agent_workspace::agent_workspace_revoke,
             agent_workspace::agent_workspace_list,
             agent_workspace::agent_workspace_read,
             agent_workspace::agent_artifact_save,
@@ -99,6 +104,8 @@ pub fn run() {
             agent_media::agent_audio_info,
             backgrounds::backgrounds_read,
             backgrounds::backgrounds_pick,
+            backgrounds::backgrounds_revisit,
+            backgrounds::backgrounds_forget,
             backgrounds::backgrounds_commit,
             backgrounds::backgrounds_reset,
             backgrounds::backgrounds_discard,
@@ -150,7 +157,13 @@ pub fn run() {
             deepseek::get_balance,
             deepseek::chat,
             launcher::launch_app,
+            launcher::open_windows_setting,
+            launcher::windows_audio,
             deepseek::chat_stream,
+            deepseek::deepseek_research,
+            deepseek::deepseek_speech,
+            deepseek::deepseek_parse_document,
+            deepseek::deepseek_transcribe,
             deepseek::deepseek_models,
             llm_providers::llm_provider_config,
             music::music_search,

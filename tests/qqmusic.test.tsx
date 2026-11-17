@@ -33,7 +33,7 @@ it("keeps all four playlist tabs in the sidebar and routes QQ details without au
   const { player } = await import("../src/lib/player"); const audio = player.audio, play = vi.spyOn(player, "setQueue");
   render(<MusicPlayer open onClose={() => {}} />); await act(async () => {});
   await act(async () => { fireEvent.click(screen.getByRole("button", { name:"我的歌单", exact:true })); });
-  expect(screen.getAllByRole("tab").map(t => t.textContent)).toEqual(["本地歌单","网易云歌单","酷狗歌单","QQ音乐歌单"]);
+  expect(screen.getAllByRole("tab").map(t => t.getAttribute("aria-label"))).toEqual(["本地歌单","网易云歌单","酷狗歌单","QQ音乐歌单"]);
   await act(async () => { fireEvent.click(screen.getByRole("tab", {name:"QQ音乐歌单"})); });
   fireEvent.click(await screen.findByText("QQ测试歌单"));
   await screen.findByRole("button", {name:"播放 QQ测试曲"});

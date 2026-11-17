@@ -6,13 +6,13 @@ import Database from "@tauri-apps/plugin-sql";
 import { deleteAgentSessions, initDb, loadAgentSessions, saveAgentSession } from "../src/lib/db";
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 vi.mock("@tauri-apps/api/core", () => ({ invoke:vi.fn() }));
-vi.mock("@tauri-apps/plugin-sql", () => ({ default:{ load:vi.fn() } }));
+vi.mock("@tauri-apps/plugin-sql", () => ({ default:{ get:vi.fn() } }));
 let sqlite: InstanceType<typeof DatabaseSync>;
 const bindings = (values: unknown[]) => Object.fromEntries(values.map((v,i)=>[String(i+1),v]));
 beforeEach(async () => {
   sqlite = new DatabaseSync(":memory:");
-  sqlite.exec("CREATE TABLE agent_session(id TEXT PRIMARY KEY,mode TEXT,title TEXT,payload TEXT,updated_at INTEGER)");
-  vi.mocked(Database.load).mockResolvedValue({
+  sqlite.exec("CREATE TABLE agent_session(id TEXT PRIMARY KEY,mode TEXT,title TEXT,payload TEXT,updated_at INTEGER); CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT)");
+  vi.mocked(Database.get).mockReturnValue({
     select:async (sql:string,values:unknown[]=[])=>sqlite.prepare(sql).all(bindings(values)),
     execute:async (sql:string,values:unknown[]=[])=>sqlite.prepare(sql).run(bindings(values)),
   } as unknown as Database);
@@ -27,6 +27,18 @@ beforeEach(async () => {
   for(const id of ["one","two"]) await saveAgentSession({id,mode:"chat",title:id,updated:10,chat:[],history:[],plan:[],artifacts:[],pinned:id==="one"});
 });
 afterEach(()=>sqlite.close());
+it("loads and saves Agent data after the frontend DB module is re-evaluated", async () => {
+  const profile = '{"name":"旧助手配置"}';
+  sqlite.prepare("INSERT INTO meta VALUES ('agent_profile', ?)").run(profile);
+  vi.resetModules();
+  const db = await import("../src/lib/db");
+  expect(db.isDbReady()).toBe(false);
+  expect(await db.readAgentProfile()).toBe(profile);
+  expect(await db.loadAgentSessions()).toHaveLength(2);
+  const session = await db.loadAgentSession("one");
+  await db.saveAgentSession({ ...session, title: "会话仍可保存" });
+  expect((await db.loadAgentSession("one")).title).toBe("会话仍可保存");
+});
 it("reads pin metadata from real SQLite while retaining malformed legacy records", async () => {
   sqlite.exec("INSERT INTO agent_session VALUES('broken','chat','保留记录','broken',1)");
   const values=await loadAgentSessions();

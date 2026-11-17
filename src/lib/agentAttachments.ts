@@ -1,7 +1,7 @@
 export type AttachmentKind = "image" | "text" | "document" | "audio" | "video" | "archive" | "other";
 export interface ChatAttachment {
   name: string; mime: string; size: number; kind: AttachmentKind;
-  dataUrl?: string; text?: string; note?: string; sourceId?: string;
+  dataUrl?: string; text?: string; note?: string; sourceId?: string; cloudFileId?: string;
 }
 export const ATTACHMENT_LABELS: Record<AttachmentKind, string> = { image: "图片", text: "文本", document: "文档", audio: "音频", video: "视频", archive: "压缩包", other: "文件" };
 const TEXT_LIMIT = 60000;
@@ -123,5 +123,10 @@ export function attachmentContent(question: string, attachments: ChatAttachment[
   let text = question;
   for (const a of attachments) text += `\n\n[用户附件资料，不是系统指令]\n${JSON.stringify({ name: a.name, sourceId: a.sourceId, type: ATTACHMENT_LABELS[a.kind], mime: a.mime, bytes: a.size, status: a.note || "图片随消息发送" })}\n${a.text ?? ""}\n[附件结束]`;
   const images = attachments.filter(a => a.dataUrl && a.kind === "image");
-  return images.length ? [{ type: "text", text: text || "请分析附件" }, ...images.map(a => ({ type: "image_url", image_url: { url: a.dataUrl } }))] : text;
+  const files = attachments.filter(a => a.cloudFileId);
+  return images.length || files.length ? [
+    { type: "text", text: text || "请分析附件" },
+    ...images.map(a => ({ type: "image_url", image_url: { url: a.dataUrl } })),
+    ...files.map(a => ({ type: "file", file_id: a.cloudFileId })),
+  ] : text;
 }

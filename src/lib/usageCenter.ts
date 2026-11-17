@@ -1,11 +1,35 @@
-import type { QuotaWindow } from "./quotaTypes";
-import { providerAccountNames } from "./agentProviders";
+import type { ProviderId, ProviderSnapshot, QuotaWindow } from "./quotaTypes";
+import { AGENT_PROVIDERS, isAgentProvider, providerAccountNames } from "./agentProviders";
+import { loadAgentCatalog, loadCustomModels, providerModels } from "./agentModels";
 import { addDays, todayStr } from "./types";
 import { emptyUsage, type UsageTotal, type UsageDay } from "./agentUsage";
 
-export const usageProviders = { ...providerAccountNames, codex: "Codex", grok: "Grok" };
+export const usageProviders = providerAccountNames;
 export const USAGE_PREVIEW_SIZE = 6;
 export const USAGE_PAGE_SIZE = 25;
+
+const paidTiers: Partial<Record<ProviderId, Record<string, string>>> = {
+  codex: {
+    go: "Go", plus: "Plus", pro: "Pro", prolight: "Pro Lite", ultra: "Ultra", team: "Team",
+    business: "Business", enterprise: "Enterprise", edu: "Edu",
+  },
+  grok: {
+    supergrok: "SuperGrok", supergroklite: "SuperGrok Lite", supergrokheavy: "SuperGrok Heavy", heavy: "SuperGrok Heavy",
+    premium: "Premium", premiumplus: "Premium+", xpremium: "Premium", xpremiumplus: "Premium+", ultra: "Ultra",
+  },
+  glm: { lite: "Coding Plan Lite", pro: "Coding Plan Pro", max: "Coding Plan Max", ultra: "Coding Plan Ultra" },
+};
+
+export function quotaMembership(provider: ProviderId, { plan, status }: Pick<ProviderSnapshot, "plan" | "status">) {
+  if (!plan || status === "unauthorized" || status === "not_configured") return undefined;
+  const tiers = paidTiers[provider];
+  for (const value of [plan.tier, plan.name]) {
+    const key = value?.trim().toLowerCase().replace(/\+/g, "plus").replace(/[\s_-]+/g, "")
+      .replace(/^(?:chatgpt|grok|glmcodingplan|codingplan)/, "");
+    if (key && tiers && Object.prototype.hasOwnProperty.call(tiers, key)) return tiers[key];
+  }
+  return undefined;
+}
 
 export function quotaUsedPercent(quota: Pick<QuotaWindow, "usedPercent" | "remainingPercent" | "used" | "limit">): number | undefined {
   const reported = quota.usedPercent ?? (quota.remainingPercent == null ? undefined : 100 - quota.remainingPercent);
@@ -14,6 +38,7 @@ export function quotaUsedPercent(quota: Pick<QuotaWindow, "usedPercent" | "remai
 }
 
 export function quotaPeriod(quota: Pick<QuotaWindow, "windowMinutes" | "label" | "id">): string | undefined {
+  if (quota.id.startsWith("pkg-")) return undefined;
   const minutes = quota.windowMinutes;
   if (minutes === 300) return "5 小时";
   if (minutes === 10080 || /每周|^weekly$/i.test(quota.label) || quota.id === "weekly") return "每周";
@@ -57,10 +82,25 @@ export function usageBounds({ from, to }: UsageFilter) {
 
 export function usageIdentity(model: string) {
   const prefix = model.split("/", 1)[0];
-  if (model.includes("/") && ["deepseek", "kimi", "glm", "qwen"].includes(prefix)) {
+  if (model.startsWith("grok-cursor/")) return { provider: "grok", name: model.slice(prefix.length + 1) };
+  if (model.includes("/") && isAgentProvider(prefix)) {
     return { provider: prefix, name: model.slice(prefix.length + 1) };
   }
   return { provider: "deepseek", name: model };
+}
+
+export function loadUsageModelLabels() {
+  const names = new Map<string, string>();
+  for (const { id } of AGENT_PROVIDERS) {
+    const saved = loadCustomModels(id);
+    const catalog = [...providerModels(id), ...loadAgentCatalog(id)];
+    const models = id === "custom" ? [...catalog, ...saved] : [...saved, ...catalog];
+    for (const model of models) names.set(`${id}/${model.id}`, model.name);
+  }
+  return (model: string) => {
+    const { provider, name } = usageIdentity(model);
+    return names.get(`${provider}/${name}`) ?? name;
+  };
 }
 
 export function fillCenterDays(rows: UsageDay[], from: string, to: string) {

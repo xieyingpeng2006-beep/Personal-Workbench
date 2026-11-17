@@ -175,7 +175,22 @@ impl WindowState {
     let new_flags = this.window_flags;
 
     drop(this);
-    old_flags.apply_diff(window, new_flags);
+    old_flags.apply_diff(window, new_flags, false);
+  }
+
+  /// Defer the frame refresh until the visible borderless window is moved to
+  /// its new bounds. A frame refresh on the old bounds exposes an intermediate size.
+  pub fn set_fullscreen_flags<F>(mut this: MutexGuard<'_, Self>, window: HWND, f: F) -> bool
+  where
+    F: FnOnce(&mut WindowFlags),
+  {
+    let old = this.window_flags;
+    f(&mut this.window_flags);
+    let new = this.window_flags;
+    drop(this);
+    let defer_frame = old.visible_borderless_fullscreen_toggle(new);
+    old.apply_diff(window, new, defer_frame);
+    defer_frame
   }
 
   pub fn set_window_flags_in_place<F>(&mut self, f: F)
@@ -228,6 +243,12 @@ impl MouseProperties {
 }
 
 impl WindowFlags {
+  fn visible_borderless_fullscreen_toggle(self, new: Self) -> bool {
+    (self ^ new) == Self::MARKER_BORDERLESS_FULLSCREEN
+      && self.contains(Self::VISIBLE)
+      && !self.intersects(Self::MARKER_DECORATIONS | Self::MINIMIZED | Self::CHILD)
+  }
+
   fn mask(mut self) -> WindowFlags {
     if self.contains(WindowFlags::MARKER_EXCLUSIVE_FULLSCREEN) {
       self |= WindowFlags::EXCLUSIVE_FULLSCREEN_OR_MASK;
@@ -309,7 +330,8 @@ impl WindowFlags {
   }
 
   /// Adjust the window client rectangle to the return value, if present.
-  fn apply_diff(self, window: HWND, new: WindowFlags) {
+  fn apply_diff(self, window: HWND, new: WindowFlags, defer_frame: bool) {
+    let keep_visible = self.visible_borderless_fullscreen_toggle(new);
     let old = self.mask();
     let new = new.mask();
 
@@ -357,7 +379,8 @@ impl WindowFlags {
       }
     }
 
-    if (diff.contains(WindowFlags::MAXIMIZED) || new.contains(WindowFlags::MAXIMIZED))
+    if !keep_visible
+      && (diff.contains(WindowFlags::MAXIMIZED) || new.contains(WindowFlags::MAXIMIZED))
       // This is to avoid the window from flashing
       && !(new.contains(WindowFlags::MAXIMIZED) && !new.contains(WindowFlags::VISIBLE))
     {
@@ -441,8 +464,9 @@ impl WindowFlags {
           flags |= SWP_NOACTIVATE;
         }
 
-        // Refresh the window frame
-        let _ = SetWindowPos(window, None, 0, 0, 0, 0, flags);
+        if !defer_frame {
+          let _ = SetWindowPos(window, None, 0, 0, 0, 0, flags);
+        }
         SendMessageW(
           window,
           *event_loop::SET_RETAIN_STATE_ON_SIZE_MSG_ID,
@@ -454,7 +478,7 @@ impl WindowFlags {
 
     // This needs to be after the `SetWindowPos` above or there will be
     // a title bar flicker on undecorated windows's creation
-    if new.contains(WindowFlags::VISIBLE) {
+    if !keep_visible && new.contains(WindowFlags::VISIBLE) {
       unsafe {
         let _ = ShowWindow(
           window,

@@ -74,6 +74,7 @@ fn snapshot(
         plan,
         monetary_balances: balances,
         quota_windows: windows,
+        subscription_resets: None,
         last_updated: Some(now_stamp()),
         error,
         parser_version: parser_version.map(str::to_string),
@@ -245,6 +246,7 @@ pub fn shell_snapshot(provider: ProviderId) -> ProviderSnapshot {
         plan: None,
         monetary_balances: Vec::new(),
         quota_windows: Vec::new(),
+        subscription_resets: None,
         last_updated: None,
         error: Some(ProviderError {
             code: code.to_string(),

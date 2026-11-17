@@ -1,18 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { DEFAULT_AGENT_OPTIONS, type AgentOptions } from "./agentModels";
+import type { ResearchOptions } from "./agentResearch";
 
 export interface ToolCallRaw { id: string; function: { name: string; arguments: string } }
 export interface ToolDoneResp {
   requestId: string;
   content: string;
   tool_calls: ToolCallRaw[];
-  usage: { token_in: number; token_out: number };
+  usage: { token_in: number; token_out: number } | null;
   reasoning_content?: string;
   finish_reason?: string;
   usage_warning?: string;
   model?: string;
   effort?: string;
+  title?: string;
+  annotations?: unknown;
+  server_tool_calls?: unknown;
 }
 type Callbacks = {
   delta: (text: string) => void;
@@ -64,7 +68,7 @@ export class AgentStream {
     active.callbacks.error(error);
   }
 
-  start(messages: Record<string, unknown>[], tools: unknown[], callbacks: Callbacks, options: AgentOptions = DEFAULT_AGENT_OPTIONS): void {
+  start(messages: Record<string, unknown>[], tools: unknown[], callbacks: Callbacks, options: AgentOptions = DEFAULT_AGENT_OPTIONS, research?: ResearchOptions): void {
     if (this.disposed) return;
     this.cancel();
     const active: Active = { id: crypto.randomUUID(), phase: "streaming", remote: false, callbacks };
@@ -75,7 +79,7 @@ export class AgentStream {
     void this.ready.then(async () => {
       if (this.disposed || this.active !== active) return;
       active.remote = true;
-      await invoke("chat_stream", { requestId: active.id, messages, tools, options: requestOptions });
+      await invoke("chat_stream", { requestId: active.id, messages, tools, options: requestOptions, ...(research ? { research } : {}) });
     }).catch((error) => this.fail(active, error));
   }
 

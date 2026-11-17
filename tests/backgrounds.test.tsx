@@ -6,10 +6,10 @@ import { readFileSync } from "node:fs";
 import { StrictMode } from "react";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),isTauri:()=>true}));
 const image:BackgroundResource={entry:{path:"C:\\背景\\中文 图片.png",kind:"image",width:640,height:480,bytes:800,modified:1},url:"http://asset.localhost/picture.png",error:null};
-let disk:{app:BackgroundResource|null;player:BackgroundResource|null}, images:HTMLImageElement[];
+let disk:{app:BackgroundResource|null;player:BackgroundResource|null;player_fullscreen:BackgroundResource|null}, images:HTMLImageElement[];
 beforeEach(()=>{
   localStorage.clear();
-  disk={app:image,player:null};images=[];
+  disk={app:image,player:null,player_fullscreen:null};images=[];
   vi.stubGlobal("Image",function(){const el=document.createElement("img");images.push(el);return el;});
   vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(()=>{});
   vi.spyOn(HTMLMediaElement.prototype,"load").mockImplementation(()=>{});
@@ -33,6 +33,51 @@ it("commits only decoded chooser tokens and restores independent settings after 
   expect(disk.app).toBe(image);first.unmount();view();await screen.findAllByText(image.entry.path);
   expect(document.querySelectorAll(".custom-background")).toHaveLength(2);
 });
+it("chooses and resets only the fullscreen background", async () => {
+  disk.player = image;
+  view();
+  const choose = screen.getByRole("button", { name: "选择全屏播放器背景" });
+  await vi.waitFor(() => expect(choose).toHaveProperty("disabled", false));
+  fireEvent.click(choose);
+  await decode();
+  await vi.waitFor(() => expect(disk.player_fullscreen?.url).toContain("new.png"));
+  expect(disk.player).toBe(image);
+  fireEvent.click(screen.getAllByRole("button", { name: "恢复默认" })[2]);
+  expect(screen.getByRole("dialog", { name: "恢复默认全屏播放器背景？" })).toBeTruthy();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "确认恢复" })));
+  expect(disk.player_fullscreen).toBeNull();
+  expect(disk.player).toBe(image);
+});
+it("reapplies history through the decoder and deletes only the selected record", async () => {
+  const previous = { ...image.entry, path: "C:\\backgrounds\\previous.png" };
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command,args) => {
+    if (command === "backgrounds_read") return { ...disk, history: { app: [image.entry,previous], player: [image.entry] } };
+    if (command === "backgrounds_revisit") return { token:"history", entry:previous, url:"http://asset.localhost/previous.png" };
+    if (command === "backgrounds_commit") return { entry:previous, url:"http://asset.localhost/previous.png", error:null, history:[previous,image.entry] };
+    if (command === "backgrounds_forget") return [image.entry];
+    return base(command,args);
+  });
+  view();
+  const details = await screen.findByText("主界面背景历史", { exact:false, selector:"summary" });
+  details.parentElement!.setAttribute("open","");
+  const row = await screen.findByText("previous.png", {selector:"strong"});
+  fireEvent.click(row.closest("li")!.querySelector("button")!);
+  expect(invoke).not.toHaveBeenCalledWith("backgrounds_revisit", expect.anything());
+  fireEvent.click(screen.getByRole("button", {name:"取消"}));
+  expect(invoke).not.toHaveBeenCalledWith("backgrounds_revisit", expect.anything());
+  fireEvent.click(row.closest("li")!.querySelector("button")!);
+  fireEvent.click(screen.getByRole("button", {name:"确认应用"}));
+  await decode();
+  await vi.waitFor(() => expect(document.querySelector(".custom-background-app img")?.getAttribute("src")).toContain("previous.png"));
+  expect(invoke).toHaveBeenCalledWith("backgrounds_revisit", {target:"app",path:previous.path});
+  fireEvent.click(row.closest("li")!.querySelectorAll("button")[1]);
+  expect(invoke).not.toHaveBeenCalledWith("backgrounds_forget", expect.anything());
+  await act(async () => fireEvent.click(screen.getByRole("button", {name:"确认删除"})));
+  expect(invoke).toHaveBeenCalledWith("backgrounds_forget", {target:"app",path:previous.path});
+  expect(screen.queryByText("previous.png", {selector:"strong"})).toBeNull();
+  expect(document.querySelector(".custom-background-app img")?.getAttribute("src")).toContain("previous.png");
+});
 it("failed durable save retains the old background and releases the temporary grant",async()=>{
   const base=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation((command,args)=>command==="backgrounds_commit"?Promise.reject("disk full"):base(command,args));
@@ -49,12 +94,31 @@ it("invalid dimensions never write a path or replace the previous image",async()
   expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="backgrounds_commit")).toBe(false);expect(disk.app).toBe(image);
 });
 it("cancelled picker and failed reset preserve both background choices",async()=>{
+  disk.player=image;
   const base=vi.mocked(invoke).getMockImplementation()!;
-  vi.mocked(invoke).mockImplementation((command,args)=>command==="backgrounds_pick"?Promise.resolve(null):command==="backgrounds_reset"?Promise.reject("reset failed"):base(command,args));
+  vi.mocked(invoke).mockImplementation((command,args)=>command==="backgrounds_pick"?Promise.resolve(null):command==="backgrounds_reset"&&args?.target==="app"?Promise.reject("reset failed"):base(command,args));
   view();await vi.waitFor(()=>expect(screen.getByText("选择主界面背景").hasAttribute("disabled")).toBe(false));
   await act(async()=>fireEvent.click(screen.getByText("选择主界面背景")));
   expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="backgrounds_commit")).toBe(false);
-  fireEvent.click(screen.getAllByText("恢复默认")[0]);expect(await screen.findByRole("alert")).toHaveProperty("textContent","reset failed");expect(disk.app).toBe(image);
+  const reset = screen.getAllByRole("button",{name:"恢复默认"})[0];
+  fireEvent.click(reset);
+  expect(screen.getByRole("dialog",{name:"恢复默认主界面背景？"})).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith("backgrounds_reset",{target:"app"});
+  fireEvent.click(screen.getByRole("button",{name:"取消"}));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(reset);
+  expect(invoke).not.toHaveBeenCalledWith("backgrounds_reset",{target:"app"});
+  fireEvent.click(reset);
+  fireEvent.click(screen.getByRole("button",{name:"确认恢复"}));
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent","reset failed");
+  expect(invoke).toHaveBeenCalledWith("backgrounds_reset",{target:"app"});
+  expect(disk.player).toBe(image);
+  fireEvent.click(screen.getAllByRole("button",{name:"恢复默认"})[1]);
+  expect(screen.getByRole("dialog",{name:"恢复默认播放器背景？"})).toBeTruthy();
+  await act(async()=>fireEvent.click(screen.getByRole("button",{name:"确认恢复"})));
+  expect(invoke).toHaveBeenCalledWith("backgrounds_reset",{target:"player"});
+  expect(disk.player).toBeNull();
+  expect(disk.app).toBe(image);
 });
 it("reduced motion replaces GIF animation with a static poster instead of leaving a hidden decoder",async()=>{
   vi.stubGlobal("matchMedia",()=>({matches:true,addEventListener:vi.fn(),removeEventListener:vi.fn()}));

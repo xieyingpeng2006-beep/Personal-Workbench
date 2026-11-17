@@ -28,6 +28,20 @@ export async function sourceBytes(id: string): Promise<Uint8Array> {
   const data = await invoke<string>("agent_file_read", { id });
   return Uint8Array.from(atob(data), c => c.charCodeAt(0));
 }
+export async function speechWav(bytes: ArrayBuffer): Promise<Uint8Array> {
+  const decoder = new AudioContext();
+  try {
+    const clip = await decoder.decodeAudioData(bytes);
+    if (!clip.length || clip.duration > 120) throw Error("录音长度需大于 0 秒且不超过 120 秒");
+    const rate = 16000;
+    const context = new OfflineAudioContext(1, Math.ceil(clip.duration * rate), rate);
+    const source = context.createBufferSource();
+    source.buffer = clip;
+    source.connect(context.destination);
+    source.start();
+    return encodeWav([(await context.startRendering()).getChannelData(0)], rate);
+  } finally { await decoder.close(); }
+}
 export function encodeWav(channels: Float32Array[], sampleRate: number): Uint8Array {
   const frames = channels[0]?.length || 0;
   if (!frames || channels.length > 2 || channels.some(c => c.length !== frames) || !Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 192000) throw Error("音频采样参数无效");

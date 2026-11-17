@@ -1,5 +1,5 @@
-import { AgentMediaSettings } from "../AgentMediaSettings";
 import { BackgroundSettings } from "../Backgrounds";
+import { ConfirmAction } from "../ConfirmAction";
 import { useRef, useState } from "react";
 import { AppState, RecordInput, todayStr } from "../../lib/types";
 import { Icon } from "../../lib/icons";
@@ -9,6 +9,8 @@ import { LockSettings } from "../LockScreen";
 import { clearAndReload } from "../../lib/dataActions";
 import { decodeBackup, encodeBackup } from "../../lib/backup";
 import { previewLegacyRepair } from "../../lib/legacyRepair";
+import { MusicRhythmOptions } from "../music/MusicRhythmOptions";
+import type { MusicRhythmMode } from "../../hooks/useRhythmMode";
 
 type ImportedRecord = { kind: "schedule" | "todo" | "txn"; input: RecordInput };
 type ImportRecords = (records: ImportedRecord[]) => Promise<void>;
@@ -33,8 +35,8 @@ async function handleImport(file: File, format: "csv" | "ics" | "jsonld", import
   }
 }
 
-export function SettingsView(props: { onManageCredentials: () => void; state: AppState; setBudget: (v: number) => void; toggleReduce: () => void; showToast: (m: string) => void; importRecords: ImportRecords; clearData: () => Promise<void>; restoreBackup: (state: AppState) => Promise<void>; repairLegacyData: (expected: AppState) => Promise<void>; darkMode: boolean; setDarkMode: (v: boolean) => void }) {
-  const { state, setBudget, toggleReduce, showToast, importRecords, clearData, darkMode, setDarkMode } = props;
+export function SettingsView(props: { keepPlayerDock: boolean; onChangePlayerDock: (keep: boolean) => void; rhythmMode: MusicRhythmMode; onChangeRhythmMode: (mode: MusicRhythmMode) => void; state: AppState; setBudget: (v: number) => void; toggleReduce: () => void; showToast: (m: string) => void; importRecords: ImportRecords; clearData: () => Promise<void>; restoreBackup: (state: AppState) => Promise<void>; repairLegacyData: (expected: AppState) => Promise<void>; darkMode: boolean; setDarkMode: (v: boolean) => void }) {
+  const { state, setBudget, toggleReduce, showToast, importRecords, clearData, darkMode, setDarkMode, keepPlayerDock, onChangePlayerDock } = props;
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [repair, setRepair] = useState<(ReturnType<typeof previewLegacyRepair> & { original: AppState }) | null>(null);
@@ -85,7 +87,18 @@ export function SettingsView(props: { onManageCredentials: () => void; state: Ap
   };
   return (
     <>
-      <BackgroundSettings />
+      <BackgroundSettings>
+        <div className="setting-row player-dock-setting">
+          <div><div className="t">主界面播放岛 · {keepPlayerDock ? "已保留" : "已隐藏"}</div>
+            <div className="d">收起播放器后保留底部播放控件。Agent 页面始终隐藏播放岛。</div></div>
+          <ConfirmAction className="btn btn-soft btn-sm"
+            title={keepPlayerDock ? "取消保留播放岛？" : "在主界面保留播放岛？"}
+            description={keepPlayerDock ? "底部播放岛将隐藏，音乐继续播放。仍可从侧栏打开播放器。" : "收起播放器后，底部播放岛将重新显示。"}
+            confirmLabel={keepPlayerDock ? "确认隐藏" : "确认保留"}
+            onConfirm={() => onChangePlayerDock(!keepPlayerDock)}>{keepPlayerDock ? "取消保留" : "保留"}</ConfirmAction>
+        </div>
+        <MusicRhythmOptions mode={props.rhythmMode} onChange={props.onChangeRhythmMode} />
+      </BackgroundSettings>
       <div className="card">
         <div className="card-h"><h2><Icon name="gear" size={20} />数据与备份</h2></div>
         <div className="settings-list">
@@ -169,16 +182,8 @@ export function SettingsView(props: { onManageCredentials: () => void; state: Ap
         </div>
       </div>
       <div className="card">
-        <div className="card-h"><h2><Icon name="gear" size={20} />启动锁</h2></div>
+        <div className="card-h"><h2><Icon name="lock" size={20} />启动锁</h2></div>
         <LockSettings />
-      </div>
-      <div className="card">
-        <div className="card-h"><h2><Icon name="chat" size={20} />AI 服务商</h2></div>
-        <div className="setting-row">
-          <div><div className="t">API Key 与 CLI 登录</div><div className="d">在用量中心统一配置服务商凭据。</div></div>
-          <button className="btn btn-soft btn-sm" onClick={props.onManageCredentials}>管理服务商凭据</button>
-        </div>
-        <AgentMediaSettings />
       </div>
       <div className="card">
         <div className="card-h"><h2><Icon name="gear" size={20} />关于</h2></div>

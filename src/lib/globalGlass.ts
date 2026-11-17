@@ -1,7 +1,10 @@
 import { createLensMap } from "./liquidGlass";
 import type { GlassGeometry } from "../components/ui/LiquidGlassFilter";
 
-const selector = ".sidebar-shell>.island-surface,.mp-mask>.mp-bar,.player-dock,.chrome-surface";
+const sidebarSurface = ".sidebar-shell>.island-surface";
+const wallpaperSurfaces = `${sidebarSurface},.chrome-surface`;
+const selector = `${wallpaperSurfaces},.mp-mask>.mp-bar,.player-dock`;
+const lightFrostedPlayerSurfaces = ".mp-mask:not(.mp-pure)>.mp-bar,.player-dock";
 const excluded = "[data-liquid-glass-off]";
 const backgrounds = ".custom-background";
 const dynamicBackground = '[data-kind="video"],[data-kind="gif"]';
@@ -57,6 +60,7 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
     if (disposed) return;
     for (const el of targets.keys()) if (!el.isConnected || !el.matches(selector) || el.closest(excluded)) remove(el);
     const reduced = document.body.classList.contains("reduce-transparency");
+    const light = document.documentElement.dataset.theme === "light";
     // Match each surface to its own background. Pausing a video keeps its material stable.
     const appBackground = document.querySelector(".custom-background-app");
     const activePlayer = document.querySelector(".mp-mask:not(.hidden)");
@@ -68,7 +72,8 @@ export function installGlobalGlass(publish: (geometries: GlassGeometry[]) => voi
     const work = [...pending].map(el => {
       const target = targets.get(el);
       if (!target) return null;
-      if (!target.visible || reduced || el.classList.contains("chrome-surface") && !backgroundFor(el)) return { el, target, width: 0, height: 0, radius: 0 };
+      const needsWallpaper = el.matches(wallpaperSurfaces) || (light && el.matches(lightFrostedPlayerSurfaces));
+      if (!target.visible || reduced || (needsWallpaper && !backgroundFor(el))) return { el, target, width: 0, height: 0, radius: 0 };
       // Layout dimensions ignore parent transforms and preserve the existing measured capsule geometry.
       const width = el.offsetWidth, height = el.offsetHeight;
       const css = getComputedStyle(el), corner = css.borderTopLeftRadius || css.borderRadius;

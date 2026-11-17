@@ -2,11 +2,12 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEve
 import type { ThinkingEffort } from "../lib/agentModels";
 import type { useAgentModels } from "../hooks/useAgentModels";
 import { Icon } from "../lib/icons";
-import { AGENT_PROVIDERS, isAgentProvider, providerName } from "../lib/agentProviders";
-import { validModelId, loadProviderOptions, knownModel, modelOptions, defaultModelOptions } from "../lib/agentModels";
+import { AGENT_PROVIDERS, activeAgentProvider, isAgentProvider, isCliAgentProvider, providerName, subscriptionProvider, useAgentAccess } from "../lib/agentProviders";
+import { validModelId, loadProviderOptions, knownModel, modelOptions, defaultModelOptions, defaultThinkingEffort, supportedThinkingLevels, usesChatCompletionTools } from "../lib/agentModels";
 
 type PowerLevel = "default" | Exclude<ThinkingEffort, "none">;
-const effortName = (value: PowerLevel) => ({ default:"默认（low）", low:"low", high:"high", max:"Max" })[value];
+const effortName = (value: Exclude<PowerLevel, "default">) => value === "ultra" ? "Ultra" : value === "max" ? "Max" : value;
+const pickerProviderName = (provider: Parameters<typeof subscriptionProvider>[0]) => providerName(subscriptionProvider(provider));
 export function AgentModelPicker({ settings, disabled }: {
   settings: Pick<ReturnType<typeof useAgentModels>, "options" | "models" | "choose" | "refresh" | "refreshing" | "error"> & Partial<Pick<ReturnType<typeof useAgentModels>, "addCustom" | "removeCustom" | "allModels">>; disabled: boolean; hasKey: boolean;
 }) {
@@ -29,25 +30,36 @@ export function AgentModelPicker({ settings, disabled }: {
   const effects = useRef<HTMLDivElement>(null);
   const id = useId();
   const { options, models, choose } = settings;
+  const access = useAgentAccess();
   const provider = options.provider ?? "deepseek";
   const external = provider !== "deepseek";
   const model = models.find(value => value.id === options.model);
-  const name = model?.name ?? options.model;
+  const name = model?.name ?? (provider === "custom" ? "选择模型" : options.model || "选择模型");
   const query = search.trim().toLowerCase();
   const searchModels = (query && settings.allModels ? settings.allModels : models.map(m=>({...m,provider})))
-    .filter(m => `${m.name} ${m.id} ${providerName(m.provider)}`.toLowerCase().includes(query));
-  const levels = (["default", "low", "high", "max"] as PowerLevel[]).filter(value => value === "default" || model?.effort.supported_levels.includes(value));
-  const powerName = (value: PowerLevel) => value === "default" ? model?.effort.supported_levels.includes("low") ? "默认（low）" : "默认" : model?.effort.wire_levels?.[value] ? value === "max" ? `Max（${model.effort.wire_levels[value]}）` : model.effort.wire_levels[value] : effortName(value);
+    .filter(m => `${m.name} ${m.id} ${pickerProviderName(m.provider)}`.toLowerCase().includes(query));
+  const levels: PowerLevel[] = ["default", ...supportedThinkingLevels(model)];
+  const defaultMarkFor = (value = model) => {
+    const lowest = defaultThinkingEffort(value);
+    return lowest === "none" ? "默认" : `默认（${value?.effort.wire_levels?.[lowest] ?? lowest}）`;
+  };
+  const powerName = (value: PowerLevel) => value === "default" ? defaultMarkFor() : model?.effort.wire_levels?.[value] ? value === "max" ? `Max（${model.effort.wire_levels[value]}）` : model.effort.wire_levels[value] : effortName(value);
   const selected: PowerLevel = options.preset === "default" || options.effort === "none" ? "default" : options.effort;
   const effort = preview ?? selected;
+  const topPalette = effort === "max" || effort === "ultra"
+    || (effort === "xhigh" && levels[levels.length - 1] === "xhigh");
+  const palette = topPalette ? "max" : effort === "high" || effort === "xhigh" ? "high" : "low";
   const lightningSupported = selected !== "default" && levels.includes(selected);
   const lightningActive = lightningOn && lightningSupported && effort === selected;
-  const animated = effort === "max" || lightningActive;
+  const chatGptMax = effort === "max" && subscriptionProvider(provider) === "codex";
+  const animated = lightningActive || effort === "ultra" || (effort === "max" && !chatGptMax);
   const chooseLevel = (value: PowerLevel) => {
     const base = {model:options.model,...(options.provider ? {provider:options.provider} : {})};
     choose(value === "default" ? defaultModelOptions(model ?? knownModel(options.model,provider),provider) : {...base,effort:value});
   };
   const index = Math.max(0, levels.indexOf(effort));
+  const stepCount = Math.max(1, levels.length - 1);
+  const sliderPosition = position ?? index / stepCount;
   const cancelDrag = () => { dragValue.current = null; setPreview(null); setPosition(null); };
   const trackPointer = (e: ReactPointerEvent<HTMLInputElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -83,7 +95,7 @@ export function AgentModelPicker({ settings, disabled }: {
     const syncSpeed = () => {
       for (const animation of effects.current?.getAnimations?.({ subtree: true }) ?? []) {
         if (["agent-meteor", "agent-aurora"].includes((animation as CSSAnimation).animationName)) {
-          animation.updatePlaybackRate(lightningActive ? { default: 1, low: 1.8, high: 2.4, max: 3.2 }[effort] : 1.4);
+          animation.updatePlaybackRate(lightningActive ? { default: 1, minimal: 1.8, low: 1.8, medium: 2.1, high: 2.4, xhigh: 2.8, max: 3.2, ultra: 3.2 }[effort] : 1.4);
           if (document.hidden) animation.pause();
           else if (animation.playState === "paused") animation.play();
         }
@@ -99,43 +111,57 @@ export function AgentModelPicker({ settings, disabled }: {
   }, [open, showModels, effort, lightningActive, animated]);
   return <div className="agent-model-picker" ref={root} onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) close(); }}>
     <button ref={trigger} className="agent-model-trigger" aria-label="模型与思考强度" aria-expanded={open} aria-controls={id} disabled={disabled}
-      title={`${name} · ${powerName(selected)}`} onClick={() => { if (open) close(); else { setOpen(true); setShowModels(false); } }}>
-      <span>{name}</span><small>{selected === "default" ? "默认" : powerName(selected)}</small><span className="agent-picker-chevron" aria-hidden="true">⌄</span>
+      title={selected === "default" ? name : `${name} · ${powerName(selected)}`} onClick={() => { if (open) close(); else { setOpen(true); setShowModels(false); } }}>
+      <span>{name}</span>{selected !== "default" && <small data-effort={selected}>{powerName(selected)}</small>}<span className="agent-picker-chevron" aria-hidden="true">⌄</span>
     </button>
-    {(open || present) && <div className="agent-model-popover" data-open={open} data-effort={effort} data-max={effort === "max"} data-animated={animated} data-lightning={lightningActive} id={id} role="dialog" aria-label="模型与思考设置" aria-hidden={!open} inert={!open}>
+    {(open || present) && <div className="agent-model-popover" data-open={open} data-effort={effort} data-palette={palette} data-max={topPalette} data-animated={animated} data-lightning={lightningActive} id={id} role="dialog" aria-label="模型与思考设置" aria-hidden={!open} inert={!open}>
       {showModels ? <div className="agent-model-page">
         <div className="agent-picker-heading"><button className="icon-btn" aria-label="返回思考强度" onClick={showCard}>‹</button><span>选择模型</span><button className="icon-btn" aria-label="关闭模型设置" onClick={() => { close(); trigger.current?.focus(); }}><Icon name="close" size={16}/></button></div>
         <select className="input agent-provider-select" aria-label="API 服务商" value={provider} onChange={e => {
-          const value = e.target.value; if (!isAgentProvider(value)) return;
+          const value = e.target.value;
+          if (!isAgentProvider(value)) return;
           choose(loadProviderOptions(value));
           setCustomModel(""); setCustomName(""); setAdding(false); setSearch("");
-        }}>{AGENT_PROVIDERS.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        }}>{AGENT_PROVIDERS.filter(({ id }) => activeAgentProvider(id, access) === id)
+          .map(({ id }) => <option key={id} value={id}>{pickerProviderName(id)}</option>)}</select>
         <input className="input agent-model-search" aria-label="搜索模型" placeholder="搜索所有服务商的模型" value={search} onChange={e => setSearch(e.target.value)}/>
         <div className="agent-model-list" role="group" aria-label="Agent 模型">
-          {!model && <p className="agent-model-note">{options.model}（暂不可用）</p>}
-          {searchModels.map(value => <div key={`${value.provider}:${value.id}`} className="agent-model-entry">
-            <button aria-label={value.name} aria-pressed={value.provider === provider && value.id === options.model} title={`${providerName(value.provider)} · ${value.id} · ${value.input_modalities.includes("image") ? "支持文字与图片输入" : "文字输入"}`} onClick={() => { choose(value.provider === provider ? modelOptions(options,value) : defaultModelOptions(value,value.provider)); setSearch(""); showCard(); }}>
-              <span><span>{value.name}</span><small>{query ? `${providerName(value.provider)} · ` : ""}{value.id}{value.custom ? " · 自定义" : ""}</small></span>{value.provider === provider && value.id === options.model && <Icon name="check" size={16}/>}
-            </button>
-            {value.custom && <button className="icon-btn" aria-label={`删除自定义模型 ${value.name}`} onClick={()=>settings.removeCustom?.(value.id,value.provider)}><Icon name="close" size={13}/></button>}
-          </div>)}
+          {!model && options.model && <p className="agent-model-note">{options.model}（暂不可用）</p>}
+          {searchModels.map((value, index) => {
+            const active = value.provider === provider && value.id === options.model;
+            const defaultMark = supportedThinkingLevels(value).length || (active && selected === "default") ? defaultMarkFor(value) : undefined;
+            const markId = `${id}-default-effort-${index}`;
+            return <div key={`${value.provider}:${value.id}`} className="agent-model-entry">
+              <button aria-label={value.name} aria-pressed={active} aria-describedby={defaultMark ? markId : undefined} title={`${pickerProviderName(value.provider)} · ${value.name} · ${value.input_modalities.includes("image") ? "支持文字与图片输入" : "文字输入"}`} onClick={() => { choose(value.provider === provider ? modelOptions(options,value) : defaultModelOptions(value,value.provider)); setSearch(""); showCard(); }}>
+                <span>
+                  <span>{value.name}</span>
+                  {defaultMark && <span id={markId} className="agent-model-default-mark">{defaultMark}</span>}
+                  {isCliAgentProvider(value.provider) && value.id !== value.name && <small>{value.id}</small>}
+                  {query && <small>{pickerProviderName(value.provider)}</small>}
+                </span>
+                {active && <Icon name="check" size={16}/>}
+              </button>
+              {value.custom && <button className="icon-btn" aria-label={`删除自定义模型 ${value.name}`} onClick={()=>settings.removeCustom?.(value.id,value.provider)}><Icon name="close" size={13}/></button>}
+            </div>;
+          })}
           {!searchModels.length && <p className="agent-model-note" role="status">没有匹配的模型</p>}
         </div>
-        <button className="btn btn-sm btn-ghost agent-add-model" aria-expanded={adding} onClick={()=>setAdding(v=>!v)}>添加自定义模型</button>
-        {adding && <form className="agent-custom-model" onSubmit={e => { e.preventDefault(); const id=customModel.trim(); if(!validModelId(id,provider)) return; if(settings.addCustom && !settings.addCustom(id,customName)) return; choose(modelOptions(options,knownModel(id,provider))); setCustomModel(""); setCustomName(""); setAdding(false); showCard(); }}>
-          <input className="input" aria-label="自定义模型 ID" placeholder="官方模型 ID" value={customModel} onChange={e => setCustomModel(e.target.value)} maxLength={128}/>
+        {!isCliAgentProvider(provider) && <><button type="button" className="btn btn-sm btn-ghost agent-add-model" aria-expanded={adding} aria-controls={id + "-custom-model"} onClick={()=>setAdding(v=>!v)}>{adding ? "收起" : "添加自定义模型"}</button>
+        <form id={id + "-custom-model"} hidden={!adding} className="agent-custom-model" onSubmit={e => { e.preventDefault(); const id=customModel.trim(); if(!validModelId(id,provider)) return; if(settings.addCustom && !settings.addCustom(id,customName)) return; choose(modelOptions(options,knownModel(id,provider))); setCustomModel(""); setCustomName(""); setAdding(false); showCard(); }}>
+          <input className="input" aria-label="自定义模型 ID" placeholder={provider === "custom" ? "接口提供的模型 ID" : "官方模型 ID"} value={customModel} onChange={e => setCustomModel(e.target.value)} maxLength={128}/>
           <input className="input" aria-label="自定义模型名称" placeholder="显示名称（可选）" value={customName} onChange={e=>setCustomName(e.target.value)} maxLength={100}/>
           <button className="btn btn-sm btn-soft" disabled={!validModelId(customModel.trim(),provider)}>保存并使用</button>
-        </form>}
-        {settings.error && <p className="agent-model-note" role="status">{settings.error}{external ? "，可输入官方模型 ID" : ""}</p>}
+        </form></>}
+        {isCliAgentProvider(provider) && settings.refreshing && <p className="agent-model-note" role="status">正在读取本机 CLI 模型目录…</p>}
+        {settings.error && <p className="agent-model-note" role="status">{settings.error}{external && !isCliAgentProvider(provider) ? "，可手动填写模型 ID" : ""}</p>}
       </div> : <div className="agent-power-card">
         <div className="agent-power-heading">
           <button className="agent-power-bolt" aria-label="切换闪电动效" aria-pressed={lightningActive} disabled={disabled || !lightningSupported || preview !== null} title={!lightningSupported ? "选择可用思考档位后可点亮闪电" : `${lightningActive ? "熄灭" : "点亮"}闪电，思考强度仍为 ${powerName(selected)}`} onClick={() => setLightningOn(value => !value)}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><path d="m13 2-10 12h8l-1 8L21 9h-8l1-7Z"/></svg></button>
-          <strong key={effort} className="agent-power-label">{powerName(effort)}</strong>
-          <button className="icon-btn agent-power-reset" aria-label="重置思考强度" title="恢复默认" disabled={disabled || !model} onClick={() => { cancelDrag(); chooseLevel("default"); }}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 10a8 8 0 1 1 0 5M4 4v6h6"/></svg></button>
+          <strong key={effort} className="agent-power-label">{pickerProviderName(provider)}</strong>
+          <button className="icon-btn agent-power-reset" aria-label="重置思考强度" title="重置思考强度" disabled={disabled || !model} onClick={() => { cancelDrag(); chooseLevel("default"); }}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 10a8 8 0 1 1 0 5M4 4v6h6"/></svg></button>
         </div>
         <button ref={modelButton} className="agent-picker-model" onClick={() => setShowModels(true)} aria-label="选择模型"><span>{name}</span><span aria-hidden="true">›</span></button>
-        {<div className="agent-power-slider" data-dragging={preview !== null} data-keyboard={keyboardFocus} style={{ "--power": position ?? index / Math.max(1, levels.length - 1) } as CSSProperties}>
+        {<div className="agent-power-slider" data-dragging={preview !== null} data-keyboard={keyboardFocus} style={{ "--power": sliderPosition } as CSSProperties}>
           <div className="agent-power-track" aria-hidden="true"><div className="agent-power-fill" ref={effects}><div className="agent-power-aurora"/><div className="agent-power-stars">{Array.from({length:lightningActive ? 15 : 10}, (_,i) => <i key={i} style={{ top:`${16+(i*29)%69}%`, animationDuration:`${7.6+i%4*1.3}s`, animationDelay:`${-(i*.97+.6)}s`, "--star-size":`${i%3===0?1.8:1.2}px`, "--star-rest":`${i<10 ? 6+i*9 : 11+(i-10)*17}%` } as CSSProperties}/>)}</div></div></div>
           <div className="agent-power-stops" aria-hidden="true">{levels.map(value => <i key={value}/>)}</div>
           <span className="agent-power-thumb" aria-hidden="true"/>
@@ -152,6 +178,7 @@ export function AgentModelPicker({ settings, disabled }: {
             } }} />
         </div>}
 
+        {provider === "openai" && !usesChatCompletionTools(options) && <p className="agent-model-note">此模型在当前 API 通道支持对话。工作台工具可使用 GPT-5.4 Mini。</p>}
         {!model && <p className="agent-picker-error" role="status">当前模型暂不可用，请选择其他模型</p>}
       </div>}
 

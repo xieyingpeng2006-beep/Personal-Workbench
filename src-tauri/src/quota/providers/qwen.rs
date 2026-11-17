@@ -4,7 +4,7 @@ use crate::quota::model::{
     MonetaryBalance, ProviderError, ProviderId, ProviderStatus, QuotaWindow, SnapshotSource,
 };
 
-pub const PARSER: &str = "qwen-balance-v2";
+pub const PARSER: &str = "qwen-balance-v3";
 
 pub struct QwenSecrets<'a> {
     pub api_key: Option<&'a str>,
@@ -61,11 +61,11 @@ pub fn fetch(transport: &dyn HttpTransport, secrets: QwenSecrets<'_>) -> FetchOu
     } else {
         match kind {
             KeyKind::Standard => notes.push(
-                "已保存普通 API Key。这个 Key 不能查询账户现金余额，请在设置里另行保存阿里云 AccessKey。"
+                "已保存模型调用 Key。请在凭据管理配置同一阿里云账户的 AccessKey，查询余额及百炼资源包。"
                     .to_string(),
             ),
             KeyKind::PayAsYouGo => notes.push(
-                "这是千问 AI 平台的按量付费 Key（sk-ws-）。这个 Key 读不到控制台里的可用余额，请在设置里另行保存阿里云 AccessKey。"
+                "已保存按量付费 Key（sk-ws-）。请在凭据管理配置同一阿里云账户的 AccessKey，查询余额及百炼资源包。"
                     .to_string(),
             ),
             KeyKind::Token => notes.push(
@@ -146,16 +146,34 @@ fn query_packages(
     transport: &dyn HttpTransport,
     access_key_id: &str,
     access_key_secret: &str,
-) -> Result<Vec<crate::quota::model::QuotaWindow>, String> {
-    let url = super::aliyun_rpc::resource_package_url(access_key_id, access_key_secret);
-    let body = match checked_get(transport, &url) {
-        Ok(body) => body,
-        Err(_) => return Err("百炼资源包暂时查不到。".to_string()),
-    };
-    match parse_packages(&body) {
-        Ok(windows) => Ok(windows),
-        Err(_) => Err("百炼资源包暂时查不到。".to_string()),
+) -> Result<Vec<QuotaWindow>, String> {
+    use super::aliyun_rpc::{resource_package_url, RESOURCE_PAGE_SIZE};
+    let unavailable = "百炼资源包暂时查不到，请检查费用中心资源包查询权限。";
+    let mut windows = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut scanned = 0;
+    for page in 1..=6 {
+        let url = resource_package_url(access_key_id, access_key_secret, page);
+        let body = checked_get(transport, &url).map_err(|_| unavailable.to_string())?;
+        let parsed = parse_packages(&body).map_err(|_| unavailable.to_string())?;
+        scanned += parsed.count;
+        windows.extend(
+            parsed
+                .windows
+                .into_iter()
+                .filter(|w| seen.insert(w.id.clone())),
+        );
+        if parsed
+            .total
+            .map_or(parsed.count < RESOURCE_PAGE_SIZE, |total| scanned >= total)
+        {
+            return Ok(windows);
+        }
+        if parsed.count == 0 {
+            break;
+        }
     }
+    Err("百炼资源包分页未读取完整，请在百炼控制台查看。".to_string())
 }
 
 fn checked_get(transport: &dyn HttpTransport, url: &str) -> Result<String, Box<FetchOutcome>> {
@@ -205,7 +223,10 @@ fn warning(code: &str, message: impl Into<String>, http: Option<u16>) -> FetchOu
 
 fn fail_from_provider(error: ProviderError, http: Option<u16>) -> FetchOutcome {
     let schema = error.code == "SCHEMA_CHANGED";
-    let status = if error.code == "UNAUTHORIZED" || error.code == "FORBIDDEN" {
+    let status = if matches!(
+        error.code.as_str(),
+        "UNAUTHORIZED" | "FORBIDDEN" | "ACCESS_KEY_NETWORK_DENIED"
+    ) {
         ProviderStatus::Unauthorized
     } else {
         ProviderStatus::Error
@@ -233,11 +254,16 @@ fn bss_http_failure(status: u16, body: &str) -> FetchOutcome {
         .and_then(|value| value.as_str())
         .unwrap_or("");
     let lower = code_text.to_ascii_lowercase();
+    if let Some(error) = bss_network_policy_error(&lower) {
+        return fail_from_provider(error, Some(status));
+    }
     let auth = status == 401
         || status == 403
         || lower.contains("accesskey")
         || lower.contains("signature")
-        || lower.contains("forbidden");
+        || lower.contains("forbidden")
+        || lower.contains("notauthorized")
+        || lower.contains("nopermission");
     fail_outcome(
         ProviderId::Qwen,
         SnapshotSource::OfficialApi,
@@ -415,24 +441,38 @@ fn parse_account_balance(body: &str) -> Result<MonetaryBalance, ProviderError> {
     })
 }
 
-fn parse_packages(body: &str) -> Result<Vec<QuotaWindow>, ProviderError> {
+struct PackagePage {
+    windows: Vec<QuotaWindow>,
+    count: usize,
+    total: Option<usize>,
+}
+
+fn parse_packages(body: &str) -> Result<PackagePage, ProviderError> {
     let value: serde_json::Value = serde_json::from_str(body).map_err(|_| schema())?;
     if !business_success(&value) {
         return Err(bss_business_error(&value));
     }
-    let mut windows = Vec::new();
-    for instance in instance_list(value.get("Data").unwrap_or(&value)) {
-        if !package_available(instance) || !model_studio_package(instance) {
-            continue;
-        }
-        if let Some(window) = package_window(instance) {
-            windows.push(window);
-        }
-        if windows.len() == 8 {
-            break;
-        }
-    }
-    Ok(windows)
+    let data = value.get("Data").ok_or_else(schema)?;
+    let rows = instance_list(data);
+    let total = data
+        .get("TotalCount")
+        .or_else(|| value.get("Total"))
+        .and_then(|v| {
+            v.as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .or_else(|| v.as_str()?.parse::<usize>().ok())
+        });
+    let count = rows.len();
+    let windows = rows
+        .into_iter()
+        .filter(|row| package_available(row) && model_studio_package(row))
+        .filter_map(package_window)
+        .collect();
+    Ok(PackagePage {
+        windows,
+        count,
+        total,
+    })
 }
 
 fn business_success(value: &serde_json::Value) -> bool {
@@ -452,10 +492,15 @@ fn bss_business_error(value: &serde_json::Value) -> ProviderError {
         None => String::new(),
     };
     let lower = raw.to_ascii_lowercase();
+    if let Some(error) = bss_network_policy_error(&lower) {
+        return error;
+    }
     let auth = lower.contains("accesskey")
         || lower.contains("signature")
         || lower.contains("forbidden")
-        || lower.contains("unauthorized");
+        || lower.contains("unauthorized")
+        || lower.contains("notauthorized")
+        || lower.contains("nopermission");
     ProviderError {
         code: if auth {
             "UNAUTHORIZED"
@@ -473,11 +518,23 @@ fn bss_business_error(value: &serde_json::Value) -> ProviderError {
     }
 }
 
+fn bss_network_policy_error(code: &str) -> Option<ProviderError> {
+    matches!(
+        code,
+        "invalidaccesskeyid.accesspolicydenied" | "accesskeyid.accesspolicydenied"
+    )
+    .then(|| ProviderError {
+        code: "ACCESS_KEY_NETWORK_DENIED".into(),
+        message: "阿里云网络访问策略拦截了账单 AccessKey。请在 RAM 核对该 AccessKey 和账号的 IP 白名单，允许工作台当前的出口 IP 后重试。".into(),
+        retryable: false,
+    })
+}
+
 fn instance_list(data: &serde_json::Value) -> Vec<&serde_json::Value> {
     let instances = data
         .get("Instances")
         .or_else(|| data.get("instances"))
-        .unwrap_or(data);
+        .unwrap_or(&serde_json::Value::Null);
     let list = instances
         .get("Instance")
         .or_else(|| instances.get("instance"))
@@ -511,7 +568,6 @@ fn model_studio_package(instance: &serde_json::Value) -> bool {
         "bailian",
         "qwen",
         "codingplan",
-        "token",
         "百炼",
         "通义",
     ]
@@ -534,21 +590,39 @@ fn package_window(instance: &serde_json::Value) -> Option<QuotaWindow> {
     let id = instance
         .get("InstanceId")
         .and_then(|item| item.as_str())
-        .unwrap_or("package");
-    let used_percent = ((total - remaining) / total * 100.0).clamp(0.0, 100.0);
+        .filter(|id| !id.is_empty())?;
+    let unit = |field| {
+        let raw = instance.get(field)?.as_str()?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        Some(match raw.to_ascii_lowercase().as_str() {
+            "token" | "tokens" => "tokens".to_string(),
+            "time" | "times" | "次" => "times".to_string(),
+            _ => super::common::safe_note(raw.chars().take(24).collect::<String>().as_str()),
+        })
+    };
+    let total_unit = unit("TotalAmountUnit");
+    let remaining_unit = unit("RemainingAmountUnit");
+    if matches!((&total_unit, &remaining_unit), (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b)) {
+        return None;
+    }
+    let unit = total_unit.or(remaining_unit);
+    let used = (total - remaining).clamp(0.0, total);
+    let used_percent = used / total * 100.0;
     Some(QuotaWindow {
         id: format!("pkg-{id}"),
         label: super::common::safe_note(label),
         used_percent: Some(used_percent),
         remaining_percent: Some((100.0 - used_percent).clamp(0.0, 100.0)),
-        used: Some((total - remaining).max(0.0)),
+        used: Some(used),
         limit: Some(total),
         window_minutes: None,
         reset_at: instance
             .get("ExpiryTime")
             .and_then(|item| item.as_str())
             .map(str::to_string),
-        unit: None,
+        unit,
     })
 }
 
@@ -561,6 +635,24 @@ mod tests {
     struct Script {
         routes: Mutex<Vec<(String, u16, String)>>,
         calls: Mutex<Vec<(String, String, String)>>,
+    }
+
+    #[test]
+    fn paged_packages_keep_real_units_and_ignore_other_products() {
+        let transport = Script {
+            routes: Mutex::new(vec![
+                ("PageNum=1".into(), 200, r#"{"Code":"Success","Data":{"TotalCount":"2","Instances":{"Instance":[{"InstanceId":"security-token","Remark":"Security token","RemainingAmount":"1","TotalAmount":"2"}]}}}"#.into()),
+                ("PageNum=2".into(), 200, r#"{"Code":"Success","Data":{"TotalCount":"2","Instances":{"Instance":[{"InstanceId":"sfm-2","CommodityCode":"sfm","RemainingAmount":"250","TotalAmount":"1000","RemainingAmountUnit":"Token","TotalAmountUnit":"tokens","ExpiryTime":"2027-01-01T00:00:00Z"}]}}}"#.into()),
+            ]),
+            calls: Mutex::new(Vec::new()),
+        };
+        let windows = query_packages(&transport, "test-id", "test-secret").unwrap();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].id, "pkg-sfm-2");
+        assert_eq!(windows[0].unit.as_deref(), Some("tokens"));
+        assert_eq!(windows[0].used_percent, Some(75.0));
+        assert_eq!(windows[0].reset_at.as_deref(), Some("2027-01-01T00:00:00Z"));
+        assert_eq!(transport.calls.lock().unwrap().len(), 2);
     }
 
     impl HttpTransport for Script {
@@ -639,6 +731,25 @@ mod tests {
                 .expect_err("auth");
         assert_eq!(error.code, "UNAUTHORIZED");
         assert!(!error.message.to_ascii_lowercase().contains("sk-"));
+    }
+
+    #[test]
+    fn billing_network_policy_rejection_names_the_ip_allowlist() {
+        for status in [400, 200] {
+            let body = r#"{"Code":"InvalidAccessKeyId.AccessPolicyDenied","Success":false,"Message":"credential detail must stay private"}"#;
+            let transport = script(vec![("Action=QueryAccountBalance", status, body)]);
+            let outcome = fetch(&transport, QwenSecrets {
+                api_key: Some("synthetic-model-key"),
+                access_key_id: Some("test-id"),
+                access_key_secret: Some("test-secret"),
+            });
+            assert_eq!(outcome.snapshot.status, ProviderStatus::Unauthorized);
+            let error = outcome.snapshot.error.unwrap();
+            assert_eq!(error.code, "ACCESS_KEY_NETWORK_DENIED");
+            assert!(error.message.contains("IP 白名单"));
+            assert!(!error.message.contains("credential detail"));
+            assert!(!error.retryable);
+        }
     }
 
     #[test]

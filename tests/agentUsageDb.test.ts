@@ -2,15 +2,15 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
 import Database from "@tauri-apps/plugin-sql";
-import { getUsageDashboard, initDb } from "../src/lib/db";
+import { getUsageCenterReport, getUsageDashboard, initDb } from "../src/lib/db";
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/plugin-sql", () => ({ default: { load: vi.fn() } }));
+vi.mock("@tauri-apps/plugin-sql", () => ({ default: { get: vi.fn() } }));
 let sqlite: InstanceType<typeof DatabaseSync>;
 beforeEach(async () => {
   sqlite = new DatabaseSync(":memory:");
   sqlite.exec("CREATE TABLE llm_usage (token_in INTEGER, token_out INTEGER, created_at INTEGER)");
-  vi.mocked(Database.load).mockResolvedValue({ select: async (sql: string, values: number[] = []) => sqlite.prepare(sql).all(Object.fromEntries(values.map((v, i) => [String(i + 1), v]))) } as unknown as Database);
+  vi.mocked(Database.get).mockReturnValue({ select: async (sql: string, values: number[] = []) => sqlite.prepare(sql).all(Object.fromEntries(values.map((v, i) => [String(i + 1), v]))) } as unknown as Database);
   await initDb();
 });
 afterEach(() => sqlite.close());
@@ -35,4 +35,16 @@ it("returns zero-filled rectangular chart dates for an empty ledger", async () =
   expect(result.total).toEqual({ calls: 0, token_in: 0, token_out: 0 });
   expect(result.days).toHaveLength(30);
   expect(result.days.every(day => day.token_in === 0 && day.token_out === 0)).toBe(true);
+});
+it("groups old Cursor usage and native Grok usage under the same model filter", async () => {
+  sqlite.exec(`DROP TABLE llm_usage;
+    CREATE TABLE llm_usage (id TEXT, model TEXT, profile TEXT, token_in INTEGER, token_out INTEGER, latency_ms INTEGER, created_at INTEGER)`);
+  const insert = sqlite.prepare("INSERT INTO llm_usage VALUES (?, ?, 'none', 5, 2, 10, ?)");
+  const timestamp = new Date(2026, 10, 10, 12).getTime();
+  insert.run("a", "grok-cursor/grok-4.7", timestamp);
+  insert.run("b", "grok/grok-4.7", timestamp);
+  const report = await getUsageCenterReport({ from: "2026-11-10", to: "2026-11-10", provider: "grok", model: "grok/grok-4.7" });
+  expect(report.catalog).toEqual(["grok/grok-4.7"]);
+  expect(report.models).toEqual([{ provider: "grok", model: "grok/grok-4.7", calls: 2, token_in: 10, token_out: 4 }]);
+  expect(report.entries).toHaveLength(2);
 });

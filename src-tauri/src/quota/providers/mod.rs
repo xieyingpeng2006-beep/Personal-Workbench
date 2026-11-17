@@ -12,6 +12,7 @@ use crate::llm_providers::GlmRegion;
 use crate::quota::model::{ProviderId, ProviderSnapshot};
 
 pub use codex::SystemCodex;
+pub(crate) use codex::run_app_server as codex_app_server;
 pub use common::{shell_snapshot, FetchOutcome};
 pub use grok::SystemGrok;
 pub use http::{HttpTransport, ReqwestTransport};

@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Icon } from "../../lib/icons";
-import { quotaError, quotaPeriod, quotaUsedPercent, usageDateTime, usageNumber, usageProviders } from "../../lib/usageCenter";
+import { FEATURE_ICONS } from "../../lib/constants";
+import { quotaError, quotaMembership, quotaPeriod, quotaUsedPercent, usageDateTime, usageNumber, usageProviders } from "../../lib/usageCenter";
 import type { CenterData, HistoryReport, ProviderId } from "../../lib/quotaTypes";
-import { isAgentProvider } from "../../lib/agentProviders";
+import { isAgentProvider, isCliAgentProvider, saveAgentAccess, useAgentAccess } from "../../lib/agentProviders";
 import { AgentProviderSettings } from "../AgentProviderSettings";
+import { AgentMediaSettings } from "../AgentMediaSettings";
+import { ConfirmAction } from "../ConfirmAction";
 import { ExtraCredential, ProviderDetail, QuotaHistory, RuleEditor, type QuotaAction } from "./QuotaPanels";
 import { UsageCliAccess } from "./UsageCliAccess";
 import { UsageLedger } from "./UsageLedger";
@@ -15,22 +18,24 @@ const pages = [
 ] as const;
 type UsagePage = (typeof pages)[number][0];
 const descriptions: Record<UsagePage, string> = {
-  local: "查看 Chat / Work 自定义 API 返回的 Token 用量。",
+  local: "查看 Chat / Work 的 API 和 CLI 返回的 Token 用量。",
   providers: "按服务商查询账户余额、套餐窗口和重置时间。",
   history: "比较本机采集的余额变化和额度趋势。",
   alerts: "设置可用余额与剩余额度的提醒阈值。",
-  settings: "管理 Chat / Work 共用密钥与本机 CLI 登录。",
+  settings: "管理 Chat / Work 共用密钥、音频服务和本机 CLI 登录。",
 };
 const statusNames = { ok: "已更新", warning: "部分可用", error: "刷新失败", unauthorized: "授权失效", not_configured: "待配置" };
+const accessProviders = ["codex", "grok"] as const;
+const accessLabels = { subscription: "订阅登录", api: "API Key" };
 
-export function UsageCenterView({ initialPage, initializing, showToast }: { initialPage: UsagePage; initializing: boolean; showToast: (message: string) => void }) {
-  const [page, setPage] = useState<UsagePage>(initialPage);
-  const scroll = useRef<HTMLDivElement>(null);
-  const changePage = (next: UsagePage) => {
-    if (next === page) return;
-    if (scroll.current) scroll.current.scrollTop = 0;
-    setPage(next);
-  };
+export function UsageCenterView({ showToast }: { showToast: (message: string) => void }) {
+  const [requestedPage, setPage] = useState<UsagePage>("local");
+  const [page, pageLabel] = pages.find(([id]) => id === requestedPage) ?? pages[0];
+  useLayoutEffect(() => { window.scrollTo(0, 0); }, [page]);
+  const agentAccess = useAgentAccess();
+  const [draftAccess, setDraftAccess] = useState<Partial<typeof agentAccess>>({});
+  const selectedAccess = { ...agentAccess, ...draftAccess };
+  const changedProviders = accessProviders.filter(provider => selectedAccess[provider] !== agentAccess[provider]);
   const [selected, setSelected] = useState<ProviderId>("deepseek");
   const [credentialTarget, setCredentialTarget] = useState<ProviderId>();
   const [data, setData] = useState<CenterData>();
@@ -43,8 +48,10 @@ export function UsageCenterView({ initialPage, initializing, showToast }: { init
     try {
       const result = await invoke<CenterData>("quota_overview");
       if (request.current === generation) { setData(result); setError(""); }
+      return true;
     } catch (e) {
       if (request.current === generation) setError(quotaError(e));
+      return false;
     }
   }, []);
   const remote = page !== "local";
@@ -59,13 +66,15 @@ export function UsageCenterView({ initialPage, initializing, showToast }: { init
     };
     const subscription = listen("quota-updated", changed);
     void subscription.catch(() => {});
-    window.addEventListener("wb-api-keys-changed", changed);
     void reload();
+    window.addEventListener("wb-api-keys-changed", changed);
+    window.addEventListener("focus", changed);
     return () => {
       active = false;
       request.current++;
       clearTimeout(timer);
       window.removeEventListener("wb-api-keys-changed", changed);
+      window.removeEventListener("focus", changed);
       void subscription.then(unlisten => unlisten()).catch(() => {});
     };
   }, [remote, reload]);
@@ -76,14 +85,40 @@ export function UsageCenterView({ initialPage, initializing, showToast }: { init
     setBusy(true);
     try {
       await invoke(command, args);
-      await reload();
-      showToast(command === "quota_refresh" ? "查询完成，请查看服务商状态。" : "已保存。");
+      const loaded = await reload();
+      showToast(!loaded ? "操作已完成，页面读取失败，请重试读取。"
+        : command === "quota_refresh" ? "查询完成，请查看服务商状态。" : "已保存。");
     } catch (e) {
       showToast(quotaError(e));
       throw e;
     } finally { action.current = false; setBusy(false); }
   };
   const provider = data?.providers.find(item => item.provider === selected);
+  const liveSubscription = page === "providers" &&
+    (selected === "codex" || selected === "grok" || (selected === "glm" && provider?.codingConfigured));
+  useEffect(() => {
+    if (!liveSubscription) return;
+    let active = true;
+    let pending = false;
+    const update = () => {
+      if (!active || pending || action.current || document.visibilityState !== "visible") return;
+      pending = true;
+      void invoke("quota_refresh_visible_subscription", { provider: selected }).catch(() => {}).finally(() => {
+        pending = false;
+        if (active) void reload();
+      });
+    };
+    update();
+    const timer = window.setInterval(update, 30_000);
+    window.addEventListener("focus", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", update);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [liveSubscription, selected, reload]);
   const [histories, setHistories] = useState<Partial<Record<ProviderId, HistoryReport>>>();
   const history = histories?.[selected];
   const [historyError, setHistoryError] = useState("");
@@ -100,18 +135,18 @@ export function UsageCenterView({ initialPage, initializing, showToast }: { init
   }, [page, selected, sampledAt, historyRetry]);
 
   return <section className="usage-center" aria-label="用量中心">
-    <div className="uc-chrome"><header className="uc-heading">
-      <span className="uc-heading-icon"><Icon name="chart" size={24} /></span>
+    <header className="uc-heading">
+      <span className="uc-heading-icon"><Icon name={FEATURE_ICONS.usage} size={24} /></span>
       <div><h1>用量中心</h1><p>工作台 Token 账本与服务商额度管理</p></div>
     </header>
     <nav className="uc-tabs" aria-label="用量中心页面">
       {pages.map(([id, label]) => <button key={id} aria-current={page === id ? "page" : undefined}
-        onClick={() => { if (id === "settings" && page !== id) setCredentialTarget(undefined); changePage(id); }}>{label}</button>)}
-    </nav></div>
-    <div ref={scroll} className="uc-scroll" tabIndex={0} aria-label="用量中心内容">
-    <div className="uc-page-head"><h2>{pages.find(([id]) => page === id)?.[1]}</h2><p>{descriptions[page]}</p></div>
+        onClick={() => { if (id === "settings" && page !== id) setCredentialTarget(undefined); setPage(id); }}>{label}</button>)}
+    </nav>
+    <div className="uc-content">
+    <div className="uc-page-head"><h2>{pageLabel}</h2><p>{descriptions[page]}</p></div>
     <div hidden={remote} className="uc-body">
-      <UsageLedger initializing={initializing} />
+      <UsageLedger active={!remote} />
     </div>
     {remote && <div className="uc-body">
       {error && <div className="uc-message" role="alert">{error}<button className="btn btn-soft btn-sm" onClick={() => void reload()}>重试读取</button></div>}
@@ -128,11 +163,13 @@ export function UsageCenterView({ initialPage, initializing, showToast }: { init
             const used = quota ? quotaUsedPercent(quota) : undefined;
             const period = quota ? quotaPeriod(quota) : undefined;
             const isCli = item.kind === "cli";
+            const membership = quotaMembership(item.provider, snapshot);
             const summary = isCli ? (used != null ? `${period ?? "订阅"}已用 ${usageNumber(used)}%` : "订阅待查询") :
               balances.length === 1 ? `${usageNumber(balances[0].available)} ${balances[0].currency}` :
                 balances.length > 1 ? `${balances.length} 项余额` : used != null ? `${period ? period + " · " : ""}已用 ${usageNumber(used)}%` : "—";
             return <button key={item.provider} className="uc-panel uc-provider-card" aria-pressed={selected === item.provider} onClick={() => setSelected(item.provider)}>
-              <span className="uc-row"><strong>{usageProviders[item.provider]}</strong>
+              <span className="uc-row"><span className="uc-provider-title"><strong>{usageProviders[item.provider]}</strong>
+                {membership && <span className="uc-member-badge">{membership}</span>}</span>
                 <span className={`uc-badge uc-${item.health}`}>{statusNames[snapshot.status]}</span></span>
               <span className="uc-provider-value">{summary}</span>
               {isCli && <span className="uc-muted">额外 Credits · {credits.length === 1 ? usageNumber(credits[0].available) : credits.length > 1 ? `${credits.length} 项余额` : "—"}</span>}
@@ -143,7 +180,7 @@ export function UsageCenterView({ initialPage, initializing, showToast }: { init
         </div>
         {provider && <ProviderDetail item={provider} data={data} busy={busy} run={run} onManage={() => {
           setCredentialTarget(provider.provider);
-          changePage("settings");
+          setPage("settings");
         }} />}
       </>}
       {page === "history" && data && <>
@@ -162,18 +199,44 @@ export function UsageCenterView({ initialPage, initializing, showToast }: { init
           {data.rules.map(rule => <RuleEditor key={rule.id} rule={rule} busy={busy} run={run} />)}
         </section>
         <section className="uc-panel"><h2>最近提醒</h2>{data.events.length ? <ul className="uc-events">
-          {data.events.map(event => <li key={event.id}><span>{event.message}</span><time dateTime={event.createdAt}>{usageDateTime(event.createdAt)}</time></li>)}
+          {data.events.map(event => <li key={event.id}><span>{event.provider === "codex" ? event.message.replace(/^Codex\b/, usageProviders.codex) : event.message}</span><time dateTime={event.createdAt}>{usageDateTime(event.createdAt)}</time></li>)}
         </ul> : <p className="uc-empty">暂无提醒。</p>}</section>
       </>}
       {page === "settings" && <>
+        <section className="uc-panel">
+          <div className="uc-section-head"><h2>Chat / Work 调用方式</h2><p>选择各服务商在 Chat / Work 中使用的凭据。</p></div>
+          <div className="uc-fields uc-access-fields">
+            {accessProviders.map(provider => <label key={provider}>
+              {usageProviders[provider]}
+              <select value={selectedAccess[provider]} onChange={e => {
+                const value = e.target.value === "api" ? "api" : "subscription";
+                setDraftAccess(previous => ({ ...previous, [provider]: value }));
+              }}>
+                <option value="subscription">{accessLabels.subscription}</option>
+                <option value="api">{accessLabels.api}</option>
+              </select>
+            </label>)}
+            <ConfirmAction className="btn btn-primary btn-sm" disabled={!changedProviders.length}
+              title="确认切换 Chat / Work 调用方式？" confirmLabel="确认应用"
+              description={<ul>{changedProviders.map(provider =>
+                <li key={provider}>{usageProviders[provider]}切换为 {accessLabels[selectedAccess[provider]]}</li>
+              )}</ul>} onConfirm={() => {
+              try {
+                saveAgentAccess(selectedAccess);
+                setDraftAccess({});
+                showToast("调用方式已应用。");
+              } catch { showToast("调用方式保存失败，请重试。"); }
+            }}>应用</ConfirmAction>
+          </div>
+        </section>
         <UsageCliAccess onRefresh={provider => {
           setSelected(provider);
-          changePage("providers");
+          setPage("providers");
           void run("quota_refresh", { provider }).catch(() => {});
         }} />
         <div className="uc-credential-grid">
         <section className="uc-panel"><div className="uc-section-head"><h2>共用 API Key</h2><p>与 Chat / Work 共用本机加密凭据，修改后同步生效。</p></div>
-          <AgentProviderSettings initialProvider={isAgentProvider(credentialTarget) ? credentialTarget : undefined} />
+          <AgentProviderSettings initialProvider={isAgentProvider(credentialTarget) && !isCliAgentProvider(credentialTarget) ? credentialTarget : undefined} />
         </section>
         <div className="uc-extra-credentials">{(["glm", "qwen"] as const).map(id => {
           const entry = data?.providers.find(item => item.provider === id);
@@ -181,6 +244,7 @@ export function UsageCenterView({ initialPage, initializing, showToast }: { init
             configured={!!entry?.[id === "glm" ? "codingConfigured" : "accountConfigured"]} run={run} />;
         })}</div>
         </div>
+        <AgentMediaSettings />
       </>}
     </div>}
     </div>

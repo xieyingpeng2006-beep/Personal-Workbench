@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { useAppState } from "../src/hooks/useAppState";
 import * as db from "../src/lib/db";
 import { SettingsView } from "../src/components/views/SettingsView";
@@ -21,7 +22,7 @@ vi.mock("../src/lib/db", () => ({
   upsertSchedule: vi.fn(), deleteSchedule: vi.fn(), upsertTodo: vi.fn(), deleteTodo: vi.fn(),
   upsertTxn: vi.fn(), deleteTxn: vi.fn(), upsertAccount: vi.fn(), deleteAccount: vi.fn(),
   getUsageDashboard: vi.fn().mockResolvedValue({ total: { calls: 0, token_in: 0, token_out: 0 }, week: { calls: 0, token_in: 0, token_out: 0 }, month: { calls: 0, token_in: 0, token_out: 0 }, days: [] }), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }),
-  listReports: vi.fn(), saveReport: vi.fn(), deleteReport: vi.fn(),
+  listReports: vi.fn(), saveReport: vi.fn(), updateReport: vi.fn(), deleteReport: vi.fn(),
 }));
 const state: AppState = {
   schedule: [{ id: "event", 标题: "全天事项", 日期: "2026-10-26", 开始时间: "", 结束时间: "", 全天: true, 地点: "", 备注: "", remind: false }],
@@ -44,7 +45,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const blobText = (blob: Blob) => new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsText(blob); });
 async function backup() {
-  render(<SettingsView onManageCredentials={vi.fn()} state={state} setBudget={vi.fn()} toggleReduce={vi.fn()} showToast={vi.fn()} importRecords={vi.fn()} clearData={vi.fn()} darkMode={false} setDarkMode={vi.fn()} />);
+  render(<SettingsView keepPlayerDock onChangePlayerDock={vi.fn()} rhythmMode="album" onChangeRhythmMode={vi.fn()} state={state} setBudget={vi.fn()} toggleReduce={vi.fn()} showToast={vi.fn()} importRecords={vi.fn()} clearData={vi.fn()} darkMode={false} setDarkMode={vi.fn()} restoreBackup={vi.fn()} repairLegacyData={vi.fn()} />);
   await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "导出" })[0]); });
   return blobText(exported);
 }
@@ -117,6 +118,48 @@ it("A09: deleting a report should refresh the list after the delete commits", as
   render(<ReviewView state={state} showToast={vi.fn()} />);
   await screen.findByText(report.title);
   await act(async () => { fireEvent.click(document.querySelector(".icon-btn.danger")!); });
+  expect(db.deleteReport).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
   await act(async () => { finish(); });
   expect(screen.queryByText(report.title)).toBeNull();
+});
+it("sorts saved reports newest first and preserves the draft on a failed correction", async () => {
+  vi.mocked(db.listReports).mockResolvedValue([
+    { id: "older", title: "上周报告", type: "week", content: "旧的周报正文", created_at: 20 },
+    { id: "newer", title: "本月报告", type: "month", content: "月报原文", created_at: 30 },
+  ]);
+  vi.mocked(db.updateReport).mockRejectedValueOnce(Error("写入失败")).mockResolvedValueOnce(undefined);
+  render(<ReviewView state={state} showToast={vi.fn()} />);
+  await screen.findByText("本月报告");
+  expect(Array.from(document.querySelectorAll(".review-report .item-title"), node => node.textContent)).toEqual(["本月报告", "上周报告"]);
+  fireEvent.click(screen.getByRole("button", { name: "更正本月报告" }));
+  fireEvent.change(screen.getByLabelText("报告正文"), { target: { value: "已更正的月报正文" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存更正" }));
+  await screen.findByRole("alert");
+  expect(screen.getByLabelText("报告正文")).toHaveProperty("value", "已更正的月报正文");
+  fireEvent.click(screen.getByRole("button", { name: "保存更正" }));
+  await screen.findByText("已更正的月报正文", { selector: ".report-content" });
+  expect(db.updateReport).toHaveBeenLastCalledWith("newer", { title: "本月报告", content: "已更正的月报正文" });
+});
+it("keeps generated week and month reports after reopening the view", async () => {
+  const saved: db.Report[] = [];
+  vi.mocked(db.listReports).mockImplementation(async () => [...saved]);
+  vi.mocked(db.saveReport).mockImplementation(async draft => {
+    const row = { ...draft, id: draft.type };
+    saved.push(row);
+    return row;
+  });
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(true).mockResolvedValueOnce({ content: "本周复盘正文" })
+    .mockResolvedValueOnce(true).mockResolvedValueOnce({ content: "本月复盘正文" });
+  const view = render(<ReviewView state={state} showToast={vi.fn()} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "生成周报" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "生成周报" }));
+  await screen.findByText("本周复盘正文");
+  fireEvent.click(screen.getByRole("button", { name: "生成月报" }));
+  await screen.findByText(/^月报 · /, { selector: ".item-title" });
+  view.unmount();
+  render(<ReviewView state={state} showToast={vi.fn()} />);
+  await screen.findByText(/^月报 · /, { selector: ".item-title" });
+  expect([...document.querySelectorAll(".review-report .item-title")].map(node => node.textContent?.slice(0, 2))).toEqual(["月报", "周报"]);
 });

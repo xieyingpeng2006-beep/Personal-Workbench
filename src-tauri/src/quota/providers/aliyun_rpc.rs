@@ -17,11 +17,16 @@ pub fn account_balance_url(access_key_id: &str, access_key_secret: &str) -> Stri
     )
 }
 
-pub fn resource_package_url(access_key_id: &str, access_key_secret: &str) -> String {
+pub const RESOURCE_PAGE_SIZE: usize = 100;
+
+pub fn resource_package_url(access_key_id: &str, access_key_secret: &str, page: usize) -> String {
     signed_get(
         BSS_ENDPOINT,
         "QueryResourcePackageInstances",
-        &[("PageNum", "1"), ("PageSize", "50")],
+        &[
+            ("PageNum", &page.to_string()),
+            ("PageSize", &RESOURCE_PAGE_SIZE.to_string()),
+        ],
         access_key_id,
         access_key_secret,
     )

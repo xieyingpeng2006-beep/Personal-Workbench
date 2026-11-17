@@ -28,8 +28,8 @@ export interface QuotaWindow {
   remainingPercent?: number;
   used?: number;
   limit?: number;
-  /** 资源包计量单位："tokens" / "times"；百分比窗口与旧快照没有这个字段。 */
-  unit?: "tokens" | "times";
+  /** 资源包计量单位。百分比窗口与旧快照可能没有此字段。 */
+  unit?: string;
   windowMinutes?: number;
   resetAt?: string;
 }
@@ -43,6 +43,7 @@ export interface ProviderSnapshot {
   plan?: { name?: string; tier?: string };
   monetaryBalances: MonetaryBalance[];
   quotaWindows: QuotaWindow[];
+  subscriptionResets?: { availableCount: number; expirations?: string[] };
   lastUpdated?: string;
   error?: ProviderError;
   parserVersion?: string;

@@ -1,8 +1,9 @@
 import { loadAgentSessions, loadAgentSession, saveAgentSession, deleteAgentSessions } from "./db";
 import type { ChatAttachment } from "./agentAttachments";
 import type { AgentMode, WorkArtifact, WorkStep } from "./agentWork";
+import type { WebReference } from "./agentResearch";
 export type ModelMessage = Record<string, unknown>;
-export interface ChatMessage { role: "user" | "assistant"; content: string; attachments?: ChatAttachment[]; img?: string }
+export interface ChatMessage { role: "user" | "assistant"; content: string; attachments?: ChatAttachment[]; img?: string; sources?: WebReference[] }
 export interface Workspace { id: string; path: string }
 export interface AgentSession {
   id: string; mode: AgentMode; title: string; updated: number;

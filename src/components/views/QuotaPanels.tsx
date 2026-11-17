@@ -12,9 +12,10 @@ const metricNames: Record<string, string> = {
 const operators = { lt: "<", lte: "≤", gt: ">", gte: "≥" };
 
 function QuotaLine({ quota, now }: { quota: QuotaWindow; now: number }) {
+  const expires = quota.id.startsWith("pkg-");
   const reset = quota.resetAt ? Date.parse(quota.resetAt) : NaN;
   const minutes = Math.ceil((reset - now) / 60_000);
-  const resetHint = minutes <= 0 ? "已到重置时间 · 刷新确认" : minutes >= 1440 ?
+  const resetHint = minutes <= 0 ? (expires ? "已到期 · 刷新确认" : "已到重置时间 · 刷新确认") : minutes >= 1440 ?
     `约 ${Math.floor(minutes / 1440)} 天 ${Math.floor(minutes % 1440 / 60)} 小时后` :
     minutes >= 60 ? `约 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟后` : `约 ${minutes} 分钟后`;
   const used = quotaUsedPercent(quota);
@@ -28,16 +29,16 @@ function QuotaLine({ quota, now }: { quota: QuotaWindow; now: number }) {
     {used != null && <progress data-tone={tone} value={used} max={100}
       aria-label={`${quota.label}${period && period !== quota.label ? " · " + period : ""} 已用额度`} />}
     {(quota.used != null || quota.limit != null) && <div className="uc-muted">
-      已用 {usageNumber(quota.used)} / {usageNumber(quota.limit)} {quota.unit === "tokens" ? "Token" : quota.unit === "times" ? "次" : ""}
+      已用 {usageNumber(quota.used)} / {usageNumber(quota.limit)} {quota.unit === "tokens" ? "Token" : quota.unit === "times" ? "次" : quota.unit}
     </div>}
     {Number.isFinite(reset) ? <div className="uc-reset">
-      <span className="uc-badge">重置卡</span><time dateTime={quota.resetAt}>{usageDateTime(reset)}</time><span>{resetHint}</span>
-    </div> : <div className="uc-muted">重置时间未返回</div>}
+      <span className="uc-badge">{expires ? "资源包到期" : "重置时间"}</span><time dateTime={quota.resetAt}>{usageDateTime(reset)}</time><span>{resetHint}</span>
+    </div> : <div className="uc-muted">{expires ? "到期时间未返回" : "重置时间未返回"}</div>}
   </div>;
 }
 
 const subscriptionLinks: Partial<Record<ProviderId, { label: string; url: string; detail: string }>> = {
-  codex: { label: "Codex 订阅用量", url: "https://chatgpt.com/codex/settings/usage", detail: "显示当前 ChatGPT 套餐返回的额度窗口。" },
+  codex: { label: `${usageProviders.codex} 订阅用量`, url: "https://chatgpt.com/codex/settings/usage", detail: "显示当前 ChatGPT 套餐返回的额度窗口。" },
   grok: { label: "Grok 订阅用量", url: "https://grok.com/?_s=usage", detail: "显示当前 Grok 订阅返回的额度窗口，额外 Credits 单列。" },
   kimi: { label: "Kimi Code 控制台", url: "https://www.kimi.com/code/console", detail: "Kimi Code 与会员共享订阅额度。可用周期与重置时间以当前账户控制台为准。" },
   qwen: { label: "Token Plan 用量", url: "https://platform.qianwenai.com/home/analytics/token-plan/individual", detail: "Token Plan 月度 Credits、重置时间和加油包以千问平台用量分析为准。" },
@@ -58,9 +59,9 @@ function QuotaLink({ url, children }: { url: string; children: string }) {
   </div>;
 }
 
-function Balances({ balances }: { balances: MonetaryBalance[] }) {
+function Balances({ balances, label = "可用余额" }: { balances: MonetaryBalance[]; label?: string }) {
   return <div className="uc-balances">{balances.map((balance, index) => <div className="uc-inset" key={balance.currency + index}>
-    <span className="uc-muted">{balance.kind === "credits" ? "可用 Credits" : "可用余额"}</span>
+    <span className="uc-muted">{balance.kind === "credits" ? "可用 Credits" : label}</span>
     <strong>{usageNumber(balance.available)} {balance.kind === "credits" ? "Credits" : balance.currency}</strong>
     <div className="uc-muted">{[
       balance.cash == null ? null : `现金 ${usageNumber(balance.cash)}`,
@@ -74,6 +75,7 @@ function QuotaGroups({ item, onManage }: { item: ProviderOverview; onManage: () 
   const { provider, snapshot: snap } = item;
   const isCli = provider === "codex" || provider === "grok";
   const subscription = subscriptionLinks[provider];
+  const resets = snap.subscriptionResets;
   const creditBalances = snap.monetaryBalances.filter(balance => balance.kind === "credits");
   const apiBalances = snap.monetaryBalances.filter(balance => balance.kind !== "credits");
   const creditWindows = snap.quotaWindows.filter(q => q.id === "credits");
@@ -95,6 +97,16 @@ function QuotaGroups({ item, onManage }: { item: ProviderOverview; onManage: () 
       {isCli && (quotaWindows.length > 0 ? windows(quotaWindows) : <p className="uc-empty">尚未取得独立的订阅额度窗口。</p>)}
       <QuotaLink url={subscription.url}>{subscription.label}</QuotaLink>
     </section>}
+    {provider === "codex" && <section className="uc-quota-group uc-quota-group-wide" aria-label="订阅重置卡">
+      <h3>订阅重置卡</h3>
+      {resets ? <>
+        <strong>可用 {usageNumber(resets.availableCount)} 次</strong>
+        {resets.availableCount > 0 && (resets.expirations?.length ? <ul className="uc-reset-expirations">
+          {resets.expirations.map((date, index) => <li key={date + index}>到期 <time dateTime={date}>{usageDateTime(date)}</time></li>)}
+        </ul> : <p className="uc-muted">来源未返回到期明细。</p>)}
+      </> : <p className="uc-empty">暂未读取到重置卡数据。</p>}
+      <QuotaLink url={subscriptionLinks.codex!.url}>查看官方重置卡</QuotaLink>
+    </section>}
     {isCli && <section className="uc-quota-group" aria-label="额外 Credits">
       <div className="uc-section-head"><h3>额外 Credits</h3><p>单独显示账户返回的额外点数。</p></div>
       {creditBalances.length > 0 ? <Balances balances={creditBalances} /> : <p className="uc-empty">来源未返回独立余额。</p>}
@@ -110,11 +122,12 @@ function QuotaGroups({ item, onManage }: { item: ProviderOverview; onManage: () 
     <section className="uc-quota-group" aria-label="API Key 与按量用量">
       <div className="uc-section-head"><h3>API Key 与按量用量</h3>
         <p>{isCli ? "API 项目独立计量，账单与密钥由 API 控制台管理。" :
-          provider === "qwen" ? "阿里云账户余额与百炼资源包独立于千问订阅。" : "用于工作台 Chat / Work 的按量 API 账户。"}</p></div>
-      {!isCli && (apiBalances.length > 0 ? <Balances balances={apiBalances} /> : <p className="uc-empty">暂无按量账户余额。</p>)}
-      {provider === "qwen" && quotaWindows.length > 0 && windows(quotaWindows)}
+          provider === "qwen" ? "同一阿里云账户的 AccessKey 用于读取费用中心余额和百炼资源包。工作台调用 Token 可在「本地用量」筛选千问Qwen。" : "用于工作台 Chat / Work 的按量 API 账户。"}</p></div>
+      {!isCli && (apiBalances.length > 0 ? <Balances balances={apiBalances} label={provider === "qwen" ? "阿里云账户可用额度" : undefined} /> :
+        <p className="uc-empty">{provider === "qwen" ? "暂无阿里云账户余额，请在凭据管理配置 AccessKey 后刷新。" : "暂无按量账户余额。"}</p>)}
+      {provider === "qwen" && quotaWindows.length > 0 && <><h3>百炼资源包</h3>{windows(quotaWindows)}</>}
       {isCli ? <QuotaLink url={apiBilling[provider].url}>{apiBilling[provider].label}</QuotaLink> :
-        <button className="btn btn-soft btn-sm" onClick={onManage}>管理 API Key</button>}
+        <button className="btn btn-soft btn-sm" onClick={onManage}>{provider === "qwen" ? "管理百炼凭据" : "管理 API Key"}</button>}
     </section>
   </div>;
 }
@@ -125,6 +138,7 @@ export function ProviderDetail({ item, data, busy, run, onManage }: {
   const { provider, snapshot: snap } = item;
   const auto = data.monitors[provider] ?? false;
   const next = data.nextRefresh[provider];
+  const liveSubscription = provider === "codex" || provider === "grok" || (provider === "glm" && item.codingConfigured);
   return <section className="uc-panel uc-provider-detail">
     <div className="uc-row uc-provider-heading">
       <div><h2>{usageProviders[provider]} 额度详情</h2>
@@ -139,7 +153,9 @@ export function ProviderDetail({ item, data, busy, run, onManage }: {
     </div>
     <div className="uc-monitor">
       <label><input type="checkbox" checked={auto} disabled={busy} onChange={e => void run("quota_monitor", { provider, enabled: e.target.checked }).catch(() => {})} />自动监测</label>
-      <span className="uc-muted">{!auto ? "仅手动刷新" : next ? `下次检查 ${usageDateTime(next)}` : next === null ? "自动刷新已暂停，可手动重试" : "等待后台检查"}</span>
+      <span className="uc-muted">{next === null && (auto || liveSubscription) ? "自动刷新已暂停，可手动重试" :
+        !auto ? liveSubscription ? "查看订阅详情时自动更新" : "仅手动刷新" :
+        next ? `下次检查 ${usageDateTime(next)}` : "等待后台检查"}</span>
     </div>
     {snap.debugNote && !snap.error && <p className="uc-muted">{snap.debugNote}</p>}
     {snap.error && <p className="uc-message" role="status">{snap.error.message}</p>}
@@ -214,8 +230,8 @@ export function ExtraCredential({ provider, configured, codingRegion, busy, run 
     void run("quota_credential", { provider, slot, secret: account ? id.trim() + "\n" + key.trim() : key.trim(), region: account ? null : region }).then(clear).catch(() => {});
   };
   return <form className="uc-panel" onSubmit={submit}>
-    <div className="uc-row"><h2>{account ? "千问Qwen · 阿里云账户" : "智谱GLM · Coding Plan"}</h2><span className="uc-badge">{configured ? "已配置" : "待配置"}</span></div>
-    <p className="uc-muted">{account ? "用阿里云 AccessKey 查询所授权账户的余额和资源包。该账户与 Chat / Work 的千问账号可能不同。" : "使用独立的 Coding Plan Key 读取套餐额度。"}</p>
+    <div className="uc-row"><h2>{account ? "千问Qwen · 百炼账单凭据" : "智谱GLM · Coding Plan"}</h2><span className="uc-badge">{configured ? "已配置" : "待配置"}</span></div>
+    <p className="uc-muted">{account ? "使用与百炼 API Key 同一账户下、具备费用中心读取权限的阿里云 AccessKey。保存后到「服务商额度 → 千问Qwen」刷新。" : "使用独立的 Coding Plan Key 读取套餐额度。"}</p>
     <div className="uc-fields uc-credential-fields">
       {!account && <label>套餐密钥地域<select aria-label="Coding Plan 密钥地域" value={region} disabled={busy}
         onChange={e => setDraftRegion(e.target.value as "cn" | "global")}><option value="cn">中国</option><option value="global">国际</option></select></label>}

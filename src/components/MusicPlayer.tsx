@@ -1,12 +1,12 @@
 import { OnlinePlaylistPage } from "./music/OnlinePlaylistPage";
-import { MusicPlatformBadge } from "./music/MusicPlatformIcon";
+import { MusicPlatformBadge, MusicSourceIcon } from "./music/MusicPlatformIcon";
 
 import type { Playlist } from "../lib/music/types";
 import { MusicAccounts } from "./music/MusicAccounts";
 import { useNeteaseLogin } from "../hooks/useNeteaseLogin";
 import { useMusicAccounts, type AccountPlatform } from "../hooks/useMusicAccounts";
 import { BackgroundSurface, useBackgrounds } from "./Backgrounds";
-import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { player, Song } from "../lib/player";
 import { RequestCancelled, RequestScope } from "../lib/requests";
@@ -15,6 +15,7 @@ import { musicContext } from "../lib/music/context";
 import { musicService } from "../lib/music/service";
 import type { SourceId } from "../lib/music/types";
 import { Icon } from "../lib/icons";
+import { FEATURE_ICONS } from "../lib/constants";
 import { usePlayerValue } from "../hooks/usePlayerValue";
 import { usePlayerKeyboard } from "../hooks/usePlayerKeyboard";
 import { usePlayerFullscreen } from "../hooks/usePlayerFullscreen";
@@ -27,11 +28,16 @@ import { LocalPlaylists } from "./music/LocalPlaylists";
 import type { LocalPlaylist } from "../lib/music/playlists";
 import { PlaylistContextMenu } from "./music/PlaylistContextMenu";
 import { AlbumBackdrop } from "./music/CoverImage";
+import { MusicRhythm } from "./music/MusicRhythm";
+import { LyricTimingControl, useLyricAdjustment } from "./music/LyricTimingControl";
+import type { MusicRhythmMode } from "../hooks/useRhythmMode";
+import { useRhythmArtwork } from "./music/useRhythmArtwork";
 import { OnlineSongList } from "./music/OnlineSongList";
 import { ArtistPage, ArtistAvatar, type ArtistPreview } from "./music/ArtistPage";
 import "../styles/onlineMusic.css";
+import "../styles/musicRhythm.css";
 
-const SOURCES = [
+const SOURCES: { key: SourceId; label: string }[] = [
   { key: "netease", label: "网易云" },
   { key: "kugou", label: "酷狗" },
   { key: "qqmusic", label: "QQ音乐" },
@@ -41,15 +47,24 @@ const SOURCES = [
 interface SearchState { kw: string; results: Song[]; searchErr: string; showResults: boolean; resultKeyword: string; artists: ArtistPreview[]; artistNotice: string }
 const emptySearch = (): SearchState => ({ kw: "", results: [], searchErr: "", showResults: false, resultKeyword: "", artists: [], artistNotice: "" });
 
-export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onClose: () => void; onOpen?: () => void; showToast?: (message: string) => void }) {
+export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; showDock?: boolean; rhythmMode?: MusicRhythmMode; onClose: () => void; onOpen?: () => void; showToast?: (message: string) => void }) {
   const root = useRef<HTMLDivElement | null>(null);
   const top = useRef<HTMLDivElement | null>(null);
   const bar = useRef<HTMLDivElement | null>(null), dock = useRef<HTMLDivElement | null>(null);
+  const rhythmBackdrop = useRef<HTMLDivElement | null>(null);
   usePlayerKeyboard(props.open, root);
   const song = usePlayerValue(() => player.displaySong);
-  const { choices: backgrounds } = useBackgrounds();
+  const lyricIdentity = usePlayerValue(() => JSON.stringify([player.song?.source, player.song?.id]));
+  const [lyricOffset, changeLyricOffset] = useLyricAdjustment(lyricIdentity, props.showToast);
+  const playbackSource = usePlayerValue(() => player.queueSource);
+  // Browsing another platform must not change the queue shown for the current track.
+  const queueSource = song ? playbackSource : undefined;
+  const { choices: backgrounds, defaultBackgrounds } = useBackgrounds();
   const coverUrl = usePlayerValue(() => player.coverUrl);
-  const [source, setSource] = useState<SourceId>("netease");
+  const rhythmMode = props.rhythmMode ?? "album";
+  const rhythmArtwork = useRhythmArtwork(rhythmMode === "album" && song && (props.open || props.showDock !== false) ? coverUrl : "");
+  const rhythmEnabled = rhythmMode !== "off";
+  const [source, setSource] = useState<SourceId>(() => player.queueSource);
   const [searchStates, setSearchStates] = useState<Record<SourceId, SearchState>>(() => ({ netease: emptySearch(), kugou: emptySearch(), qqmusic: emptySearch(), local: emptySearch() }));
   const { kw, results, searchErr, showResults, resultKeyword, artists, artistNotice } = searchStates[source] ?? emptySearch();
   const searchBox = useRef<HTMLDivElement>(null), searchPanel = useRef<HTMLDivElement>(null);
@@ -57,7 +72,8 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
   const [expandedArtists, setExpandedArtists] = useState(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
   const [selectedLocalPlaylist, setSelectedLocalPlaylist] = useState<LocalPlaylist | null>(null);
-  const [playlistSource, setPlaylistSource] = useState<SourceId>("local");
+  const [playlistSource, setPlaylistSource] = useState<SourceId>(() => song ? playbackSource : "local");
+  const [fullscreenPlaylist, setFullscreenPlaylist] = useState<Playlist | null>(null);
   const updateSearch = (patch: Partial<SearchState>) => setSearchStates(states => ({ ...states, [source]: { ...(states[source] ?? emptySearch()), ...patch } }));
   const setKw = (kw: string) => updateSearch({ kw, searchErr: "", showResults: false });
   const setResults = (results: Song[]) => updateSearch({ results });
@@ -84,15 +100,31 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
 
   const [cookieInputs, setCookieInputs] = useState({ netease: "", kugou: "", qqmusic: "" });
   const { fullscreen: lyricsMode, error: fullscreenError, change: changeFullscreen } = usePlayerFullscreen(props.open);
+  const hasSong = !!song;
+  const lastPlayerEntry = useRef({ open: props.open, playbackSource, hasSong });
+  useLayoutEffect(() => {
+    const previous = lastPlayerEntry.current;
+    lastPlayerEntry.current = { open: props.open, playbackSource, hasSong };
+    if (!props.open || !hasSong || (previous.open && previous.hasSong && previous.playbackSource === playbackSource)) return;
+    if (!previous.hasSong || previous.playbackSource !== playbackSource) {
+      setPlaylistSource(playbackSource);
+      setFullscreenPlaylist(playlist => playlist && (playlist.source ?? "netease") === playbackSource ? playlist : null);
+    }
+    if (source === playbackSource) return;
+    setSource(playbackSource);
+    setSelectedArtist(null);
+    setSelectedPlaylist(null);
+    setSelectedLocalPlaylist(null);
+  }, [props.open, playbackSource, hasSong, source]);
   const barHeight = useMeasuredHeight(bar, props.open);
   const topHeight = useMeasuredHeight(top, props.open);
-  const dockHeight = useMeasuredHeight(dock, !props.open && !!song);
-  useEffect(() => {
-    if (props.open || !song) return;
-    // Reserve the measured capsule plus its 40px bottom gap and 16px content clearance.
-    document.documentElement.style.setProperty("--wb-player-dock-height", `${dockHeight + 56}px`);
+  const dockVisible = !props.open && !!song && (props.showDock ?? true);
+  const dockHeight = useMeasuredHeight(dock, dockVisible);
+  useLayoutEffect(() => {
+    if (!dockVisible) return;
+    document.documentElement.style.setProperty("--wb-player-dock-height", `${dockHeight}px`);
     return () => { document.documentElement.style.removeProperty("--wb-player-dock-height"); };
-  }, [props.open, !!song, dockHeight]);
+  }, [dockVisible, dockHeight]);
 
   const searchRequests = useRef(new RequestScope());
   const playlistRequests = useRef(new RequestScope());
@@ -111,9 +143,11 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
   useEffect(() => {
     searchRequests.current.cancel();
     setSearching(false);
-    playlistRequests.current.cancel(); setShowPls(false);
-    if (!props.open) { playlistRequests.current.cancel(); setShowPls(false); }
+    if (!props.open) { playlistRequests.current.cancel(); setDrawer(null); }
   }, [source, kw, props.open]);
+  useEffect(() => {
+    if (!showPls || !lyricsMode) setFullscreenPlaylist(null);
+  }, [showPls, lyricsMode]);
   const saveCookie = async (platform: AccountPlatform, clear = false) => {
     const saved = await accounts.save(platform, cookieInputs[platform] ?? "", clear);
     if (!saved || !mounted.current) return;
@@ -183,11 +217,17 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
 
   const playResults = (i: number) => { player.setQueue(results, i); setShowResults(false); };
 
-  const loadPls = (trigger?: HTMLElement) => {
+  const loadPls = (trigger?: HTMLElement, platform: SourceId = queueSource ?? "local") => {
     searchRequests.current.cancel(); setSearching(false); setShowResults(false);
+    setPlaylistSource(platform);
     openDrawer("playlists", trigger);
   };
   const openPl = (playlist: Playlist) => {
+    if (lyricsMode) {
+      setPlaylistSource(playlist.source ?? "netease");
+      setFullscreenPlaylist(playlist);
+      return;
+    }
     setSelectedLocalPlaylist(null);
     playlistRequests.current.cancel(); setSelectedArtist(null); setShowResults(false);
     setPlaylistSource(playlist.source ?? "netease");
@@ -210,25 +250,34 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
     props.onClose();
   };
 
+  const stageHidden = !lyricsMode && !!(selectedLocalPlaylist || ((selectedArtist || selectedPlaylist) && source !== "local"));
   return createPortal(<>
-    {!props.open && song && <div ref={dock} className="player-dock island-surface" aria-label="全局播放控制">
+    {dockVisible && song && <div ref={dock} className="player-dock island-surface" aria-label="全局播放控制" style={rhythmArtwork}>
+      {rhythmEnabled && <MusicRhythm />}
       <button className="player-dock-song" onClick={props.onOpen} title="打开正在播放"><strong>{song.name}</strong><span>{song.artist}</span></button>
       <div className="player-dock-progress"><MusicProgress /></div>
       <MusicControls onToggleList={trigger => { props.onOpen?.(); openDrawer("queue", trigger); }} />
     </div>}
-    <div ref={root} className={"mp-mask" + (lyricsMode ? " mp-pure" : source === "local" ? " mp-local" : "") + (drawer ? ` mp-with-drawer mp-drawer-${showPls ? "left" : "right"}` : "") + (props.open ? "" : " hidden")}
-      style={{ "--music-bar-height": `${barHeight}px`, "--music-top-height": `${topHeight}px` } as CSSProperties}>
-      <BackgroundSurface target="player" active={props.open} pure={lyricsMode} />
-      {lyricsMode && !backgrounds.player?.url && <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
+    <div ref={root} data-player-backdrop={defaultBackgrounds[lyricsMode ? "player_fullscreen" : "player"]}
+      className={"mp-mask" + (lyricsMode ? " mp-pure" : source === "local" ? " mp-local" : "") + (drawer ? ` mp-with-drawer mp-drawer-${showPls ? "left" : "right"}` : "") + (props.open ? "" : " hidden")}
+      style={{ ...rhythmArtwork, "--music-bar-height": `${barHeight}px`, "--music-top-height": `${topHeight}px` } as CSSProperties}>
+      <BackgroundSurface key={lyricsMode ? "fullscreen" : "normal"} target={lyricsMode ? "player_fullscreen" : "player"} active={props.open} />
+      {lyricsMode && defaultBackgrounds.player_fullscreen === "curves" && !backgrounds.player_fullscreen?.url &&
+        <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
+      {props.open && rhythmEnabled && <div ref={rhythmBackdrop} className="mp-rhythm-background" aria-hidden="true" />}
       <div className="mp-top" ref={top}>
         {fullscreenError && <div role="alert">{fullscreenError}</div>}
         {accounts.error && !showCookie && <div role="alert" style={{ color: "var(--text-1)" }}>{accounts.error}</div>}
-        <div className="mp-brand"><Icon name="star" size={18} />音乐</div>
+        <div className="mp-brand"><Icon name={FEATURE_ICONS.music} size={18} />音乐</div>
         <div className="mp-tabs">
           {SOURCES.map((s) => (
-            <button key={s.key} data-platform={s.key === "local" ? undefined : s.key} aria-pressed={source === s.key} className={"mp-tab" + (source === s.key ? " on" : "")} onClick={() => { setSelectedLocalPlaylist(null); setSelectedArtist(null); setSelectedPlaylist(null); setSource(sourceId(s.key)); }}>{s.label}</button>
+            <button key={s.key} type="button" data-platform={s.key} aria-pressed={source === s.key}
+              className={"mp-tab music-source-pill" + (source === s.key ? " on" : "")}
+              onClick={() => { setSelectedLocalPlaylist(null); setSelectedArtist(null); setSelectedPlaylist(null); setSource(s.key); }}>
+              <MusicSourceIcon source={s.key} /><span>{s.label}</span>
+            </button>
           ))}
-          <button className="mp-tab" onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else { loadPls(event.currentTarget); } }}>我的歌单</button>
+          <button className="mp-tab" aria-expanded={showPls} onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else { loadPls(event.currentTarget); } }}>我的歌单</button>
           <button className={"mp-tab" + (configured ? " cookie-on" : "")} title={`${SOURCES.find(s => s.key === onlineSource)?.label}账号配置`}
             onClick={() => { setAccountPlatform(onlineSource); setShowCookie(v => !v); }}>
             账号
@@ -247,6 +296,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
         </div>}
         <button className={"mp-tab mp-full-toggle" + (lyricsMode ? " cookie-on" : "")} title="软件全屏（点歌词行可跳进度，Esc 退出）"
           onClick={toggleFull}>{lyricsMode ? "退出全屏" : "全屏"}</button>
+        {props.open && song && !stageHidden && <LyricTimingControl key={lyricIdentity} offset={lyricOffset} onChange={changeLyricOffset} />}
         <button className="mp-close" aria-label="收起播放器" onClick={closePlayer}><Icon name="close" size={18} /></button>
       </div>
 
@@ -277,24 +327,35 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; onC
       {selectedArtist && source !== "local" && <ArtistPage source={source} key={`${source}:${selectedArtist.artist.id}`} preview={selectedArtist} active={props.open && !lyricsMode}
         onBack={() => { setSelectedArtist(null); setShowResults(true); searchBox.current?.querySelector("input")?.focus(); }} showToast={props.showToast} />}
       {selectedPlaylist && source !== "local" && <OnlinePlaylistPage key={`${source}:${selectedPlaylist.id}`} playlist={selectedPlaylist} active={props.open && !lyricsMode} backLabel="我的歌单"
-        onBack={() => { setSelectedPlaylist(null); loadPls(); }} showToast={props.showToast} />}
+        onBack={() => { setSelectedPlaylist(null); loadPls(undefined, selectedPlaylist.source ?? source); }} showToast={props.showToast} />}
       {selectedLocalPlaylist && props.open && !lyricsMode && <LocalPlaylists key={selectedLocalPlaylist.id} initialPlaylist={selectedLocalPlaylist} showToast={props.showToast}
         onBack={() => { setSelectedLocalPlaylist(null); setPlaylistSource("local"); setDrawer("playlists"); }} />}
-      <div className="music-stage" hidden={!!(selectedLocalPlaylist || ((selectedArtist || selectedPlaylist) && source !== "local")) && !lyricsMode}><MusicSong full={lyricsMode} localLayout={source === "local"} /></div>
+      <div className="music-stage" hidden={stageHidden}>
+        <MusicSong full={lyricsMode} localLayout={source === "local"} visible={props.open && !stageHidden} lyricOffset={lyricOffset} />
+      </div>
       <LocalLibrary active={props.open && source === "local" && !lyricsMode && !selectedLocalPlaylist} showToast={props.showToast} />
       <MusicError />
       <div ref={bar} className="mp-bar island-surface">
+        {props.open && rhythmEnabled && <MusicRhythm background={rhythmBackdrop} />}
         <MusicProgress />
         <MusicControls onToggleList={trigger => { playlistRequests.current.cancel(); setShowResults(false); openDrawer("queue", trigger); }} />
-        <button className="mp-bar-playlists" onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else loadPls(event.currentTarget); }}>歌单</button>
+        <button className="mp-bar-playlists" aria-expanded={showPls} onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else loadPls(event.currentTarget); }}>歌单</button>
       </div>
 
-      {drawer && <MusicDrawer side={showPls ? "left" : "right"} title={showList ? "播放队列" : "我的歌单"} returnFocus={returnFocus.current}
+      {drawer && <MusicDrawer key={drawer} side={showPls ? "left" : "right"} title={showList ? "播放队列" : "我的歌单"} returnFocus={returnFocus.current}
         onClose={() => { playlistRequests.current.cancel(); setDrawer(null); }}>
-      {showPls ? <PlatformPlaylists initialSource={playlistSource} onOpen={openPl} onOpenLocal={playlist => {
-        searchRequests.current.cancel(); setSearching(false); setShowResults(false); setSelectedArtist(null); setSelectedPlaylist(null);
-        setPlaylistSource("local"); setSelectedLocalPlaylist(playlist); setDrawer(null);
-      }} showToast={props.showToast} /> : <MusicQueue open={showList} onClose={() => setShowList(false)} source={source} embedded />}
+        {showPls ? (
+          fullscreenPlaylist && lyricsMode ? (
+            <OnlinePlaylistPage playlist={fullscreenPlaylist} active={props.open} onBack={() => setFullscreenPlaylist(null)} showToast={props.showToast} />
+          ) : (
+            <PlatformPlaylists key={playlistSource} initialSource={playlistSource} onOpen={openPl} onOpenLocal={lyricsMode ? undefined : playlist => {
+              searchRequests.current.cancel(); setSearching(false); setShowResults(false); setSelectedArtist(null); setSelectedPlaylist(null);
+              setSource("local"); setPlaylistSource("local"); setSelectedLocalPlaylist(playlist); setDrawer(null);
+            }} showToast={props.showToast} />
+          )
+        ) : (
+          <MusicQueue open={showList} onClose={() => setShowList(false)} source={queueSource ?? source} embedded />
+        )}
       </MusicDrawer>}
     </div><PlaylistContextMenu /></>,
     document.body,

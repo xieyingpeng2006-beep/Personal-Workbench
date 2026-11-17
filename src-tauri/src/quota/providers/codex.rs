@@ -15,7 +15,7 @@ use super::common::{
 use super::http::{HttpRequest, HttpTransport};
 use crate::quota::model::{
     MonetaryBalance, PlanInfo, ProviderError, ProviderId, ProviderSnapshot, ProviderStatus,
-    QuotaWindow, SnapshotSource,
+    QuotaWindow, SnapshotSource, SubscriptionResets,
 };
 
 const WHAM_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
@@ -25,6 +25,7 @@ pub struct ParsedQuota {
     pub windows: Vec<QuotaWindow>,
     pub balances: Vec<MonetaryBalance>,
     pub plan: Option<PlanInfo>,
+    pub resets: Option<SubscriptionResets>,
 }
 
 pub(super) struct CodexSecret {
@@ -61,7 +62,7 @@ impl CodexProbe for SystemCodex {
     fn rate_limits(&self) -> Result<Value, ProbeError> {
         let program =
             super::super::cli::find_cli(ProviderId::Codex).ok_or(ProbeError::MissingCli)?;
-        run_app_server(&program)
+        run_app_server(&program, "account/rateLimits/read", json!({}))
     }
 
     fn read_auth(&self) -> Result<CodexSecret, ProbeError> {
@@ -79,14 +80,18 @@ pub fn fetch(
     let missing_cli = matches!(probe_result, Err(ProbeError::MissingCli));
     let primary = match probe_result {
         Ok(value) => match parse_rate_limits(&value) {
-            Ok(parsed) => Some(ok_outcome(
-                ProviderId::Codex,
-                SnapshotSource::Cli,
-                parsed.balances,
-                parsed.windows,
-                parsed.plan,
-                PARSER,
-            )),
+            Ok(parsed) => {
+                let mut outcome = ok_outcome(
+                    ProviderId::Codex,
+                    SnapshotSource::Cli,
+                    parsed.balances,
+                    parsed.windows,
+                    parsed.plan,
+                    PARSER,
+                );
+                outcome.snapshot.subscription_resets = parsed.resets;
+                Some(outcome)
+            }
             Err(error) => Some(schema_outcome(
                 SnapshotSource::Cli,
                 error,
@@ -196,7 +201,7 @@ fn cli_missing() -> FetchOutcome {
         SnapshotSource::Cli,
         ProviderStatus::NotConfigured,
         "CLI_MISSING",
-        "未检测到 Codex CLI",
+        "未检测到 ChatGPT 登录所需的 CLI",
         false,
         None,
         None,
@@ -212,7 +217,7 @@ fn signed_out() -> FetchOutcome {
         SnapshotSource::Cli,
         ProviderStatus::NotConfigured,
         "CLI_SIGNED_OUT",
-        "Codex CLI 尚未登录",
+        "ChatGPT CLI 尚未登录",
         false,
         None,
         None,
@@ -228,7 +233,7 @@ fn expired() -> FetchOutcome {
         SnapshotSource::CliAuth,
         ProviderStatus::Unauthorized,
         "AUTH_EXPIRED",
-        "Codex 登录已失效，请重新运行 codex 登录",
+        "ChatGPT 登录已失效，请重新运行 codex login",
         false,
         Some(401),
         None,
@@ -274,6 +279,7 @@ fn attach_cache(mut outcome: FetchOutcome, cache: Option<&ProviderSnapshot>) -> 
         .map(|error| error.retryable)
         .unwrap_or(false)
     {
+        outcome.snapshot.subscription_resets = cache.subscription_resets.clone();
         outcome.snapshot.source = SnapshotSource::LocalCache;
         outcome.snapshot.status = ProviderStatus::Warning;
     }
@@ -285,6 +291,7 @@ pub fn parse_rate_limits(value: &Value) -> Result<ParsedQuota, ProviderError> {
         windows: Vec::new(),
         balances: Vec::new(),
         plan: None,
+        resets: parse_subscription_resets(&value["rateLimitResetCredits"]),
     };
     if let Some(map) = value
         .get("rateLimitsByLimitId")
@@ -309,7 +316,33 @@ pub fn parse_rate_limits(value: &Value) -> Result<ParsedQuota, ProviderError> {
             return Ok(parsed);
         }
     }
-    parse_wham(value)
+    match parse_wham(value) {
+        Ok(mut fallback) => {
+            fallback.resets = parsed.resets;
+            Ok(fallback)
+        }
+        Err(_) if parsed.resets.is_some() => Ok(parsed),
+        Err(error) => Err(error),
+    }
+}
+
+fn parse_subscription_resets(value: &Value) -> Option<SubscriptionResets> {
+    let available_count = value["availableCount"].as_u64()?;
+    let expirations = value["credits"].as_array().map(|rows| {
+        let mut times = rows
+            .iter()
+            .take(100)
+            .filter(|row| row["status"] == "available")
+            .filter_map(|row| row["expiresAt"].as_i64())
+            .filter_map(|seconds| unix_seconds_to_stamp(seconds as f64))
+            .collect::<Vec<_>>();
+        times.sort_unstable();
+        times
+    });
+    Some(SubscriptionResets {
+        available_count,
+        expirations,
+    })
 }
 
 pub fn parse_wham_body(body: &str) -> Result<ParsedQuota, ProviderError> {
@@ -325,6 +358,7 @@ fn parse_wham(value: &Value) -> Result<ParsedQuota, ProviderError> {
         windows: Vec::new(),
         balances: Vec::new(),
         plan: None,
+        resets: None,
     };
     if let Some(plan) = value
         .get("plan_type")
@@ -491,7 +525,7 @@ fn push_credits(credits: &Value, parsed: &mut ParsedQuota) {
 fn unknown() -> ProviderError {
     ProviderError {
         code: "UNKNOWN_SCHEMA".to_string(),
-        message: "Codex 额度响应无法识别，已暂停自动刷新".to_string(),
+        message: "ChatGPT 额度响应无法识别，已暂停自动刷新".to_string(),
         retryable: false,
     }
 }
@@ -501,7 +535,7 @@ pub fn read_auth_file(path: &Path) -> Result<CodexSecret, ProbeError> {
         if error.kind() == std::io::ErrorKind::NotFound {
             ProbeError::SignedOut
         } else {
-            ProbeError::Failed("无法读取 Codex 登录文件".to_string())
+            ProbeError::Failed("无法读取 ChatGPT 登录文件".to_string())
         }
     })?;
     let value: Value = serde_json::from_str(&raw).map_err(|_| ProbeError::SignedOut)?;
@@ -521,7 +555,11 @@ pub fn read_auth_file(path: &Path) -> Result<CodexSecret, ProbeError> {
     Ok(CodexSecret { token, account_id })
 }
 
-fn run_app_server(program: &Path) -> Result<Value, ProbeError> {
+pub(crate) fn run_app_server(
+    program: &Path,
+    method: &str,
+    params: Value,
+) -> Result<Value, ProbeError> {
     let mut command = Command::new(program);
     #[cfg(windows)]
     {
@@ -534,22 +572,26 @@ fn run_app_server(program: &Path) -> Result<Value, ProbeError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| ProbeError::Failed("无法启动 codex app-server".to_string()))?;
-    let result = query_app_server(&mut child);
+        .map_err(|_| ProbeError::Failed("无法启动 ChatGPT CLI 服务".to_string()))?;
+    let result = query_app_server(&mut child, method, params);
     let _ = child.kill();
     let _ = child.wait();
     result
 }
 
-fn query_app_server(child: &mut std::process::Child) -> Result<Value, ProbeError> {
+fn query_app_server(
+    child: &mut std::process::Child,
+    method: &str,
+    params: Value,
+) -> Result<Value, ProbeError> {
     let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| ProbeError::Failed("codex app-server 没有标准输入".to_string()))?;
+        .ok_or_else(|| ProbeError::Failed("ChatGPT CLI 服务没有标准输入".to_string()))?;
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| ProbeError::Failed("codex app-server 没有标准输出".to_string()))?;
+        .ok_or_else(|| ProbeError::Failed("ChatGPT CLI 服务没有标准输出".to_string()))?;
     let (tx, rx) = mpsc::sync_channel(16);
     thread::spawn(move || read_messages(stdout, tx));
     let deadline = Instant::now() + Duration::from_secs(12);
@@ -562,7 +604,7 @@ fn query_app_server(child: &mut std::process::Child) -> Result<Value, ProbeError
             "capabilities": {"experimentalApi": true}
         }
     })).is_err() {
-        return Err(ProbeError::Failed("无法向 codex app-server 发送初始化".to_string()));
+        return Err(ProbeError::Failed("无法初始化 ChatGPT CLI 服务".to_string()));
     }
     let init = wait_id(&rx, 1, deadline)?;
     if init.get("error").is_some() {
@@ -574,11 +616,11 @@ fn query_app_server(child: &mut std::process::Child) -> Result<Value, ProbeError
     );
     if write_message(
         &mut stdin,
-        &json!({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}}),
+        &json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}),
     )
     .is_err()
     {
-        return Err(ProbeError::Failed("无法读取 Codex 额度".to_string()));
+        return Err(ProbeError::Failed("无法发送 ChatGPT 请求".to_string()));
     }
     let limits = wait_id(&rx, 2, deadline)?;
     if limits.get("error").is_some() {
@@ -589,14 +631,14 @@ fn query_app_server(child: &mut std::process::Child) -> Result<Value, ProbeError
 
 fn write_message(stdin: &mut impl Write, value: &Value) -> Result<(), ProbeError> {
     writeln!(stdin, "{value}")
-        .map_err(|_| ProbeError::Failed("codex app-server 写入失败".to_string()))
+        .map_err(|_| ProbeError::Failed("ChatGPT CLI 服务写入失败".to_string()))
 }
 
 fn wait_id(rx: &mpsc::Receiver<Value>, id: i64, deadline: Instant) -> Result<Value, ProbeError> {
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(ProbeError::Failed("codex app-server 超时".to_string()));
+            return Err(ProbeError::Failed("ChatGPT CLI 服务超时".to_string()));
         }
         match rx.recv_timeout(remaining) {
             Ok(value) => {
@@ -605,10 +647,10 @@ fn wait_id(rx: &mpsc::Receiver<Value>, id: i64, deadline: Instant) -> Result<Val
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                return Err(ProbeError::Failed("codex app-server 超时".to_string()))
+                return Err(ProbeError::Failed("ChatGPT CLI 服务超时".to_string()))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(ProbeError::Failed("codex app-server 已退出".to_string()))
+                return Err(ProbeError::Failed("ChatGPT CLI 服务已退出".to_string()))
             }
         }
     }
@@ -619,7 +661,7 @@ fn map_rpc_error(value: &Value) -> ProbeError {
         .pointer("/error/message")
         .or_else(|| value.get("message"))
         .and_then(|item| item.as_str())
-        .unwrap_or("codex app-server 返回错误");
+        .unwrap_or("ChatGPT CLI 服务返回错误");
     let lower = message.to_ascii_lowercase();
     if lower.contains("login")
         || lower.contains("sign")
@@ -628,7 +670,7 @@ fn map_rpc_error(value: &Value) -> ProbeError {
     {
         ProbeError::SignedOut
     } else {
-        ProbeError::Failed("Codex app-server 返回错误".into())
+        ProbeError::Failed("ChatGPT CLI 返回错误".into())
     }
 }
 
@@ -682,6 +724,32 @@ fn read_messages(stdout: std::process::ChildStdout, tx: mpsc::SyncSender<Value>)
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn reads_banked_resets_separately_from_allowance_windows_and_extra_credits() {
+        let limits = json!({
+            "rateLimits": {
+                "planType": "plus",
+                "primary": {"usedPercent": 90, "resetsAt": 1780947200i64},
+                "credits": {"balance": "25"}
+            },
+            "rateLimitResetCredits": {
+                "availableCount": 2,
+                "credits": [
+                    {"status": "available", "expiresAt": 1784246400i64},
+                    {"status": "redeemed", "expiresAt": 1784246400i64}
+                ]
+            }
+        });
+        let parsed = parse_rate_limits(&limits).unwrap();
+        assert_eq!(parsed.windows.len(), 1);
+        assert_eq!(parsed.balances[0].available, Some(25.0));
+        let resets = parsed.resets.unwrap();
+        assert_eq!(resets.available_count, 2);
+        assert_eq!(resets.expirations.unwrap().len(), 1);
+        assert_eq!(parse_subscription_resets(&json!({"availableCount": 0, "credits": null})).unwrap().available_count, 0);
+        assert!(parse_subscription_resets(&Value::Null).is_none());
+    }
 
     struct Script {
         limits: Mutex<Result<Value, String>>,

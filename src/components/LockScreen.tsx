@@ -1,27 +1,82 @@
-import { useState } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Icon } from "../lib/icons";
 import { getLockConfig, saveLockConfig, clearLockConfig, hashPassword } from "../lib/lock";
+import "../styles/lockScreen.css";
 
 export function LockScreen({ onUnlock }: { onUnlock: () => void }) {
   const [pw, setPw] = useState("");
-  const [err, setErr] = useState(false);
-  const submit = async () => {
-    const cfg = getLockConfig();
-    const h = await hashPassword(pw);
-    if (h === cfg.hash) onUnlock();
-    else { setErr(true); setPw(""); }
+  const [visible, setVisible] = useState(false);
+  const [error, setError] = useState("");
+  const [checking, setChecking] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const pending = useRef(false);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending.current || !pw) return;
+    pending.current = true;
+    setChecking(true);
+    setVisible(false);
+    setError("");
+    let matches = false;
+    try {
+      const hash = await hashPassword(pw);
+      matches = hash === getLockConfig().hash;
+      if (!matches) {
+        setPw("");
+        setError("口令有误，请重试。");
+      }
+    } catch {
+      setError("暂时无法验证口令，请重试。");
+    } finally {
+      pending.current = false;
+      setChecking(false);
+    }
+    if (matches) onUnlock();
+    else inputRef.current?.focus();
   };
+
   return (
-    <div className="lock-screen">
+    <main className="lock-screen" aria-labelledby="lock-title">
       <div className="lock-box">
-        <div className="brand-logo lock-logo"><Icon name="today" size={24} /></div>
-        <h2>个人工作台</h2>
-        <p className="muted" style={{ marginTop: 0 }}>已锁定，请输入密码解锁</p>
-        <input className="input" type="password" placeholder="口令" value={pw} autoFocus onChange={(e) => { setPw(e.target.value); setErr(false); }} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
-        {err && <p className="lock-err">密码错误，请重试</p>}
-        <button className="btn btn-primary" style={{ width: "100%" }} onClick={submit}>解锁</button>
+        <div className="lock-identity">
+          <div className="lock-brand"><Icon name="workspace" size={19} />个人工作台</div>
+          <div className="lock-art" aria-hidden="true">
+            <div className="lock-orbit" />
+            <div className="lock-emblem"><Icon name="lock" size={44} /></div>
+          </div>
+        </div>
+        <form className="lock-form" onSubmit={submit}>
+          <div className="lock-heading">
+            <p className="lock-status"><Icon name="shield" size={15} />应用已锁定</p>
+            <h1 id="lock-title">解锁工作台</h1>
+            <p className="lock-description">输入启动口令，返回个人工作台。</p>
+          </div>
+          <label className="lock-label" htmlFor="lock-password">启动口令</label>
+          <div className="lock-field" data-invalid={!!error}>
+            <Icon name="key" size={18} />
+            <input id="lock-password" name="password" ref={inputRef} autoFocus
+              type={visible ? "text" : "password"} autoComplete="current-password"
+              autoCapitalize="none" spellCheck={false} readOnly={checking}
+              placeholder="输入口令" value={pw} aria-invalid={!!error}
+              aria-describedby={error ? "lock-error" : undefined}
+              onChange={event => { setPw(event.target.value); setError(""); }} />
+            <button className="lock-visibility" type="button" disabled={checking}
+              aria-label={visible ? "隐藏口令" : "显示口令"}
+              title={visible ? "隐藏口令" : "显示口令"}
+              onClick={() => setVisible(value => !value)}>
+              <Icon name={visible ? "eye-off" : "eye"} size={18} />
+            </button>
+          </div>
+          <p className="lock-error" id="lock-error" role="status">
+            {error && <><Icon name="alert" size={15} />{error}</>}
+          </p>
+          <button className="lock-submit" type="submit" disabled={!pw || checking}>
+            {checking ? "正在验证…" : "解锁"}<Icon name="next" size={17} />
+          </button>
+        </form>
       </div>
-    </div>
+    </main>
   );
 }
 

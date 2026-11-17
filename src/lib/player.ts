@@ -37,6 +37,10 @@ export class PlayerEngine {
   playingIndexFor(source: SourceId) { return source === this.playbackSource ? this.index : -1; }
   playing = false;
   cur = 0;
+  get lyricTime() {
+    if (this.loadedKey && !this.loading && !this.recovery && this.audio.readyState >= 1) return this.audio.currentTime;
+    return this.cur;
+  }
   dur = 0;
   volume = 0.8;
   mode: "all" | "one" = "all";
@@ -593,6 +597,18 @@ export class PlayerEngine {
     }
     // Resume the existing media buffer, even if the URL cache has expired.
     void this.resume();
+  }
+  playFrom(t: number) {
+    const song = this.song;
+    if (this.disposed || !song || this.loadedKey !== songKey(song) || !Number.isFinite(t)) return;
+    if (this.recovery) {
+      this.playIntent = true;
+      this.seek(t);
+    } else if (this.audio.src && !this.audio.error) {
+      const needsResume = this.audio.paused || this.audio.ended;
+      this.seek(t);
+      if (needsResume) return this.resume();
+    }
   }
   seek(t: number) {
     if (this.disposed || !Number.isFinite(t)) return;

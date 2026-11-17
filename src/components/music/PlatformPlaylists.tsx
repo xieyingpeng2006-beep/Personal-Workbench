@@ -5,8 +5,15 @@ import { musicService } from "../../lib/music/service";
 import type { Playlist, SourceId } from "../../lib/music/types";
 import { LocalPlaylists } from "./LocalPlaylists";
 import type { LocalPlaylist } from "../../lib/music/playlists";
-import { MusicPlatformBadge } from "./MusicPlatformIcon";
+import { MusicSourceIcon } from "./MusicPlatformIcon";
 import { TrackArtwork } from "./TrackArtwork";
+
+const playlistPlatforms = [
+  { id: "local", name: "本地", label: "本地歌单" },
+  { id: "netease", name: "网易云", label: "网易云歌单" },
+  { id: "kugou", name: "酷狗", label: "酷狗歌单" },
+  { id: "qqmusic", name: "QQ音乐", label: "QQ音乐歌单" },
+] as const;
 
 export function PlatformPlaylists({ initialSource = "local", onOpen, onOpenLocal, showToast }: {
   initialSource?: SourceId; onOpen: (playlist: Playlist) => void; showToast?: (text: string) => void;
@@ -14,8 +21,10 @@ export function PlatformPlaylists({ initialSource = "local", onOpen, onOpenLocal
 }) {
   const [source, setSource] = useState(initialSource);
   return <><div className="mp-playlist-tabs" role="tablist" aria-label="歌单平台">
-    {(["local", "netease", "kugou", "qqmusic"] as const).map(id => <button key={id} role="tab" aria-selected={source === id}
-      className={source === id ? "on" : ""} onClick={() => setSource(id)}>{({ local: "本地歌单", netease: "网易云歌单", kugou: "酷狗歌单", qqmusic: "QQ音乐歌单" })[id]}</button>)}
+    {playlistPlatforms.map(({ id, name, label }) => <button key={id} type="button" role="tab" aria-label={label}
+      aria-selected={source === id} data-platform={id} className="music-source-pill" onClick={() => setSource(id)}>
+      <MusicSourceIcon source={id} /><span>{name}</span>
+    </button>)}
   </div>{source === "local" ? <LocalPlaylists showToast={showToast} onOpen={onOpenLocal} /> : <RemotePlaylists key={source} source={source} onOpen={onOpen} />}</>;
 }
 
@@ -35,7 +44,7 @@ function RemotePlaylists({ source, onOpen }: { source: Exclude<SourceId, "local"
     return () => scope.cancel();
   }, [source, revision]);
   return <div className="mp-pls-sheet">
-    <div className="mp-list-head"><MusicPlatformBadge platform={source} /><button onClick={() => setRevision(v => v + 1)} disabled={loading}>刷新</button></div>
+    <div className="mp-list-head mp-playlist-tools"><button type="button" onClick={() => setRevision(v => v + 1)} disabled={loading}>刷新</button></div>
     <div className="mp-list-body">
       {loading && <p className="mp-lyric-empty" role="status">正在加载歌单…</p>}
       {error && <p className="mp-lyric-empty" role="alert">{error}<button onClick={() => setRevision(v => v + 1)}>重试</button></p>}

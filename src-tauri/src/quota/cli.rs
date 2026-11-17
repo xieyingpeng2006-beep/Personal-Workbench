@@ -11,7 +11,10 @@ fn cli_name(provider: ProviderId) -> Result<&'static str, AppError> {
     match provider {
         ProviderId::Codex => Ok("codex"),
         ProviderId::Grok => Ok("grok"),
-        _ => Err(AppError::new("CLI_PROVIDER", "只支持 Codex 和 Grok CLI")),
+        _ => Err(AppError::new(
+            "CLI_PROVIDER",
+            "只支持 ChatGPT 和 Grok 的 CLI 登录",
+        )),
     }
 }
 
@@ -21,7 +24,7 @@ fn user_home() -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
-pub(super) fn auth_path(provider: ProviderId) -> Option<PathBuf> {
+pub(crate) fn auth_path(provider: ProviderId) -> Option<PathBuf> {
     let name = cli_name(provider).ok()?;
     let variable = if provider == ProviderId::Codex {
         "CODEX_HOME"
@@ -35,7 +38,15 @@ pub(super) fn auth_path(provider: ProviderId) -> Option<PathBuf> {
     Some(root.join("auth.json"))
 }
 
-pub(super) fn find_cli(provider: ProviderId) -> Option<PathBuf> {
+pub(crate) fn find_cli(provider: ProviderId) -> Option<PathBuf> {
+    find_cli_with_shim(provider, true)
+}
+
+pub(crate) fn find_native_cli(provider: ProviderId) -> Option<PathBuf> {
+    find_cli_with_shim(provider, false)
+}
+
+fn find_cli_with_shim(provider: ProviderId, allow_shim: bool) -> Option<PathBuf> {
     let name = cli_name(provider).ok()?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<_> = std::env::split_paths(&path)
@@ -49,12 +60,32 @@ pub(super) fn find_cli(provider: ProviderId) -> Option<PathBuf> {
             dirs.push(dir.join("npm"));
         }
     }
-    find_in(dirs, name)
+    if provider == ProviderId::Grok {
+        if let Some(dir) = std::env::var_os("GROK_BIN_DIR")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+        {
+            dirs.push(dir);
+        }
+        if let Some(dir) =
+            auth_path(provider).and_then(|path| path.parent().map(|dir| dir.join("bin")))
+        {
+            dirs.push(dir);
+        }
+        if let Some(home) = user_home() {
+            dirs.push(home.join(".grok/bin"));
+        }
+    }
+    find_in(dirs, name, allow_shim)
 }
 
-fn find_in(dirs: Vec<PathBuf>, name: &str) -> Option<PathBuf> {
+fn find_in(dirs: Vec<PathBuf>, name: &str, allow_shim: bool) -> Option<PathBuf> {
     let names = if cfg!(windows) {
-        vec![format!("{name}.exe"), format!("{name}.cmd")]
+        let mut names = vec![format!("{name}.exe")];
+        if allow_shim {
+            names.push(format!("{name}.cmd"));
+        }
+        names
     } else {
         vec![name.to_owned()]
     };
@@ -83,6 +114,13 @@ pub struct CliStatus {
 
 #[tauri::command]
 pub async fn quota_cli_status(provider: String) -> Result<CliStatus, AppError> {
+    if provider == "grok-cursor" {
+        return Ok(CliStatus {
+            installed: crate::cursor_cli::find().is_some(),
+            auth_file: crate::agent_cli::AgentCli::Cursor.ready().await,
+            can_launch: cfg!(windows),
+        });
+    }
     let provider = ProviderId::parse(&provider)?;
     cli_name(provider)?;
     tauri::async_runtime::spawn_blocking(move || CliStatus {
@@ -95,23 +133,32 @@ pub async fn quota_cli_status(provider: String) -> Result<CliStatus, AppError> {
 }
 
 #[cfg(windows)]
-static LOGIN_PROCESSES: Mutex<[Option<Child>; 2]> = Mutex::new([None, None]);
+static LOGIN_PROCESSES: Mutex<[Option<Child>; 3]> = Mutex::new([None, None, None]);
 
 #[tauri::command]
-pub fn quota_cli_login(provider: String) -> Result<(), AppError> {
-    let provider = ProviderId::parse(&provider)?;
-    cli_name(provider)?;
+pub fn quota_cli_login(provider: String) -> Result<bool, AppError> {
+    let cursor = provider == "grok-cursor";
+    let provider = (!cursor)
+        .then(|| ProviderId::parse(&provider))
+        .transpose()?;
+    let name = provider.map(cli_name).transpose()?.unwrap_or("agent");
     #[cfg(not(windows))]
-    return Err(AppError::new("CLI_TERMINAL", "请在终端中运行登录命令"));
+    return Err(AppError::new(
+        "CLI_TERMINAL",
+        format!("请在终端中运行 {name} login"),
+    ));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let program = find_cli(provider)
-            .ok_or_else(|| AppError::new("CLI_MISSING", "未找到本机 CLI，请先安装并确认 PATH"))?;
         let mut processes = LOGIN_PROCESSES
             .lock()
             .map_err(|_| AppError::internal("无法读取 CLI 登录进程"))?;
-        let slot = &mut processes[usize::from(provider == ProviderId::Grok)];
+        let index = match provider {
+            None => 2,
+            Some(ProviderId::Grok) => 1,
+            _ => 0,
+        };
+        let slot = &mut processes[index];
         if let Some(child) = slot.as_mut() {
             if child
                 .try_wait()
@@ -124,8 +171,30 @@ pub fn quota_cli_login(provider: String) -> Result<(), AppError> {
                 ));
             }
         }
-        let mut command = std::process::Command::new(program);
-        command.arg("login").creation_flags(0x0000_0010); // CREATE_NEW_CONSOLE
+        let program = if cursor {
+            crate::cursor_cli::find().map(|program| program.command())
+        } else {
+            provider.and_then(find_cli).map(std::process::Command::new)
+        };
+        let installed = program.is_some();
+        let mut command = if let Some(mut command) = program {
+            command.arg("login");
+            if provider == Some(ProviderId::Grok) {
+                command.arg("--oauth");
+            }
+            command
+        } else {
+            let shell = std::env::var_os("SystemRoot")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or_else(|| AppError::internal("无法定位 Windows PowerShell"))?
+                .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+            let mut command = std::process::Command::new(shell);
+            command.args(["-NoLogo", "-NoProfile", "-NoExit", "-Command"]);
+            command.arg(format!("Write-Host '本机尚未安装 CLI。请按工作台中的安装指南完成安装，然后运行 {name} login。'"));
+            command
+        };
+        command.creation_flags(0x0000_0010); // CREATE_NEW_CONSOLE
         if let Some(home) = user_home() {
             command.current_dir(home);
         }
@@ -134,7 +203,7 @@ pub fn quota_cli_login(provider: String) -> Result<(), AppError> {
                 .spawn()
                 .map_err(|_| AppError::internal("无法打开登录终端，请复制命令手动运行"))?,
         );
-        Ok(())
+        Ok(installed)
     }
 }
 
@@ -149,8 +218,8 @@ mod tests {
             .path()
             .join(if cfg!(windows) { "grok.cmd" } else { "grok" });
         std::fs::write(&path, "").unwrap();
-        assert_eq!(find_in(vec![dir.path().into()], "grok"), Some(path));
-        assert!(find_in(vec![dir.path().into()], "codex").is_none());
+        assert_eq!(find_in(vec![dir.path().into()], "grok", true), Some(path));
+        assert!(find_in(vec![dir.path().into()], "codex", true).is_none());
         assert!(cli_name(ProviderId::Glm).is_err());
         assert!(!supported_path(std::path::Path::new(
             r"C:\unsafe%name\grok.cmd"

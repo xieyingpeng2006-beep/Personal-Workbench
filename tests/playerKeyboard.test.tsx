@@ -223,6 +223,7 @@ it("real search/slider inputs retain text editing and seek without changing play
   const { player } = await import("../src/lib/player"); const { MusicPlayer } = await import("../src/components/MusicPlayer");
   await player.setQueue([song("a"), song("b")], 0);
   render(<MusicPlayer open onClose={vi.fn()} />); await act(flush);
+  fireEvent.click(screen.getByRole("button", { name: "网易云", exact: true }));
   const input = screen.getByPlaceholderText("搜索网易云歌曲…") as HTMLInputElement; input.focus();
   expect(press(input, " ").some(event => event.defaultPrevented)).toBe(false);
   fireEvent.change(input, { target: { value: "Good Things" } });
