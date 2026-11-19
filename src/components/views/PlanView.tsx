@@ -5,10 +5,15 @@ import { Checkbox, Tag } from "../ui";
 export function PlanView(props: {
   plan: TaskPlan | null; planPath: string; planNote: string;
   togglePlanTask: (lineNo: number) => void; onReload: () => void;
+  onChooseFile: () => void; selectingFile: boolean;
 }) {
-  const { plan, planPath, planNote, togglePlanTask, onReload } = props;
+  const { plan, planPath, planNote, togglePlanTask, onReload, onChooseFile, selectingFile } = props;
+  const choose = <button className="btn btn-soft" onClick={onChooseFile} disabled={selectingFile}><Icon name="folder" size={16} />选择任务文件</button>;
   if (!plan || plan.tasks.length === 0) {
-    return <div className="card"><div className="empty"><Icon name="plan" size={30} />{planNote || "尚未加载任务文件，或文件中没有勾选任务"}<button className="btn btn-soft" onClick={onReload}>重新读取</button></div></div>;
+    return <div className="card"><div className="empty"><Icon name="plan" size={30} />
+      {planNote || (planPath ? "尚未加载任务文件，或文件中没有勾选任务" : "请选择包含勾选任务的 Markdown 或文本文件")}
+      {choose}{planPath && <button className="btn btn-soft" onClick={onReload}>重新读取</button>}
+    </div></div>;
   }
   const total = plan.tasks.length;
   const done = plan.tasks.filter((t) => t.checked).length;
@@ -18,6 +23,7 @@ export function PlanView(props: {
     <div className="card">
       <div className="card-h"><h2><Icon name="plan" size={20} />任务计划 · 断点续做</h2></div>
       <div className="tp-toolbar">
+        {choose}
         <button className="btn btn-soft" onClick={onReload}><Icon name="refresh" size={16} />重新读取</button>
         <div className="tp-path">{planPath}</div>
       </div>

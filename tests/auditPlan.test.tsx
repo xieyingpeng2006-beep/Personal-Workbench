@@ -1,4 +1,4 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { TaskPlan } from "../src/lib/taskplan";
@@ -29,6 +29,24 @@ vi.mock("../src/components/views/AgentView", () => ({ AgentView: () => null }));
 vi.mock("../src/components/views/SettingsView", () => ({ SettingsView: () => null }));
 vi.mock("../src/components/views/PlanView", () => ({ PlanView: (props: typeof captured.props) => { captured.props = props; return null; } }));
 afterEach(cleanup);
+
+it("only opens a local task file after its path has been selected and saved", async () => {
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === "read_file") return "- [ ] release verification";
+    if (command === "pick_task_file") return "C:/fixture/plan.md";
+    throw Error("unexpected command");
+  });
+  const savePath = vi.fn().mockResolvedValue(undefined);
+  const { useTaskPlan } = await import("../src/hooks/useTaskPlan");
+  const { result, rerender } = renderHook(({ path }) => useTaskPlan(path, vi.fn(), savePath), { initialProps: { path: "" } });
+  expect(invoke).not.toHaveBeenCalled();
+  await act(async () => { await result.current.choosePlanFile(); });
+  expect(savePath).toHaveBeenCalledWith("C:/fixture/plan.md");
+  expect(vi.mocked(invoke).mock.calls).toEqual([["pick_task_file"]]);
+  await act(async () => { rerender({ path: "C:/fixture/plan.md" }); });
+  expect(result.current.plan?.tasks).toHaveLength(1);
+});
 
 it("A02: two task toggles issued before disk completion should both survive", async () => {
   localStorage.clear();

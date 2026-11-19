@@ -17,6 +17,7 @@ export interface ToolDoneResp {
   title?: string;
   annotations?: unknown;
   server_tool_calls?: unknown;
+  protocol_context?: unknown;
 }
 type Callbacks = {
   delta: (text: string) => void;

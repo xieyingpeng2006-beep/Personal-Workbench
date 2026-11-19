@@ -21,6 +21,7 @@ try {
         if(command==='plugin:window|unmaximize'){window.__max=false;window.__windowCalls.push('unmaximize');return;}
         if(command==='plugin:window|is_fullscreen')return window.__full;
         if(command==='plugin:window|set_fullscreen'){window.__full=args.value;window.__fullCalls.push(args.value);window.__windowCalls.push(`full:${args.value}`);return;}
+        if(command==='plugin:window|close'){window.__windowCalls.push('close');return;}
         if(command==='library_list')return {roots:[],tracks:[]};
         if(command==='playlist_list'||command==='playlist_items')return [];
         if(command==='music_account_status')return {status:'unconfigured',configured:false};
@@ -32,7 +33,12 @@ try {
     await page.goto(process.env.WB_UI_URL||'http://127.0.0.1:1423');
     const nav=page.getByRole('navigation',{name:'主入口'});
     await nav.getByRole('button',{name:'音乐播放器',exact:true}).click();
-    const hiddenChrome=async()=>assert.equal(await page.locator('.window-chrome').evaluate(el=>getComputedStyle(el).display),'none');
+    const returnButton=page.getByRole('button',{name:'返回',exact:true});
+    const hiddenChrome=async()=>{
+      assert.equal(await page.locator('.window-chrome').evaluate(el=>getComputedStyle(el).display),'none');
+      const button=await returnButton.boundingBox();
+      assert(button&&button.x<64&&button.y<80&&button.width>=66,JSON.stringify(button));
+    };
     for(const label of ['网易云','酷狗','QQ音乐','本地曲库']){
       await page.locator('.mp-tabs').getByRole('button',{name:label,exact:true}).click();
       await hiddenChrome();await shot(label);
@@ -46,10 +52,20 @@ try {
     await page.locator('.mp-full-toggle').click();await page.locator('.mp-pure').waitFor();
     assert.equal(await page.evaluate(()=>window.__full),true);await hiddenChrome();
     const box=await page.locator('.mp-mask').boundingBox();assert.deepEqual(box,{x:0,y:0,width,height});
+    await page.mouse.move(1,height/2);
+    const alignedControls=await page.locator('.mp-pure .mp-top :is(.mp-close,.mp-full-toggle)').evaluateAll(nodes=>nodes.map(node=>{
+      const box=node.getBoundingClientRect(), style=getComputedStyle(node);
+      return {x:box.x,centerY:box.y+box.height/2,height:box.height,glass:[style.backgroundColor,style.border,style.boxShadow,style.backdropFilter,style.borderRadius,style.fontSize]};
+    }));
+    const [back,exit]=alignedControls;
+    assert(back.x<64&&exit.x>width/2&&Math.abs(back.centerY-exit.centerY)<1&&back.height===exit.height,JSON.stringify(alignedControls));
+    assert.deepEqual(back.glass,exit.glass);assert(back.glass[3].includes('blur(8px)'));
     await shot('fullscreen');await page.keyboard.press('Escape');
     await page.waitForFunction(()=>!window.__full);assert.equal(await page.locator('.mp-pure').count(),0);
     await page.locator('.mp-full-toggle').click();await page.locator('.mp-pure').waitFor();
-    await page.getByLabel('收起播放器').click();await page.locator('.mp-mask.hidden').waitFor({state:'attached'});
+    const returnRect=await returnButton.boundingBox();
+    await returnButton.click();await page.locator('.mp-mask.hidden').waitFor({state:'attached'});
+    await page.mouse.click(returnRect.x+returnRect.width/2,returnRect.y+returnRect.height/2);
     assert.equal(await page.evaluate(()=>window.__full),false);assert(await page.locator('.window-controls').isVisible());
     assert.deepEqual(await page.evaluate(()=>window.__fullCalls),[true,false,true,false]);await shot('restored');
     assert.deepEqual(await page.evaluate(()=>window.__windowCalls),['full:true','full:false','full:true','full:false']);

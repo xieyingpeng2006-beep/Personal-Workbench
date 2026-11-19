@@ -4,6 +4,8 @@ use std::{
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
 };
+use tauri::Manager;
+use tauri_plugin_dialog::DialogExt;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -76,17 +78,31 @@ pub fn write_file(
 }
 
 #[tauri::command]
-pub fn default_task_file() -> String {
-    let candidates = [
-        "WORKBENCH_ROOT/个人工作台-实施需求.md",
-        "WORKBENCH_ROOT/个人工作台.txt",
-    ];
-    for c in candidates {
-        if Path::new(c).exists() {
-            return c.to_string();
-        }
+pub async fn pick_task_file(webview: tauri::Webview) -> Result<Option<String>, String> {
+    if webview.label() != "main" {
+        return Err("只能从主窗口选择任务文件".into());
     }
-    String::new()
+    let picker = webview
+        .app_handle()
+        .dialog()
+        .file()
+        .set_parent(&webview.window())
+        .set_title("选择任务计划文件")
+        .add_filter("Markdown 或文本", &["md", "markdown", "txt"]);
+    let selected = tauri::async_runtime::spawn_blocking(move || picker.blocking_pick_file())
+        .await
+        .map_err(|_| "任务文件选择器无法打开")?;
+    selected
+        .map(|file| {
+            let path = file.into_path().map_err(|_| "无法读取所选文件")?;
+            if !path.is_absolute() || !path.is_file() {
+                return Err("所选任务文件已不可用".into());
+            }
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| "任务文件路径格式无效".into())
+        })
+        .transpose()
 }
 
 #[cfg(test)]

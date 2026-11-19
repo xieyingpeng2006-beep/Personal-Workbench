@@ -84,6 +84,24 @@ it("retains the preceding highlight through interlude markers and seeks zero-tim
   act(()=>player.seek(11));expect(lyricRow("第二句").classList.contains("on")).toBe(true);
   fireEvent.click(lyricRow("原歌词"));expect(audio.currentTime).toBe(0);expect(player.audio).toBe(audio);
 });
+it("shows bilingual clauses as two parts of the same timed row and leaves mixed short phrases together", async () => {
+  const player = await setup();
+  const english = "The evening light falls across the empty station";
+  const chinese = "暮色穿过空荡荡的车站";
+  const mixed = "你说 love 我说好";
+  await act(async () => {
+    player.lyrics = `[00:00]${mixed}\n[00:10]${english} ${chinese}`;
+    player.seek(12);
+    player.emit();
+  });
+  const row = lyricRow(`${english} ${chinese}`);
+  expect(row.getAttribute("aria-current")).toBe("true");
+  expect(row.querySelector(".mp-line-text:not(.mp-line-translation)")?.textContent).toBe(english);
+  expect(row.querySelector(".mp-line-translation")?.textContent).toBe(chinese);
+  expect(lyricRow(mixed).querySelector(".mp-line-translation")).toBeNull();
+  fireEvent.click(row);
+  expect(player.audio.currentTime).toBe(10);
+});
 it("previews and explicitly binds a searched lyric without changing Audio, position, pause or queue",async()=>{
   const player=await setup();act(()=>{player.seek(27);player.toggle();});const audio=player.audio,src=audio.src,queue=player.queue;
   await openTools();fireEvent.click(screen.getByText("搜索歌词"));

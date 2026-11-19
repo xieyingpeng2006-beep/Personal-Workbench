@@ -1,7 +1,8 @@
 import { useAgentProfile } from "./lib/agentProfile";
 import { BackgroundSurface } from "./components/Backgrounds";
-import { memo, useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { listen } from "@tauri-apps/api/event";
 import { useTaskPlan } from "./hooks/useTaskPlan";
 import { useToday } from "./hooks/useToday";
 import { Icon } from "./lib/icons";
@@ -19,6 +20,10 @@ import { FinanceView as FinanceContent } from "./components/views/FinanceView";
 import { PlanView as PlanContent } from "./components/views/PlanView";
 import { ReviewView as ReviewContent } from "./components/views/ReviewView";
 import { AgentPanel as AgentContent } from "./components/AgentPanel";
+import { AgentSideWorkspace, AgentWorkspaceLayout } from "./components/AgentSideWorkspace";
+import { PetOverlay, type PetVisibility } from "./components/PetOverlay";
+import type { MessageQuote } from "./lib/agentConversation";
+import { importPendingDeepSeekArchives } from "./lib/deepseekChatDownload";
 import { SettingsView as SettingsContent } from "./components/views/SettingsView";
 import { LockScreen } from "./components/LockScreen";
 import { MusicPlayer } from "./components/MusicPlayer";
@@ -60,13 +65,56 @@ export default function App() {
     createRecord, updateRecord, removeRecord,
     toggleTodo, setTodoStatus, moveEvent, toggleFocus,
     createAccount, updateAccount, removeAccount,
-    setBudget, toggleReduce, changeTransparency, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup, repairLegacyData,
+    setBudget, setTaskFile, toggleReduce, changeTransparency, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup, repairLegacyData,
   } = useAppState();
   useSystemControls(showToast);
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen<string>("agent-web-download", ({ payload }) => { if (active) showToast(payload); })
+      .then(off => { if (active) unlisten = off; else off(); }).catch(() => {});
+    return () => { active = false; unlisten?.(); };
+  }, [showToast]);
+  useEffect(() => {
+    if (initializing) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    const drain = () => {
+      if (active) void importPendingDeepSeekArchives(message => { if (active) showToast(message); }).catch(() => {});
+    };
+    void listen("agent-web-archive-ready", drain)
+      .then(off => {
+        if (active) { unlisten = off; drain(); }
+        else off();
+      }).catch(() => {});
+    return () => { active = false; unlisten?.(); };
+  }, [initializing, showToast]);
   const { profile: agentProfile } = useAgentProfile(initializing);
 
   const navigation = useNavigation();
   const { view, setView, calCursor, setCalCursor, calSelected, setCalSelected, todoFilter, setTodoFilter, txnCat, setTxnCat, qType, setQType, agentOpen, toggleAgent } = navigation;
+  const [sideOpen, setSideOpen] = useState(false);
+  const sideToggle = useRef<HTMLButtonElement>(null);
+  const [sideRequest, setSideRequest] = useState<MessageQuote>();
+  const [agentVisited, setAgentVisited] = useState(false);
+  const [petOutsideAgent, setPetOutsideAgent] = useState(() => {
+    try { return localStorage.getItem("wb_pet_outside_agent") === "1"; } catch { return false; }
+  });
+  const changePetVisibility = useCallback((showOutsideAgent: boolean) => {
+    try {
+      localStorage.setItem("wb_pet_outside_agent", showOutsideAgent ? "1" : "0");
+      setPetOutsideAgent(showOutsideAgent);
+    } catch {
+      showToast("桌宠显示范围保存失败，请重试。");
+    }
+  }, [showToast]);
+  const petVisibility: PetVisibility = { showOutsideAgent: petOutsideAgent, onChange: changePetVisibility };
+  useEffect(() => { if (view === "agent") setAgentVisited(true); }, [view]);
+  const askSide = useCallback((quote: MessageQuote) => { setSideRequest(quote); setSideOpen(true); }, []);
+  const closeSide = useCallback(() => {
+    setSideOpen(false);
+    sideToggle.current?.focus({ preventScroll: true });
+  }, []);
   useLayoutEffect(() => {
     if (window.scrollY) window.scrollTo(0, 0);
   }, [view]);
@@ -123,8 +171,13 @@ export default function App() {
     document.documentElement.setAttribute("data-theme", darkMode ? "dark" : "light");
     localStorage.setItem("wb_dark", darkMode ? "1" : "0");
   }, [darkMode]);
-  const { plan, planPath, planNote, togglePlanTask, reloadPlan } = useTaskPlan(state.settings.taskFile, showToast);
+  const { plan, planPath, planNote, togglePlanTask, reloadPlan, choosePlanFile, selectingFile } = useTaskPlan(state.settings.taskFile, showToast, setTaskFile);
   const today = useToday();
+  const agentProps = { desktop, initializing, runAgentAction, undoAgentAction, state, createRecord, removeRecord, showToast };
+  const sidePanelToggle = <button ref={sideToggle} type="button" className="agent-side-toggle" onClick={() => setSideOpen(value => !value)}
+    title="Agent 侧边面板" aria-label="Agent 侧边面板" aria-expanded={sideOpen} aria-controls="agent-side-workspace">
+    <Icon name="panel-right" size={17} />
+  </button>;
 
   if (locked) return <LockScreen onUnlock={() => setLocked(false)} />;
 
@@ -172,13 +225,17 @@ export default function App() {
         )}
 
         {view === "plan" && (
-          <PlanView plan={plan} planPath={planPath} planNote={planNote} togglePlanTask={togglePlanTask} onReload={reloadPlan} />
+          <PlanView plan={plan} planPath={planPath} planNote={planNote} togglePlanTask={togglePlanTask} onReload={reloadPlan}
+            onChooseFile={choosePlanFile} selectingFile={selectingFile} />
         )}
 
         {view === "review" && <ReviewView state={state} showToast={showToast} />}
 
-        {view === "agent" && (
-          <AgentView desktop={desktop} initializing={initializing} runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} showPet />
+        {(view === "agent" || agentVisited) && (
+          <AgentWorkspaceLayout open={sideOpen} hidden={view !== "agent"}
+            main={<AgentView {...agentProps} renderDay={today} askSide={askSide} sidePanelToggle={sidePanelToggle}
+              showPet={view === "agent"} petVisibility={petVisibility} />}
+            side={<AgentSideWorkspace open={sideOpen} close={closeSide} request={sideRequest} agent={agentProps} />} />
         )}
 
         {view === "usage" && <UsageCenterView showToast={showToast} />}
@@ -190,8 +247,12 @@ export default function App() {
 
       {agentOpen && view !== "agent" && (
         <aside className="agent-drawer">
-          <AgentView desktop={desktop} initializing={initializing} chatOnly runAgentAction={runAgentAction} undoAgentAction={undoAgentAction} renderDay={today} state={state} createRecord={createRecord} removeRecord={removeRecord} showToast={showToast} />
+          <AgentView {...agentProps} chatOnly renderDay={today} petVisibility={petVisibility} />
         </aside>
+      )}
+      {view !== "agent" && petOutsideAgent && createPortal(
+        <PetOverlay profile={agentProfile} state={state} petEvent={null} visibility={petVisibility} onChatFocus={() => setView("agent")} />,
+        document.body,
       )}
 
       <MusicPlayer open={musicPlayerOpen} showDock={hasDock} rhythmMode={rhythmMode} onClose={closeMusicPlayer} onOpen={openMusicPlayer} showToast={showToast} />

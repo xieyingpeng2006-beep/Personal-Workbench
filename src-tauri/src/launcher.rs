@@ -21,6 +21,28 @@ pub fn launch_app(target: String, local_name: Option<String>) -> Result<(), Stri
     }
 }
 
+/// Ask the user for the location before opening it in its registered handler.
+#[tauri::command]
+pub async fn agent_open_local(app: tauri::AppHandle, folder: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let dialog = app.dialog().file().set_title(if folder { "打开文件夹" } else { "打开文件" });
+        let selected = if folder { dialog.blocking_pick_folder() } else { dialog.blocking_pick_file() };
+        let Some(selected) = selected else { return Ok(()); };
+        let path = selected.into_path().map_err(|error| error.to_string())?;
+        if !path.is_absolute() || (folder && !path.is_dir()) || (!folder && !path.is_file()) {
+            return Err("所选文件或文件夹已不可用".into());
+        }
+        let target = path.to_str().ok_or("路径格式无效")?;
+        #[cfg(target_os = "windows")]
+        return open_native(target);
+        #[cfg(not(target_os = "windows"))]
+        tauri_plugin_opener::open_path(target, None::<&str>).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|_| "打开文件任务失败".to_string())?
+}
+
 #[tauri::command]
 pub fn open_windows_setting(target: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]

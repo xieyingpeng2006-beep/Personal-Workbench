@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { AgentProviderSettings } from "../src/components/AgentProviderSettings";
 import { AGENT_OPTIONS_KEY, FALLBACK_MODELS, MODEL_CATALOG_CACHE_KEY, loadAgentOptions, loadAgentCatalog, parseAgentModels, supportsOptions } from "../src/lib/agentModels";
 import { useAgentModels } from "../src/hooks/useAgentModels";
-import { saveAgentAccess } from "../src/lib/agentProviders";
+import { activeAgentProvider, isCliAgentProvider, saveAgentAccess } from "../src/lib/agentProviders";
 import { loadUsageModelLabels, quotaMembership, usageIdentity } from "../src/lib/usageCenter";
 vi.mock("@tauri-apps/api/core", () => ({invoke:vi.fn()}));
 beforeEach(() => {
@@ -49,6 +49,44 @@ it("switches one ChatGPT supplier between its saved subscription and API models"
   expect(result.current.options).toMatchObject({ provider: "codex", model: "gpt-6.1-sol", effort: "ultra" });
   act(() => saveAgentAccess({ codex: "api", grok: "subscription" }));
   expect(result.current.options.effort).toBe("medium");
+});
+
+it("keeps Gemini API-only across subscription preferences", async () => {
+  expect(isCliAgentProvider("gemini")).toBe(false);
+  expect(activeAgentProvider("gemini", { codex: "subscription", grok: "subscription" })).toBe("gemini");
+  expect(activeAgentProvider("gemini", { codex: "api", grok: "api" })).toBe("gemini");
+  render(<AgentProviderSettings initialProvider="gemini" />);
+  await waitFor(() => expect((screen.getByLabelText("Gemini API Key") as HTMLInputElement).disabled).toBe(false));
+  expect(screen.getByText(/Gemini 仅使用 Google AI Studio 签发的 API Key/)).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: /Base URL/ })).toBeNull();
+});
+
+it("tests and saves the chosen third-party protocol without attaching it to other providers", async () => {
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === "has_api_key") return true;
+    if (command === "llm_provider_config") return { region: "cn", workspace: "", baseUrl: "https://gateway.example/v1" };
+    return "连接成功";
+  });
+  render(<AgentProviderSettings initialProvider="custom" />);
+  const protocol = await screen.findByLabelText("接口协议") as HTMLSelectElement;
+  await waitFor(() => expect(protocol.disabled).toBe(false));
+  expect(protocol.value).toBe("chat_completions");
+  fireEvent.change(screen.getByLabelText("测试模型 ID"), { target: { value: "sample-model" } });
+  fireEvent.change(protocol, { target: { value: "responses" } });
+  fireEvent.change(screen.getByLabelText("第三方 API Key"), { target: { value: "fixture-draft-key" } });
+  fireEvent.click(screen.getByRole("button", { name: /测试调用/ }));
+  await screen.findByText(/连接成功/);
+  expect(invoke).toHaveBeenCalledWith("test_connection", expect.objectContaining({ draft: {
+    baseUrl: "https://gateway.example/v1", key: "fixture-draft-key", protocol: "responses",
+  } }));
+  fireEvent.change(screen.getByLabelText("第三方 API Key"), { target: { value: "" } });
+  fireEvent.change(protocol, { target: { value: "messages" } });
+  expect((screen.getByRole("button", { name: /测试调用/ }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "保存接口协议" }));
+  await screen.findByText("已保存接口协议，继续使用原密钥");
+  expect(invoke).toHaveBeenCalledWith("save_api_key", expect.objectContaining({ provider: "custom", key: "", protocol: "messages" }));
+  fireEvent.click(screen.getByRole("button", { name: "Gemini", exact: true }));
+  expect(screen.queryByLabelText("接口协议")).toBeNull();
 });
 
 it.each([["ChatGPT", "openai", "gpt-5.4-mini"], ["Grok", "xai", "grok-4.7"], ["Gemini", "gemini", "gemini-3.8-flash"]] as const)(

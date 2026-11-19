@@ -34,7 +34,7 @@ try {
       window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     }, { dark });
     const page = await context.newPage(); page.on('pageerror', e => report.errors.push(e.message));
-    await page.goto('http://127.0.0.1:1420');
+    await page.goto(process.env.WB_UI_URL || 'http://127.0.0.1:1420');
     await page.getByRole('navigation', { name: '主入口' }).getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('button', { name: '检查', exact: true }).click();
     await page.getByText('可修复 3 处，需核对 0 处。建议先导出业务备份。', { exact: true }).waitFor();

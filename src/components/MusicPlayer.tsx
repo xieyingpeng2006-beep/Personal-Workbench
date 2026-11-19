@@ -146,8 +146,8 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
     if (!props.open) { playlistRequests.current.cancel(); setDrawer(null); }
   }, [source, kw, props.open]);
   useEffect(() => {
-    if (!showPls || !lyricsMode) setFullscreenPlaylist(null);
-  }, [showPls, lyricsMode]);
+    if (!props.open || !lyricsMode) setFullscreenPlaylist(null);
+  }, [props.open, lyricsMode]);
   const saveCookie = async (platform: AccountPlatform, clear = false) => {
     const saved = await accounts.save(platform, cookieInputs[platform] ?? "", clear);
     if (!saved || !mounted.current) return;
@@ -259,13 +259,14 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
       <MusicControls onToggleList={trigger => { props.onOpen?.(); openDrawer("queue", trigger); }} />
     </div>}
     <div ref={root} data-player-backdrop={defaultBackgrounds[lyricsMode ? "player_fullscreen" : "player"]}
-      className={"mp-mask" + (lyricsMode ? " mp-pure" : source === "local" ? " mp-local" : "") + (drawer ? ` mp-with-drawer mp-drawer-${showPls ? "left" : "right"}` : "") + (props.open ? "" : " hidden")}
+      className={"mp-mask" + (lyricsMode ? " mp-pure" : source === "local" ? " mp-local" : "") + (props.open ? "" : " hidden")}
       style={{ ...rhythmArtwork, "--music-bar-height": `${barHeight}px`, "--music-top-height": `${topHeight}px` } as CSSProperties}>
       <BackgroundSurface key={lyricsMode ? "fullscreen" : "normal"} target={lyricsMode ? "player_fullscreen" : "player"} active={props.open} />
       {lyricsMode && defaultBackgrounds.player_fullscreen === "curves" && !backgrounds.player_fullscreen?.url &&
         <AlbumBackdrop url={coverUrl} identity={`${song?.source}:${song?.id}`} />}
       {props.open && rhythmEnabled && <div ref={rhythmBackdrop} className="mp-rhythm-background" aria-hidden="true" />}
       <div className="mp-top" ref={top}>
+        <button className="mp-close" type="button" title="返回主界面" onClick={closePlayer}><Icon name="arrow-l" size={18} />返回</button>
         {fullscreenError && <div role="alert">{fullscreenError}</div>}
         {accounts.error && !showCookie && <div role="alert" style={{ color: "var(--text-1)" }}>{accounts.error}</div>}
         <div className="mp-brand"><Icon name={FEATURE_ICONS.music} size={18} />音乐</div>
@@ -297,7 +298,6 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
         <button className={"mp-tab mp-full-toggle" + (lyricsMode ? " cookie-on" : "")} title="软件全屏（点歌词行可跳进度，Esc 退出）"
           onClick={toggleFull}>{lyricsMode ? "退出全屏" : "全屏"}</button>
         {props.open && song && !stageHidden && <LyricTimingControl key={lyricIdentity} offset={lyricOffset} onChange={changeLyricOffset} />}
-        <button className="mp-close" aria-label="收起播放器" onClick={closePlayer}><Icon name="close" size={18} /></button>
       </div>
 
       {showResults && !lyricsMode && (
@@ -342,21 +342,23 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
         <button className="mp-bar-playlists" aria-expanded={showPls} onClick={event => { if (showPls) { playlistRequests.current.cancel(); setDrawer(null); } else loadPls(event.currentTarget); }}>歌单</button>
       </div>
 
-      {drawer && <MusicDrawer key={drawer} side={showPls ? "left" : "right"} title={showList ? "播放队列" : "我的歌单"} returnFocus={returnFocus.current}
-        onClose={() => { playlistRequests.current.cancel(); setDrawer(null); }}>
-        {showPls ? (
-          fullscreenPlaylist && lyricsMode ? (
+      {props.open && <>
+        <MusicDrawer open={showPls} side="left" title="我的歌单" returnFocus={returnFocus.current} restoreFocus={drawer === null}
+          onClose={() => { playlistRequests.current.cancel(); setShowPls(false); }} onExited={() => setFullscreenPlaylist(null)}>
+          {fullscreenPlaylist && lyricsMode ? (
             <OnlinePlaylistPage playlist={fullscreenPlaylist} active={props.open} onBack={() => setFullscreenPlaylist(null)} showToast={props.showToast} />
           ) : (
             <PlatformPlaylists key={playlistSource} initialSource={playlistSource} onOpen={openPl} onOpenLocal={lyricsMode ? undefined : playlist => {
               searchRequests.current.cancel(); setSearching(false); setShowResults(false); setSelectedArtist(null); setSelectedPlaylist(null);
               setSource("local"); setPlaylistSource("local"); setSelectedLocalPlaylist(playlist); setDrawer(null);
             }} showToast={props.showToast} />
-          )
-        ) : (
-          <MusicQueue open={showList} onClose={() => setShowList(false)} source={queueSource ?? source} embedded />
-        )}
-      </MusicDrawer>}
+          )}
+        </MusicDrawer>
+        <MusicDrawer open={showList} side="right" title="播放队列" returnFocus={returnFocus.current} restoreFocus={drawer === null}
+          onClose={() => setShowList(false)}>
+          <MusicQueue open onClose={() => setShowList(false)} source={queueSource ?? source} embedded />
+        </MusicDrawer>
+      </>}
     </div><PlaylistContextMenu /></>,
     document.body,
   );

@@ -13,8 +13,8 @@ try {
     await context.addInitScript(installAgentFixture, {dark});
     const page = await context.newPage(); page.on('pageerror', error => report.errors.push(error.message));
     const capture = async path => {
-      await page.locator('.agent-panel').evaluate(async el => {
-        await Promise.all(el.getAnimations({subtree:true}).filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));
+      await page.locator('.agent-panel:visible').evaluateAll(async panels => {
+        await Promise.all(panels.flatMap(el => el.getAnimations({subtree:true})).filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));
       });
       await page.screenshot({path});
     };
@@ -27,6 +27,8 @@ try {
     await page.getByRole('navigation', { name: '主入口' }).getByRole('button', { name: 'Agent', exact: true }).click();
     await page.waitForFunction(() => window.__web.some(e=>e.command==='agent_web_show'));
     assert.equal(await page.evaluate(()=>window.__requests.length),0);
+    await page.getByRole('button',{name:'自定义版 · API',exact:true}).click();
+    await page.getByLabel('会话工具',{exact:true}).click();
     await page.getByRole('button',{name:'本地助手',exact:true}).click();
     await page.locator('.agent-welcome').waitFor();
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-welcome.png');
@@ -65,7 +67,7 @@ try {
       assert.equal(await effortSlider.inputValue(),position);
       assert.equal(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1')),saved);
       assert.equal(await page.locator('.agent-model-popover').getAttribute('data-max'),'false');
-      assert.equal(await page.locator('.agent-power-stars>i').first().evaluate(el=>el.getAnimations()[0]?.playbackRate),level==='low'?1.8:2.4);
+      await page.waitForFunction(expected => document.querySelector('.agent-power-stars>i')?.getAnimations()[0]?.playbackRate === expected, level==='low'?1.8:2.4);
       assert.equal(await page.locator('.agent-power-stars>i').count(),15);
       await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-'+level+'-lit.png');
       assert.equal(await page.locator('.agent-power-fill').evaluate(el=>getComputedStyle(el).backgroundColor),level==='low'?'rgb(66, 159, 255)':'rgb(82, 126, 255)');
@@ -236,7 +238,7 @@ try {
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-workspace-permissions.png');
     await page.getByRole('button',{name:/^请求批准/}).click();
     await page.getByRole('button',{name:'工作区权限：请求批准'}).waitFor();
-    await page.locator('input[type=file]').setInputFiles([{name:'song.flac',mimeType:'audio/flac',buffer:Buffer.from('synthetic')},{name:'notes.md',mimeType:'text/markdown',buffer:Buffer.from('Synthetic project notes.')}]);
+    await page.locator('.agent-panel input[type=file][multiple]').setInputFiles([{name:'song.flac',mimeType:'audio/flac',buffer:Buffer.from('synthetic')},{name:'notes.md',mimeType:'text/markdown',buffer:Buffer.from('Synthetic project notes.')}]);
     await page.getByRole('textbox').fill('请按附件制作三份文件');
     await page.getByRole('button',{name:'发送',exact:true}).click();
     await page.getByText('任务完成，三份文件已生成。',{exact:true}).waitFor({timeout:60000});
@@ -346,14 +348,18 @@ try {
     await page.getByText('任务完成，三份文件已生成。',{exact:true}).waitFor();
     assert.equal(await page.locator('.agent-artifact').count(),9);
     await page.locator('.agent-artifact').filter({hasText:'测试歌曲.mp3'}).getByRole('button',{name:'另存为'}).click();
-    await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'设置',exact:true}).click();
+    const credentials = async () => {
+      await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'用量中心',exact:true}).click();
+      await page.getByRole('button',{name:'凭据管理',exact:true}).click();
+    };
+    await credentials();
     const providerSettings=page.locator('.agent-provider-form');
-    for(const [provider,label,model] of [['kimi','Kimi','Kimi K3.1 Pro'],['glm','智谱 GLM','GLM-5.3-Flash'],['qwen','千问','Qwen3.8-Flash']]) {
+    for(const [provider,label,model] of [['kimi','月之暗面Kimi','Kimi K3.1 Pro'],['glm','智谱GLM','GLM-5.3-Flash'],['qwen','千问Qwen','Qwen3.8-Flash']]) {
       await page.getByRole('group',{name:'配置 API 服务商'}).getByRole('button',{name:label,exact:true}).click();
       await providerSettings.getByLabel(label+' API Key',{exact:true}).fill('synthetic-browser-key');
       if(provider==='qwen') {
         assert.equal(await providerSettings.getByLabel('密钥地域').inputValue(),'qianwen');
-        await providerSettings.evaluate(el=>el.closest('.card').scrollIntoView({block:'start'}));
+        await providerSettings.scrollIntoViewIfNeeded();
         await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-qianwen-settings.png'});
         await providerSettings.getByLabel('密钥地域').selectOption('sg');
         await providerSettings.getByLabel('千问工作空间 ID').fill('ws-fixture');
@@ -362,7 +368,7 @@ try {
       await providerSettings.getByText('已加密保存到本机',{exact:true}).waitFor();
       assert.equal(await providerSettings.getByLabel(label+' API Key',{exact:true}).inputValue(),'');
       assert.equal(await providerSettings.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
-      await providerSettings.evaluate(el=>el.closest('.card').scrollIntoView({block:'start'}));
+      await providerSettings.scrollIntoViewIfNeeded();
       await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-'+provider+'-settings.png'});
       await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'Agent',exact:true}).click();
       await page.locator('.agent-panel-head').getByRole('button',{name:'Chat',exact:true}).click();
@@ -394,7 +400,7 @@ try {
       await page.waitForFunction(p=>window.__requests.at(-1)?.options?.provider===p,provider);
       assert.equal(await page.evaluate(()=>window.__requests.at(-1).options.effort),'low');
       await page.waitForFunction(()=>!document.querySelector('button[aria-label="停止生成"]'));
-      await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'设置',exact:true}).click();
+      await credentials();
     }
     report.scenarios.push({width,height,dark,workOverflow,saved,restored:true,webAndLocalApiCalls:0,customChatApiCalls:1,channelSwitch:true,providers:['kimi','glm','qwen']});
     await context.close();

@@ -1,13 +1,16 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Icon } from "../../lib/icons";
 import { quotaError, quotaPeriod, quotaUsedPercent, usageDateTime, usageNumber, usageProviders } from "../../lib/usageCenter";
-import type { AlertRule, CenterData, HistoryReport, MonetaryBalance, ProviderId, ProviderOverview, QuotaWindow } from "../../lib/quotaTypes";
+import type { AlertProviderId, AlertRule, CenterData, HistoryReport, MonetaryBalance, ProviderId, ProviderOverview, QuotaWindow } from "../../lib/quotaTypes";
 
 export type QuotaAction = (command: string, args: Record<string, unknown>) => Promise<void>;
 const sources = { official_api: "服务商接口", cli: "本机 CLI", cli_auth: "本机登录", local_cache: "本机缓存" };
 const metricNames: Record<string, string> = {
-  "balance.available": "可用余额", "quota.weekly.remaining_percent": "每周剩余额度 (%)", "quota.credits.remaining_percent": "剩余额度 (%)",
+  "balance.available.CNY": "中国区可用余额（CNY）",
+  "balance.available.USD": "国际区可用余额（USD）",
+  "quota.weekly.remaining_percent": "每周可用额度 (%)",
+  "quota.subscription.remaining_percent": "最低可用额度 (%)",
 };
 const operators = { lt: "<", lte: "≤", gt: ">", gte: "≥" };
 
@@ -46,9 +49,10 @@ const subscriptionLinks: Partial<Record<ProviderId, { label: string; url: string
 const apiBilling = {
   codex: { label: "OpenAI API 用量", url: "https://platform.openai.com/usage" },
   grok: { label: "xAI API 控制台", url: "https://console.x.ai/" },
+  gemini: { label: "Google AI Studio 账单", url: "https://aistudio.google.com/billing" },
 };
 
-function QuotaLink({ url, children }: { url: string; children: string }) {
+export function QuotaLink({ url, children }: { url: string; children: string }) {
   const [error, setError] = useState("");
   return <div className="uc-actions">
     <button className="btn btn-soft btn-sm" onClick={() => {
@@ -138,7 +142,7 @@ export function ProviderDetail({ item, data, busy, run, onManage }: {
   const { provider, snapshot: snap } = item;
   const auto = data.monitors[provider] ?? false;
   const next = data.nextRefresh[provider];
-  const liveSubscription = provider === "codex" || provider === "grok" || (provider === "glm" && item.codingConfigured);
+  const networkBackoff = data.networkBackoff?.includes(provider);
   return <section className="uc-panel uc-provider-detail">
     <div className="uc-row uc-provider-heading">
       <div><h2>{usageProviders[provider]} 额度详情</h2>
@@ -153,9 +157,8 @@ export function ProviderDetail({ item, data, busy, run, onManage }: {
     </div>
     <div className="uc-monitor">
       <label><input type="checkbox" checked={auto} disabled={busy} onChange={e => void run("quota_monitor", { provider, enabled: e.target.checked }).catch(() => {})} />自动监测</label>
-      <span className="uc-muted">{next === null && (auto || liveSubscription) ? "自动刷新已暂停，可手动重试" :
-        !auto ? liveSubscription ? "查看订阅详情时自动更新" : "仅手动刷新" :
-        next ? `下次检查 ${usageDateTime(next)}` : "等待后台检查"}</span>
+      <span className="uc-muted">{!auto ? "仅手动刷新" : next === null ? "自动刷新已暂停，可手动重试" :
+        next ? `${networkBackoff ? "网络连接异常，已延长重试间隔 · " : ""}下次检查 ${usageDateTime(next)}` : "等待后台检查"}</span>
     </div>
     {snap.debugNote && !snap.error && <p className="uc-muted">{snap.debugNote}</p>}
     {snap.error && <p className="uc-message" role="status">{snap.error.message}</p>}
@@ -199,17 +202,58 @@ export function QuotaHistory({ report }: { report: HistoryReport }) {
   </section>;
 }
 
-export function RuleEditor({ rule, busy, run }: { rule: AlertRule; busy: boolean; run: QuotaAction }) {
+type RuleControls = { busy: boolean; run: QuotaAction };
+
+export function ProviderRuleCard({ provider, rules, busy, run }: RuleControls & {
+  provider: AlertProviderId; rules: AlertRule[];
+}) {
+  const balances = rules.filter(rule => rule.metric.startsWith("balance.available."));
+  const subscriptions = rules.filter(rule => rule.metric.startsWith("quota."));
+  const subscriptionLink = provider === "gemini" || provider === "custom" ? undefined : subscriptionLinks[provider];
+  const [selected, setSelected] = useState<"api" | "subscription">(
+    subscriptions.length && !balances.length ? "subscription" : "api",
+  );
+  const id = useId();
+  const options: { type: "api" | "subscription"; name: string; metric: string; rules: AlertRule[] }[] = [
+    { type: "api", name: "API", metric: "可用余额", rules: balances },
+  ];
+  if (subscriptions.length || subscriptionLink) {
+    options.push({ type: "subscription", name: "订阅", metric: "可用额度", rules: subscriptions });
+  }
+  const billing = provider === "codex" || provider === "grok" || provider === "gemini" ? apiBilling[provider] : undefined;
+  return <section className="uc-panel uc-rule-card" aria-labelledby={`${id}-name`}>
+    <div className="uc-row">
+      <h3 id={`${id}-name`}>{usageProviders[provider]}</h3>
+      <div className="uc-pills" role="group" aria-label="阈值类型">
+        {options.map(({ type, name, metric }) => <button key={type} type="button" className="uc-pill"
+          aria-pressed={selected === type} aria-controls={`${id}-${type}`} onClick={() => setSelected(type)}>{name} · {metric}</button>)}
+      </div>
+    </div>
+    {options.map(({ type, rules }) => <div key={type} id={`${id}-${type}`} hidden={selected !== type}>
+      {rules.length ? rules.map(rule => <RuleEditor key={rule.id} rule={rule} busy={busy} run={run} />) : <div className="uc-rule-unavailable">
+        <p className="uc-muted">{provider === "custom" ? "中国区 CNY、国际区 USD。可用余额由网关控制台提供，工作台暂无法自动读取。" :
+          type === "api" ? "国际区 USD。工作台暂无法自动读取可用余额，请在服务商控制台查看。" :
+          "工作台暂无法自动读取订阅可用额度，请在服务商控制台查看。"}</p>
+        {type === "api" && billing && <QuotaLink url={billing.url}>{billing.label}</QuotaLink>}
+        {type === "subscription" && subscriptionLink && <QuotaLink url={subscriptionLink.url}>{subscriptionLink.label}</QuotaLink>}
+      </div>}
+    </div>)}
+  </section>;
+}
+
+function RuleEditor({ rule, busy, run }: RuleControls & { rule: AlertRule }) {
   const [threshold, setThreshold] = useState(String(rule.threshold));
   const [enabled, setEnabled] = useState(rule.enabled);
   const changed = Number(threshold) !== rule.threshold || enabled !== rule.enabled;
+  const metric = metricNames[rule.metric] ?? rule.metric;
+  const name = `${usageProviders[rule.provider]} ${metric}`;
   return <form className="uc-rule" onSubmit={e => {
     e.preventDefault();
     void run("quota_rule", { id: rule.id, threshold: Number(threshold), enabled }).catch(() => {});
   }}>
-    <div><strong>{usageProviders[rule.provider]}</strong><small>{metricNames[rule.metric] ?? rule.metric} {operators[rule.operator]} 阈值 · 间隔 {rule.cooldownMinutes} 分钟</small></div>
-    <label className="uc-toggle"><input type="checkbox" aria-label={`${usageProviders[rule.provider]} 启用提醒`} checked={enabled} onChange={e => setEnabled(e.target.checked)} />启用</label>
-    <label><span className="visually-hidden">阈值</span><input type="number" aria-label={`${usageProviders[rule.provider]} 提醒阈值`} min={0} step="any"
+    <div><strong>{metric}</strong><small>{operators[rule.operator]} 阈值 · 间隔 {rule.cooldownMinutes} 分钟</small></div>
+    <label className="uc-toggle"><input type="checkbox" aria-label={`${name} 启用提醒`} checked={enabled} onChange={e => setEnabled(e.target.checked)} />启用</label>
+    <label><span className="visually-hidden">阈值</span><input type="number" aria-label={`${name} 提醒阈值`} min={0} step="any"
       max={rule.metric.includes("percent") ? 100 : undefined} required value={threshold} onChange={e => setThreshold(e.target.value)} /></label>
     <button className="btn btn-soft btn-sm" disabled={busy || !changed || !threshold.trim()}>保存</button>
   </form>;

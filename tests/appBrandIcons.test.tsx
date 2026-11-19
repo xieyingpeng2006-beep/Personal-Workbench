@@ -8,11 +8,11 @@ import { readAppIcon, validAppIcon } from "../src/lib/appIconUpload";
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const data = "data:image/png;base64,aGVsbG8=";
 
-it("uses the bundled official NetEase mark for the existing sidebar application", () => {
+it("uses a generic bundled music icon for the existing NetEase sidebar application", () => {
   const netease = DEFAULT_APPS.find(app => app.name === "网易云音乐")!;
   expect(netease.target).toBe("https://music.163.com");
   const view = render(<AppBrandIcon app={netease} />);
-  expect(view.container.querySelector("img")?.getAttribute("src")).toBe("/brands/neteasecloudmusic.svg");
+  expect(view.container.querySelector("img")?.getAttribute("src")).toBe("/brands/music.svg");
   expect(view.container.querySelector("img")?.getAttribute("data-icon")).toBe("netease");
 });
 
@@ -20,7 +20,7 @@ it("prefers uploaded artwork, recovers to the brand after removal, and falls bac
   const view = render(<AppBrandIcon app={{ ...DEFAULT_APPS[0], iconData: data }} />);
   expect(view.container.querySelector("img")?.src).toBe(data);
   view.rerender(<AppBrandIcon app={DEFAULT_APPS[0]} />);
-  expect(view.container.querySelector("img")?.getAttribute("src")).toBe("/brands/iqiyi.ico");
+  expect(view.container.querySelector("img")?.getAttribute("src")).toBe("/brands/video.svg");
   fireEvent.error(view.container.querySelector("img")!);
   expect(view.container.querySelector("svg")?.getAttribute("data-icon")).toBe("film");
 });

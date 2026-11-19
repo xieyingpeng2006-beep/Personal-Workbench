@@ -41,6 +41,8 @@
 .mp-mask:has(> .custom-background-player) .mp-lyric .mp-line { opacity: .65; }
 .mp-mask:has(> .custom-background-player) .mp-lyric .mp-line.near { opacity: .85; }
 .mp-mask:has(> .custom-background-player) .mp-lyric .mp-line.on { color: #ffdda8; opacity: 1; }
+[data-theme="light"] .mp-mask:not(.mp-pure):has(> .custom-background-player) .mp-lyric .mp-line.distant { opacity: .54; }
+[data-theme="light"] .mp-mask:not(.mp-pure):has(> .custom-background-player) .mp-lyric .mp-line.near { opacity: .76; }
 .mp-mask:has(> .custom-background-player) > .mp-top { border-radius: 16px; background: var(--card); }
 .mp-mask.mp-pure:has(> .custom-background-player) > .mp-top { background: transparent; }
 .background-help { padding: 0 20px; line-height: 1.7; }

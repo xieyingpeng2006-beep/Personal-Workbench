@@ -133,6 +133,8 @@
 .uc-provider-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .uc-provider-card { display: grid; gap: 6px; align-content: start; text-align: left; color: var(--uc-text); }
 .uc-provider-value { font-size: clamp(17px, 2vw, 25px); }
+.uc-api-endpoint { overflow-wrap: anywhere; }
+.uc-provider-detail > .uc-api-ledger-note { margin-block: 8px 10px; }
 .uc-provider-card:hover,.uc-provider-card[aria-pressed="true"] { background: var(--uc-selected); border-color: var(--uc-accent); }
 .uc-badge { background: var(--uc-inset); color: var(--uc-muted); border-radius: 8px; padding: 3px 7px; font-size: .8rem; }
 .uc-provider-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -167,6 +169,11 @@
 .uc-rule { display: grid; grid-template-columns: minmax(0,1fr) auto 108px auto; align-items: center; gap: 8px 12px; border-bottom: 1px solid var(--uc-border); padding: 10px 0; }
 .uc-rule:last-child { border-bottom: 0; padding-bottom: 0; }
 .uc-rule .uc-toggle { align-self: center; }
+.uc-rule-settings { display: grid; gap: 8px; min-width: 0; }
+.uc-rule-settings > .uc-section-head { margin: 0 0 2px; }
+.uc-rule-settings h2,.uc-rule-card h3 { margin: 0; font-size: 1rem; }
+.uc-rule-card .uc-pills .uc-pill { border: 1px solid var(--uc-border); }
+.uc-rule-card .uc-rule-unavailable { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 10px; }
 .uc-events { list-style: none; margin: 0; padding: 0; }
 .uc-events li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; border-bottom: 1px solid var(--uc-border); padding: 8px 0; }
 .uc-events time { color: var(--uc-muted); }
@@ -269,8 +276,8 @@
   .uc-credential-grid { grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); align-items: start; }
   .uc-credential-grid .uc-extra-credentials { grid-template-columns: minmax(0,1fr); }
 }
-@container (min-width: 1480px) {
-  .uc-provider-grid { grid-template-columns: repeat(6,minmax(0,1fr)); }
+@container (min-width: 980px) {
+  .uc-provider-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
 }
 
 /* Native dialog keeps keyboard focus inside and the page behind it stable. */

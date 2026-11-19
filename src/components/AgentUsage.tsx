@@ -3,9 +3,10 @@ import { getUsageDashboard } from "../lib/db";
 import type { UsageDashboard } from "../lib/agentUsage";
 import { useToday } from "../hooks/useToday";
 import { listen } from "@tauri-apps/api/event";
+import { Icon } from "../lib/icons";
 
 const format = (n: number) => n.toLocaleString("zh-CN");
-export function AgentUsage({ revision, defaultOpen = false }: { revision: number; defaultOpen?: boolean }) {
+export function AgentUsage({ revision, defaultOpen = false, onClose }: { revision: number; defaultOpen?: boolean; onClose?: () => void }) {
   const [data, setData] = useState<UsageDashboard | null>(null);
   const [error, setError] = useState("");
   const [range, setRange] = useState<7 | 30>(7);
@@ -31,9 +32,12 @@ export function AgentUsage({ revision, defaultOpen = false }: { revision: number
   const days = data?.days.slice(-range) ?? [];
   const max = Math.max(1, ...days.map(d => d.token_in + d.token_out));
   return <section className="agent-usage-panel" aria-label="Token 用量">
-    <button className="agent-usage-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+    <header className="agent-usage-heading">
+    <button className="agent-usage-toggle" aria-expanded={open} onClick={onClose ?? (() => setOpen(v => !v))}>
       <span>Token 用量</span><span>{data ? `${format(data.total.token_in + data.total.token_out)} 累计` : "读取中…"} <span aria-hidden="true">{open ? "▴" : "▾"}</span></span>
     </button>
+    {onClose && <button type="button" className="icon-btn agent-tool-close" aria-label="关闭 Token 用量" title="关闭 Token 用量" onClick={onClose}><Icon name="close" size={16}/></button>}
+    </header>
     {error && <div className="agent-usage-error" role="status">{error} <button className="btn btn-sm btn-ghost" onClick={() => setRetry(v => v + 1)}>重试</button></div>}
     {open && <div className="agent-usage-detail">
       <div className="agent-usage-totals">{([['近 7 天', data?.week], ['近 30 天', data?.month], ['累计消耗', data?.total]] as const).map(([label, value]) =>

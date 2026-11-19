@@ -11,6 +11,27 @@ vi.mock("../src/components/LockScreen", () => ({ LockSettings: () => null }));
 const state: AppState = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
 afterEach(cleanup);
 
+it.each(["2031-07-14", ""])("preserves an existing todo deadline (%s) when only its title changes", async deadline => {
+  const todo = { id: "task", 标题: "旧标题", 备注: "", 优先级: "P2" as const, 截止日期: deadline, 状态: "待办" as const, parent_id: "", focus: false };
+  const save = vi.fn().mockResolvedValue(undefined);
+  render(<Modal type="todo" id="task" state={{ ...state, todo: [todo] }} onSave={save} onClose={vi.fn()} />);
+  fireEvent.change(screen.getByDisplayValue("旧标题"), { target: { value: "新标题" } });
+  fireEvent.click(screen.getByText("保存"));
+  await waitFor(() => expect(save).toHaveBeenCalledWith("todo", "task", expect.objectContaining({ 标题: "新标题", 截止日期: deadline })));
+});
+
+it("shows custom accounts and retains a historical transaction's account and category", async () => {
+  const txn = { id: "row", 类型: "支出" as const, 账户: "已删除账户", 分类: "手工分类", 金额: 2, 日期: "2025-12-03", 备注: "" };
+  const accounts = [{ id: "new", name: "饭卡", type: "现金", balance: 10, archived: false }];
+  const save = vi.fn();
+  render(<Modal type="txn" id="row" state={{ ...state, accounts, txn: [txn] }} onSave={save} onClose={vi.fn()} />);
+  expect(screen.getByLabelText("分类")).toHaveProperty("value", txn.分类);
+  expect(screen.getByLabelText("账户")).toHaveProperty("value", txn.账户);
+  fireEvent.change(screen.getByLabelText("账户"), { target: { value: "饭卡" } });
+  fireEvent.click(screen.getByText("保存"));
+  await waitFor(() => expect(save).toHaveBeenCalledWith("txn", "row", expect.objectContaining({ 分类: txn.分类, 账户: "饭卡" })));
+});
+
 it("keeps the modal and entered values when saving fails", async () => {
   const close = vi.fn();
   const save = vi.fn().mockRejectedValue(new Error("disk full"));

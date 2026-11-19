@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from "react";
-import { AppState, Txn, TxnKind, TxnInput, AccountInput, todayStr, monthStr, money, EXP_CATS, INC_CATS, ACCOUNTS } from "../../lib/types";
+import { AppState, Txn, TxnKind, TxnInput, AccountInput, todayStr, monthStr, money, EXP_CATS, INC_CATS } from "../../lib/types";
+import { budgetUsage, transactionAccounts } from "../../lib/finance";
 import { Icon } from "../../lib/icons";
 import { Tag, Empty, Donut } from "../ui";
 
@@ -25,8 +26,8 @@ export function FinanceView(props: {
 }) {
   const { state, qType, setQType, txnCat, setTxnCat, createRecord, removeRecord, createAccount, updateAccount, removeAccount } = props;
   const [amt, setAmt] = useState("");
-  const [cat, setCat] = useState("吃饭");
-  const [acct, setAcct] = useState("现金");
+  const [chosenCategory, setCat] = useState("");
+  const [chosenAccount, setAcct] = useState("");
   const [date, setDate] = useState(todayStr());
   const [note, setNote] = useState("");
   const [showAddAcc, setShowAddAcc] = useState(false);
@@ -34,20 +35,23 @@ export function FinanceView(props: {
   const [newAccType, setNewAccType] = useState("现金");
   const [newAccBal, setNewAccBal] = useState("");
   const cats = qType === "收入" ? INC_CATS : EXP_CATS;
-  const accountNames = state.accounts.length ? state.accounts.map((a) => a.name) : ACCOUNTS;
+  const accountNames = transactionAccounts(state.accounts);
+  const cat = cats.includes(chosenCategory) ? chosenCategory : cats[0];
+  const acct = accountNames.includes(chosenAccount) ? chosenAccount : accountNames[0] ?? "";
 
   const month = monthStr();
   const { mTxns, inc, exp, catMap, catKeys } = useMemo(() => {
     const mTxns = state.txn.filter((x) => (x.日期 || "").slice(0, 7) === month);
     const inc = mTxns.filter((x) => x.类型 === "收入").reduce((s, x) => s + (+x.金额 || 0), 0);
     const exp = mTxns.filter((x) => x.类型 === "支出").reduce((s, x) => s + (+x.金额 || 0), 0);
-    const catMap: Record<string, number> = {};
+    const catMap: Record<string, number> = Object.create(null);
     mTxns.forEach((x) => { if (x.类型 === "支出") catMap[x.分类] = (catMap[x.分类] || 0) + (+x.金额 || 0); });
     const catKeys = Object.keys(catMap).sort((a, b) => catMap[b] - catMap[a]);
     return { mTxns, inc, exp, catMap, catKeys };
   }, [state.txn, month]);
   const budget = +state.settings.budget || 0;
-  const pct = budget > 0 ? Math.min(100, Math.round((exp / budget) * 100)) : 0;
+  const usage = budgetUsage(exp, budget);
+  const pct = usage.percent;
 
   const list = useMemo(() => {
     let list = mTxns.slice();
@@ -60,7 +64,8 @@ export function FinanceView(props: {
   const submit = async () => {
     if (saving) return;
     const v = parseFloat(amt);
-    if (!v || v <= 0) { alert("请输入金额"); return; }
+    if (!Number.isFinite(v) || v <= 0) { alert("请输入金额"); return; }
+    if (!acct || !date) { alert("请选择账户和日期"); return; }
     setSaving(true);
     try {
       await createRecord("txn", { 类型: qType, 金额: v, 分类: cat, 账户: acct, 日期: date, 备注: note.trim() });
@@ -103,7 +108,13 @@ export function FinanceView(props: {
               <div className="type">{a.type}</div>
               <div className="bal" style={{ color: a.balance < 0 ? "var(--expense)" : "var(--income)" }}>{money(a.balance)}</div>
               <div style={{ display: "flex", gap: 4, marginTop: 8 }}>
-                <button className="btn btn-sm btn-soft" onClick={() => { const v = prompt("调整「" + a.name + "」余额：", String(a.balance)); if (v !== null) updateAccount(a.id, { balance: parseFloat(v) || 0 }); }}>改余额</button>
+                <button className="btn btn-sm btn-soft" onClick={() => {
+                  const value = prompt("调整「" + a.name + "」余额：", String(a.balance));
+                  if (value === null) return;
+                  const balance = Number(value);
+                  if (!value.trim() || !Number.isFinite(balance)) { alert("请输入有效余额"); return; }
+                  updateAccount(a.id, { balance });
+                }}>改余额</button>
                 <button className="icon-btn danger" onClick={() => { if (confirm("删除账户「" + a.name + "」？")) removeAccount(a.id); }}><Icon name="trash" size={16} /></button>
               </div>
             </div>
@@ -119,7 +130,9 @@ export function FinanceView(props: {
             <button className="btn btn-primary" onClick={async () => {
               const name = newAccName.trim();
               if (!name) { alert("请输入账户名"); return; }
-              try { await createAccount({ name, type: newAccType, balance: parseFloat(newAccBal) || 0, archived: false });
+              const balance = Number(newAccBal);
+              if (!Number.isFinite(balance)) { alert("请输入有效余额"); return; }
+              try { await createAccount({ name, type: newAccType, balance, archived: false });
               setNewAccName(""); setNewAccBal(""); setShowAddAcc(false);
               } catch { /* Keep inputs on failure. */ }
             }}>添加</button>
@@ -144,8 +157,8 @@ export function FinanceView(props: {
         <div className="card">
           <div className="card-h"><h2><Icon name="wallet" size={20} />月度预算</h2></div>
           <div className={"stat-value" + (pct >= 80 ? " expense" : "")} style={{ fontSize: 26 }}>{money(exp)} <span style={{ fontSize: 13, color: "var(--text-2)" }}>/ {money(budget)}</span></div>
-          <div style={{ fontSize: 13, color: "var(--text-2)", marginTop: 6 }}>已使用 {pct}%{pct >= 100 ? " · 已超支" : pct >= 80 ? " · 接近上限" : ""}</div>
-          <div className="budget-bar"><i className={pct >= 100 ? "over" : ""} style={{ width: pct + "%" }} /></div>
+          <div style={{ fontSize: 13, color: "var(--text-2)", marginTop: 6 }}>已使用 {pct}%{usage.label && ` · ${usage.label}`}</div>
+          <div className="budget-bar"><i className={usage.label === "已超支" ? "over" : ""} style={{ width: usage.width + "%" }} /></div>
         </div>
       </div>
 

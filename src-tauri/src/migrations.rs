@@ -332,6 +332,13 @@ const MIGRATION_V20: &str = r#"
 CREATE INDEX IF NOT EXISTS idx_llm_usage_time_id ON llm_usage(created_at DESC, id DESC);
 "#;
 
+const MIGRATION_V21: &str = r#"
+ALTER TABLE memory ADD COLUMN scope TEXT NOT NULL DEFAULT 'legacy' CHECK(scope IN ('chat','work','legacy'));
+ALTER TABLE memory ADD COLUMN source_session_id TEXT;
+CREATE INDEX idx_memory_scope_time ON memory(scope, created_at DESC);
+CREATE INDEX idx_memory_session_time ON memory(scope, source_session_id, created_at DESC) WHERE source_session_id IS NOT NULL;
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -448,6 +455,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             sql: MIGRATION_V20,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 21,
+            description: "isolate_agent_chat_work_memory",
+            sql: MIGRATION_V21,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ]
 }
 
@@ -483,6 +496,22 @@ mod tests {
             let indexes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='idx_llm_usage_time_id'")
                 .fetch_one(&pool).await.unwrap();
             assert_eq!(indexes, 1);
+        });
+    }
+
+    #[test]
+    fn agent_memory_migration_keeps_unattributed_rows_as_legacy() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            sqlx::query("INSERT INTO memory (id,content,created_at) VALUES ('old','保留原文',1)")
+                .execute(&pool).await.unwrap();
+            sqlx::raw_sql(MIGRATION_V21).execute(&pool).await.unwrap();
+            let old: (String, String, Option<String>) = sqlx::query_as(
+                "SELECT content,scope,source_session_id FROM memory WHERE id='old'",
+            ).fetch_one(&pool).await.unwrap();
+            assert_eq!(old, ("保留原文".into(), "legacy".into(), None));
+            assert!(sqlx::query("INSERT INTO memory (id,content,created_at,scope) VALUES ('bad','内容',2,'shared')")
+                .execute(&pool).await.is_err());
         });
     }
 

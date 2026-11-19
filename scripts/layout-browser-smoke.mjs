@@ -10,8 +10,10 @@ const browser = await chromium.launch({ channel:"msedge", headless:true });
 const context = await browser.newContext({ viewport:{ width:1280, height:840 }, reducedMotion:"reduce" });
 await context.addInitScript(() => {
   localStorage.setItem("wb_agent_open", "0");
+  window.isTauri = true;
   let sequence = 0;
   window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
     transformCallback: () => ++sequence,
     unregisterCallback: () => {},
     invoke: async (command, args = {}) => {
@@ -20,6 +22,10 @@ await context.addInitScript(() => {
       if (command === "plugin:sql|execute") return { rowsAffected:1, lastInsertId:1 };
       if (command === "plugin:event|listen") return ++sequence;
       if (command === "system_player_connect") return [];
+      if (command === "backgrounds_read") {
+        const image = { entry: { path: 'fixture.svg', kind: 'image', width: 1280, height: 840 }, url: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="840"><rect width="100%" height="100%" fill="#34678b"/></svg>'), error: null };
+        return { app: image, player: image };
+      }
       if (command === "library_list") return { roots:[], tracks:[{id:"theme-fixture",canonical_path:"C:\\测试音乐.wav",title:"主题检查曲目",artists:["示例歌手"],album:"示例专辑",duration_ms:30000,availability:"available",lyric_path:null}] };
       if (command === "lyric_state") return { binding:null, cache:null, generation:0 };
       if (command === "lyric_cache_put") return true;
@@ -35,6 +41,21 @@ const page = await context.newPage(), errors = [];
 page.on("pageerror", error => errors.push(error.message));
 const output = process.env.WB_LAYOUT_OUTPUT_DIR;
 if (output) await mkdir(output, { recursive:true });
+const readStageGeometry = () => page.locator(".music-stage").evaluate(stage => {
+  const record = stage.querySelector(".mp-record"), lyrics = stage.querySelector(".mp-lyric");
+  return [stage, record, lyrics].map(node => node.getBoundingClientRect().toJSON());
+});
+const assertDrawerOverlay = async (side, before) => {
+  assert.deepEqual(await readStageGeometry(), before, `The ${side} drawer moved or resized the stage`);
+  const drawer = page.locator(`.music-drawer-${side}`);
+  assert(await drawer.evaluate(node => {
+    const panel = node.getBoundingClientRect();
+    const stage = node.parentElement.querySelector(".music-stage").getBoundingClientRect();
+    const left = Math.max(stage.left, panel.left), right = Math.min(stage.right, panel.right);
+    const top = Math.max(stage.top, panel.top), bottom = Math.min(stage.bottom, panel.bottom);
+    return right > left && bottom > top && node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+  }), `The ${side} drawer should be above the stage`);
+};
 const assertGlass = async selector => {
   await page.locator(`${selector}[data-liquid-glass="ready"]`).waitFor();
   const surface = await page.locator(selector).evaluate(node => {
@@ -45,7 +66,10 @@ const assertGlass = async selector => {
   assert(surface.image.includes("247, 255, 224"),JSON.stringify(surface));
   assert(surface.filter.includes("blur(3px)")&&surface.filter.includes("saturate(1)")&&surface.filter.includes("url("),JSON.stringify(surface));
   assert(surface.shadow.includes("inset")&&surface.shadow.includes("48px"),JSON.stringify(surface));
-  if(light&&selector!=='.player-dock')console.log('Light player capsule foreground:',await assertGlassForeground(page,`${selector} .mp-time,${selector} .mp-ctrl button,${selector} .mp-bar-playlists`));
+  if(light&&selector!=='.player-dock'){
+    const check = await page.locator('.mp-mask>.custom-background-player').isVisible() ? assertGlassForeground : assertReadableGlass;
+    console.log('Light player capsule foreground:',await check(page,`${selector} .mp-time,${selector} .mp-ctrl button,${selector} .mp-bar-playlists`));
+  }
 };
 try {
   await page.goto(process.env.WB_LAYOUT_URL || "http://localhost:1420");
@@ -70,6 +94,7 @@ try {
   for(const theme of ["light","dark"]){
     await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
     await page.mouse.move(0,0);await page.waitForTimeout(220);
+    await page.locator('.auxiliary-rail[data-liquid-glass="ready"]').waitFor();
     const appearance=await page.locator('.auxiliary-rail').evaluate(node=>{const s=getComputedStyle(node),b=getComputedStyle(node.querySelector('[aria-label="收起辅助轨"]'));return {background:s.backgroundImage,filter:s.backdropFilter,color:s.color,arrowBackground:b.backgroundColor,arrowColor:b.color};});
     if(theme==="light"){
       assert(appearance.background.includes('247, 255, 224'),JSON.stringify(appearance));
@@ -95,8 +120,8 @@ try {
   await page.getByTitle("Agent 抽屉",{exact:true}).click();
   await page.mouse.move(0,0);await page.waitForTimeout(220);
   const history=page.locator(".agent-drawer").getByRole("button",{name:/^历史/});
-  const historyStyle=await history.evaluate(node=>{const s=getComputedStyle(node);return {color:s.color,background:s.backgroundColor};});
-  assert.equal(historyStyle.color,"rgb(234, 243, 250)");assert.equal(historyStyle.background,"rgba(130, 188, 229, 0.15)");
+  await history.waitFor();
+  await assertReadableGlass(page,'.agent-drawer .agent-history-trigger');
   if(output)await page.screenshot({path:path.join(output,"agent-light-history.png")});
   await page.getByTitle("Agent 抽屉",{exact:true}).click();
   if(output) await page.screenshot({path:path.join(output,"browser-sidebar.png")});
@@ -113,6 +138,7 @@ try {
     window.__wbBrowserLayout={player,audio:player.audio,url};
   });
   await page.getByTitle("音乐播放器", { exact:true }).click();
+  await page.locator(".mp-tabs").getByRole("button",{name:"网易云",exact:true}).click();
   assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),"hidden");
   assert.equal(await page.locator(".music-stage").evaluate(node=>getComputedStyle(node).scrollbarWidth),"none");
   assert.equal(await page.locator(".mp-lyric").evaluate(node=>getComputedStyle(node).overflowY),"auto");
@@ -121,7 +147,7 @@ try {
   await page.evaluate(() => window.__wbBrowserLayout.player.seek(12));
   await assertGlass(".mp-mask>.mp-bar");
   const diameter=await page.locator('.mp-record').evaluate(node=>node.getBoundingClientRect().width);
-  assert(Math.abs(diameter-Math.min(300,840*.34))<=1,`Normal record shrank: ${diameter}`);
+  assert(Math.abs(diameter-Math.min(375,840*.425))<=1,`Unexpected record diameter: ${diameter}`);
   // Artwork fetch/decode and decorative motion must never reload or seek Audio.
   await page.emulateMedia({reducedMotion:"no-preference"});
   let releaseArtwork;
@@ -145,7 +171,7 @@ try {
   await page.getByTitle("播放/暂停",{exact:true}).click();
   await page.locator('.mp-tonearm-arm.engaged').waitFor();
   const landing=await page.locator('.mp-tonearm-arm').evaluate(node=>getComputedStyle(node).transform);
-  await page.waitForTimeout(1200);
+  await page.locator('.mp-tonearm-arm').evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
   const settled=await page.locator('.mp-tonearm-arm').evaluate(node=>getComputedStyle(node).transform);
   assert.notEqual(landing,settled);assert.equal(settled,"matrix(1, 0, 0, 1, 0, 0)");
   assert.equal(await page.locator('.mp-disc').evaluate(node=>getComputedStyle(node).animationPlayState),"running");
@@ -161,7 +187,9 @@ try {
     await page.setViewportSize({width,height});
     for (const theme of ["light","dark"]) {
       await page.evaluate(value => { document.documentElement.dataset.theme=value; },theme);
-      if (!await page.locator(".music-drawer").count()) await page.getByTitle("列表", { exact:true }).click();
+      const stageGeometry = await readStageGeometry();
+      await page.getByTitle("列表", { exact:true }).click();
+      await assertDrawerOverlay("right", stageGeometry);
       const geometry = await page.evaluate(() => {
         const drawer=document.querySelector(".music-drawer"), bar=document.querySelector(".mp-bar"), rail=document.querySelector(".primary-rail");
         const d=drawer.getBoundingClientRect(), b=bar.getBoundingClientRect();
@@ -176,6 +204,7 @@ try {
       if(output) await page.screenshot({path:path.join(output,`browser-${width}-${theme}-drawer.png`)});
       await page.getByRole("button",{name:"歌单",exact:true}).click();
       assert.equal(await page.locator(".music-drawer").count(),1); assert(await page.getByRole("dialog",{name:"我的歌单"}).isVisible());
+      await assertDrawerOverlay("left", stageGeometry);
       await page.getByLabel("关闭抽屉",{exact:true}).click();
     }
   }
@@ -185,6 +214,12 @@ try {
   await page.evaluate(()=>{const p=window.__wbBrowserLayout.player;p.queue[p.index]={...p.song,localUrl:undefined};p.resolvedSong=null;p.emit();});
   for(const theme of ["light","dark"]){
     await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+    const stageGeometry = await readStageGeometry();
+    await page.getByRole("button",{name:"歌单",exact:true}).click();
+    await assertDrawerOverlay("left", stageGeometry);
+    await page.getByTitle("列表",{exact:true}).click();
+    await assertDrawerOverlay("right", stageGeometry);
+    await page.getByLabel("关闭抽屉",{exact:true}).click();
     const palette=await page.locator(".mp-mask").evaluate(node=>({background:getComputedStyle(node).backgroundImage,text:getComputedStyle(node).color,library:getComputedStyle(node.querySelector('.mp-library')).backgroundImage,border:getComputedStyle(node.querySelector('.mp-library')).borderTopColor}));
     if(theme==="light"){assert(palette.background.includes("rgb(255, 255, 255)"),JSON.stringify(palette));assert.equal(palette.text,"rgb(32, 62, 85)");assert(palette.library.includes("255, 255, 255"),JSON.stringify(palette));}
     else assert(!palette.library.includes("255, 255, 255"),JSON.stringify(palette));
@@ -199,7 +234,7 @@ try {
   await page.evaluate(()=>window.__wbBrowserLayout.player.seek(12));
   await page.getByRole("button",{name:"全屏",exact:true}).click();
   assert(await page.locator(".mp-mask.mp-pure").count()); assert.equal(await page.locator(".mp-pure .mp-tabs").isVisible(),false);
-  const exitPosition=await page.getByRole("button",{name:"退出全屏",exact:true}).boundingBox();
+  const exitPosition=await page.getByRole("button",{name:"返回",exact:true}).boundingBox();
   assert(exitPosition && exitPosition.x<100 && exitPosition.y<100,JSON.stringify(exitPosition));
   await assertGlass(".mp-mask>.mp-bar");
   await page.evaluate(() => {
@@ -227,9 +262,15 @@ try {
         assert(exit.background.startsWith('rgba(255, 255, 255,')&&Math.abs(Number(exit.background.match(/[\d.]+/g)[3])-.045)<.005,JSON.stringify(exit));
         assert.equal(exit.color,'rgb(245, 247, 250)');assert(exit.filter.includes('blur(8px)'));
       }
-      for (const withDrawer of (width >= 960 ? [false,true] : [false])) {
-        if(withDrawer) await page.getByTitle("列表",{exact:true}).click();
-        if(withDrawer&&theme==='light'){
+      const stageGeometry = await readStageGeometry();
+      for (const side of (width >= 960 ? [null,"left","right"] : [null])) {
+        const withDrawer = side !== null;
+        if(withDrawer) {
+          if(side === "left") await page.getByRole("button",{name:"歌单",exact:true}).click();
+          else await page.getByTitle("列表",{exact:true}).click();
+          await assertDrawerOverlay(side, stageGeometry);
+        }
+        if(side==="right"&&theme==='light'){
           const white=await page.locator('.music-drawer').evaluate(node=>{const s=getComputedStyle(node),a=getComputedStyle(node.querySelector('.mp-list-artist'));return {background:s.backgroundImage,color:s.color,artist:a.color,filter:s.backdropFilter};});
           assert(white.background.includes('255, 255, 255, 0.82')&&white.background.includes('255, 255, 255, 0.62'),JSON.stringify(white));
           assert.equal(white.color,'rgb(41, 51, 62)');assert.equal(white.artist,'rgb(71, 85, 101)');assert(white.filter.includes('blur(18px)'));
@@ -241,10 +282,12 @@ try {
           const geometry = await page.evaluate(() => {
             const stage=document.querySelector(".music-stage"), copy=document.querySelector(".mp-full-copy"), box=copy.querySelector(".mp-lyric"), line=box.querySelector(".mp-line.on"), bar=document.querySelector(".mp-bar"), drawer=document.querySelector(".music-drawer");
             const s=stage.getBoundingClientRect(), c=copy.getBoundingClientRect(), b=bar.getBoundingClientRect(), l=box.getBoundingClientRect(), d=drawer?.getBoundingClientRect();
-            const range=document.createRange(); range.selectNodeContents(line);
-            const rects=[...range.getClientRects()];
+            const rects=[...line.querySelectorAll('.mp-line-text')].flatMap(text=>{
+              const range=document.createRange(); range.selectNodeContents(text); return [...range.getClientRects()];
+            });
+            const before=line.previousElementSibling?.getBoundingClientRect(),after=line.nextElementSibling?.getBoundingClientRect();
             const current=line.getBoundingClientRect();
-            return {stageBounds:[s.top,s.bottom],lyricBounds:[l.top,l.bottom],copyBounds:[c.top,c.bottom],lyricViewportInside:l.top>=s.top-1&&l.bottom<=s.bottom+1,lyricCenterError:Math.abs((current.top+current.bottom-l.top-l.bottom)/2),barWidth:b.width,barCenter:(b.left+b.right)/2,bottom:innerHeight-b.bottom,radius:getComputedStyle(bar).borderRadius,shadow:getComputedStyle(bar).boxShadow,copyWidth:c.width,copyInside:c.left>=s.left&&c.right<=s.right+1,textCentered:getComputedStyle(box).textAlign==="center",textFits:rects.every(r=>r.left>=l.left&&r.right<=l.right),wrapped:rects.length>1,lineHeight:line.getBoundingClientRect().height,textHeight:Math.max(...rects.map(r=>r.bottom))-Math.min(...rects.map(r=>r.top)),horizontalOverflow:box.scrollWidth>box.clientWidth+1,stageOverflow:stage.scrollWidth>stage.clientWidth+1,drawerClearance:d?b.top-d.bottom:null,drawerOverlap:d?s.right>d.left:null,same:window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio,position:window.__wbBrowserLayout.audio.currentTime,paused:window.__wbBrowserLayout.audio.paused};
+            return {textBounds:[Math.min(...rects.map(r=>r.top)),Math.max(...rects.map(r=>r.bottom))],adjacentBounds:[before?.bottom,after?.top],stageBounds:[s.top,s.bottom],lyricBounds:[l.top,l.bottom],copyBounds:[c.top,c.bottom],lyricViewportInside:l.top>=s.top-1&&l.bottom<=s.bottom+1,lyricCenterError:Math.abs((current.top+current.bottom-l.top-l.bottom)/2),barWidth:b.width,barCenter:(b.left+b.right)/2,bottom:innerHeight-b.bottom,radius:getComputedStyle(bar).borderRadius,shadow:getComputedStyle(bar).boxShadow,copyWidth:c.width,copyInside:c.left>=s.left&&c.right<=s.right+1,textCentered:getComputedStyle(box).textAlign==="center",textFits:rects.every(r=>r.left>=l.left&&r.right<=l.right),wrapped:rects.length>1,textUnclipped:rects.every(r=>r.top>=Math.max(l.top,before?.bottom??l.top)-1&&r.bottom<=Math.min(l.bottom,after?.top??l.bottom)+1),horizontalOverflow:box.scrollWidth>box.clientWidth+1,stageOverflow:stage.scrollWidth>stage.clientWidth+1,drawerClearance:d?b.top-d.bottom:null,drawerOverlap:d?s.right>d.left:null,same:window.__wbBrowserLayout.audio===window.__wbBrowserLayout.player.audio,position:window.__wbBrowserLayout.audio.currentTime,paused:window.__wbBrowserLayout.audio.paused};
           });
           const evidence=JSON.stringify({width,height,theme,withDrawer,position,...geometry});
           assert(geometry.barWidth<=760&&geometry.barWidth<width-31,evidence);
@@ -252,12 +295,12 @@ try {
           assert.equal(geometry.radius,"999px",evidence); assert.notEqual(geometry.shadow,"none",evidence);
           assert(geometry.copyWidth<=720&&geometry.copyInside,evidence); assert(geometry.textCentered&&geometry.textFits,evidence);
           assert(geometry.lyricCenterError<=2&&geometry.lyricViewportInside,evidence);
-          assert(geometry.wrapped&&geometry.lineHeight>=geometry.textHeight,evidence);
+          assert(geometry.wrapped&&geometry.textUnclipped,evidence);
           assert(!geometry.horizontalOverflow&&!geometry.stageOverflow,evidence);
-          if(withDrawer) assert(geometry.drawerClearance>=10&&!geometry.drawerOverlap,evidence);
+          if(withDrawer) assert(geometry.drawerClearance>=10&&geometry.drawerOverlap,evidence);
           assert(geometry.same&&geometry.position===position&&geometry.paused,evidence);
         }
-        if(output) await page.screenshot({path:path.join(output,`fullscreen-${width}-${theme}-${withDrawer?"drawer":"closed"}.png`)});
+        if(output) await page.screenshot({path:path.join(output,`fullscreen-${width}-${theme}-${side??"closed"}.png`)});
         if(withDrawer) await page.getByLabel("关闭抽屉",{exact:true}).click();
       }
     }
@@ -266,7 +309,7 @@ try {
   await page.setViewportSize({width:1600,height:900});
   if(output) await page.screenshot({path:path.join(output,"browser-fullscreen.png")});
   await page.getByRole("button",{name:"退出全屏",exact:true}).click();
-  await page.getByLabel("收起播放器",{exact:true}).click();
+  await page.getByRole("button",{name:"返回",exact:true}).click();
   assert.notEqual(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),"hidden");
   assert(await page.locator(".player-dock").isVisible());
   for(const [width,height] of [[1600,900],[960,640],[400,800]]) {

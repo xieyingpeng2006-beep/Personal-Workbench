@@ -1,29 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { loadAgentOptions } from "../../lib/agentModels";
-import { AppState, todayStr, addDays, money } from "../../lib/types";
+import { isCliAgentProvider, providerName } from "../../lib/agentProviders";
+import { AppState, todayStr } from "../../lib/types";
+import { buildReviewPrompt } from "../../lib/reviewPrompt";
 import { Icon } from "../../lib/icons";
 import { FEATURE_ICONS } from "../../lib/constants";
 import { listReports, saveReport, updateReport, deleteReport, type Report } from "../../lib/db";
 import { ConfirmAction } from "../ConfirmAction";
 import { Tag, Empty } from "../ui";
 
-function buildPrompt(state: AppState, type: "week" | "month"): string {
-  const today = todayStr();
-  const start = type === "week" ? addDays(today, -6) : today.slice(0, 8) + "01";
-  const evs = state.schedule.filter((e) => e.日期 >= start && e.日期 <= today);
-  const done = state.todo.filter((x) => x.状态 === "已完成");
-  const mt = state.txn.filter((x) => x.日期 >= start && x.日期 <= today);
-  const inc = mt.filter((x) => x.类型 === "收入").reduce((a, x) => a + (+x.金额 || 0), 0);
-  const exp = mt.filter((x) => x.类型 === "支出").reduce((a, x) => a + (+x.金额 || 0), 0);
-  const label = type === "week" ? "本周" : "本月";
-  return `请生成${label}（${start} 至 ${today}）复盘报告，包括：1. 日程情况（共 ${evs.length} 条${evs.length ? "：" + evs.map((e) => e.标题).join("、") : ""}）；2. 待办完成情况（已完成 ${done.length} 条）；3. 收支概况（收入 ${money(inc)}，支出 ${money(exp)}，预算 ${money(+state.settings.budget || 0)}）；4. 给出下一步建议。用简洁中文分点输出。`;
-}
-
 export function ReviewView(props: { state: AppState; showToast: (m: string) => void }) {
   const { state, showToast } = props;
   const [reports, setReports] = useState<Report[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [generating, setGenerating] = useState<Report["type"]>();
   const generatingRef = useRef(false);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -48,10 +40,10 @@ export function ReviewView(props: { state: AppState; showToast: (m: string) => v
   useEffect(() => {
     let current = true;
     listReports().then(rows => { if (current) setReports(rows); })
-      .catch(error => { if (current) showToast("读取报告失败：" + String(error)); })
+      .catch(error => { if (current) setLoadError("读取报告失败：" + String(error)); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, []);
+  }, [loadAttempt]);
 
   const saveCorrection = async (report: Report) => {
     if (savingRef.current) return;
@@ -70,16 +62,19 @@ export function ReviewView(props: { state: AppState; showToast: (m: string) => v
   };
 
   const generate = async (type: "week" | "month") => {
-    if (generatingRef.current || loading) return;
+    if (generatingRef.current || loading || loadError) return;
     generatingRef.current = true;
     setGenerating(type);
     try {
-      const hasKey = await invoke<boolean>("has_api_key");
-      if (!hasKey) { showToast("请先在用量中心的凭据管理中配置 DeepSeek API Key"); return; }
-      const prompt = buildPrompt(state, type);
+      const options = loadAgentOptions();
+      const provider = options.provider ?? "deepseek";
+      if (isCliAgentProvider(provider)) { showToast("复盘仅支持 API 模型，请在助手中选择 API 模型后重试"); return; }
+      const hasKey = await invoke<boolean>("has_api_key", { provider });
+      if (!hasKey) { showToast(`请先在用量中心的凭据管理中配置 ${providerName(provider)} API Key`); return; }
+      const prompt = buildReviewPrompt(state, type);
       const resp = await invoke<{ content: string; usage_warning?: string }>("chat", {
         messages: [{ role: "system", content: "你是个人工作台助手，请生成简洁中文复盘报告。" }, { role: "user", content: prompt }],
-        options: loadAgentOptions(),
+        options,
       });
       const title = `${type === "week" ? "周报" : "月报"} · ${todayStr()}`;
       if (!resp.content?.trim()) throw Error("AI 没有返回报告正文");
@@ -102,11 +97,11 @@ export function ReviewView(props: { state: AppState; showToast: (m: string) => v
       <div className="card-h">
         <h2><Icon name={FEATURE_ICONS.review} size={20} />复盘</h2>
         <div className="review-actions">
-          <button className="btn btn-sm btn-ghost" disabled={loading || !!generating} onClick={() => generate("week")}>{generating === "week" ? "生成中…" : "生成周报"}</button>
-          <button className="btn btn-sm btn-soft" disabled={loading || !!generating} onClick={() => generate("month")}>{generating === "month" ? "生成中…" : "生成月报"}</button>
+          <button className="btn btn-sm btn-ghost" disabled={loading || !!loadError || !!generating} onClick={() => generate("week")}>{generating === "week" ? "生成中…" : "生成周报"}</button>
+          <button className="btn btn-sm btn-soft" disabled={loading || !!loadError || !!generating} onClick={() => generate("month")}>{generating === "month" ? "生成中…" : "生成月报"}</button>
         </div>
       </div>
-      {loading ? <p role="status">正在读取复盘报告…</p> : reports.length === 0 ? (
+      {loading ? <p role="status">正在读取复盘报告…</p> : loadError ? <p role="alert">{loadError} <button className="btn btn-sm btn-ghost" onClick={() => { setLoading(true); setLoadError(""); setLoadAttempt(previous => previous + 1); }}>重新读取</button></p> : reports.length === 0 ? (
         <Empty icon={FEATURE_ICONS.review} image="/whale/empty.png" text="还没有复盘报告，点右上角「生成周报」让鲸鱼娘帮你总结" />
       ) : (
         <div className="list">

@@ -1,3 +1,6 @@
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshDecision {
     AfterSeconds(u64),
@@ -13,7 +16,6 @@ pub struct RefreshInput {
     pub retry_after_secs: Option<u64>,
     pub failure_count: u32,
     pub schema_error: bool,
-    pub timed_out: bool,
 }
 
 pub fn decide(input: RefreshInput) -> RefreshDecision {
@@ -35,7 +37,7 @@ pub fn decide(input: RefreshInput) -> RefreshDecision {
             _ => {}
         }
     }
-    if input.timed_out || input.failure_count > 0 {
+    if input.failure_count > 0 {
         return RefreshDecision::AfterSeconds(backoff_seconds(input.failure_count.max(1)));
     }
     if input.danger {
@@ -45,9 +47,25 @@ pub fn decide(input: RefreshInput) -> RefreshDecision {
 }
 
 pub(super) fn backoff_seconds(failure_count: u32) -> u64 {
-    const STEPS: [u64; 5] = [60, 120, 300, 900, 1800];
+    const STEPS: [u64; 5] = [300, 600, 1200, 1800, 3600];
     let index = failure_count.saturating_sub(1) as usize;
     STEPS[index.min(STEPS.len() - 1)]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub(super) struct NetworkRetry {
+    pub streak: u32,
+    pub next: DateTime<Utc>,
+}
+
+impl NetworkRetry {
+    pub fn after_failure(previous: Option<Self>, now: DateTime<Utc>) -> Self {
+        const DELAYS: [i64; 4] = [15, 30, 60, 120];
+        let streak = previous.map_or(1, |item| item.streak.saturating_add(1));
+        let index = (streak - 1) as usize;
+        let next = now + Duration::minutes(DELAYS[index.min(DELAYS.len() - 1)]);
+        Self { streak, next }
+    }
 }
 
 #[cfg(test)]
@@ -74,12 +92,24 @@ mod tests {
             }),
             RefreshDecision::AfterSeconds(0)
         );
-        assert_eq!(backoff_seconds(1), 60);
-        assert_eq!(backoff_seconds(2), 120);
-        assert_eq!(backoff_seconds(3), 300);
-        assert_eq!(backoff_seconds(4), 900);
-        assert_eq!(backoff_seconds(5), 1800);
-        assert_eq!(backoff_seconds(9), 1800);
+        assert_eq!(backoff_seconds(1), 300);
+        assert_eq!(backoff_seconds(2), 600);
+        assert_eq!(backoff_seconds(3), 1200);
+        assert_eq!(backoff_seconds(4), 1800);
+        assert_eq!(backoff_seconds(5), 3600);
+        assert_eq!(backoff_seconds(9), 3600);
+    }
+
+    #[test]
+    fn network_failures_wait_longer_and_reset_after_recovery() {
+        let now = Utc::now();
+        let mut retry = None;
+        for minutes in [15, 30, 60, 120, 120] {
+            let next = NetworkRetry::after_failure(retry, now);
+            assert_eq!(next.next, now + Duration::minutes(minutes));
+            retry = Some(next);
+        }
+        assert_eq!(NetworkRetry::after_failure(None, now).streak, 1);
     }
 
     #[test]

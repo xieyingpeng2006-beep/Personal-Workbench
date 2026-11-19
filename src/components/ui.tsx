@@ -1,4 +1,5 @@
 import { Icon } from "../lib/icons";
+import { budgetUsage } from "../lib/finance";
 import { Priority, TodoItem, money } from "../lib/types";
 
 export function Checkbox({ done, onClick }: { done: boolean; onClick: () => void }) {
@@ -34,7 +35,8 @@ export function byPriority(a: TodoItem, b: TodoItem) {
 }
 
 /* ---------- 财务摘要 ---------- */
-export function FinanceSummary({ income, expense, budget, pct }: { income: number; expense: number; budget: number; pct: number }) {
+export function FinanceSummary({ income, expense, budget }: { income: number; expense: number; budget: number }) {
+  const usage = budgetUsage(expense, budget);
   return (
     <>
       <div className="stat-grid" style={{ marginBottom: 14 }}>
@@ -43,9 +45,9 @@ export function FinanceSummary({ income, expense, budget, pct }: { income: numbe
         <div className="stat"><div className="stat-label">本月结余</div><div className="stat-value">{money(income - expense)}</div></div>
       </div>
       <div style={{ fontSize: 13, color: "var(--text-2)", marginBottom: 6 }}>
-        预算 {money(budget)} · 已用 {pct}%{pct >= 80 ? <Tag cls="tag-overdue">已超 80%</Tag> : ""}
+        预算 {money(budget)} · 已用 {usage.percent}%{usage.label && <Tag cls="tag-overdue">{usage.label}</Tag>}
       </div>
-      <div className="budget-bar"><i className={pct >= 100 ? "over" : ""} style={{ width: pct + "%" }} /></div>
+      <div className="budget-bar"><i className={usage.label === "已超支" ? "over" : ""} style={{ width: usage.width + "%" }} /></div>
     </>
   );
 }

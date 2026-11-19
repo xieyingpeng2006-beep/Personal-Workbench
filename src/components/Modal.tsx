@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AppState, ScheduleEvent, TodoItem, Txn, Priority, TodoStatus, TxnKind, todayStr, RecordInput, AttachmentMeta, EXP_CATS, INC_CATS, ACCOUNTS, type ScheduleDraft } from "../lib/types";
+import { AppState, ScheduleEvent, TodoItem, Txn, Priority, TodoStatus, TxnKind, todayStr, RecordInput, AttachmentMeta, EXP_CATS, INC_CATS, type ScheduleDraft } from "../lib/types";
+import { transactionAccounts } from "../lib/finance";
 import { Icon } from "../lib/icons";
 
 export function Modal(props: {
@@ -12,7 +13,7 @@ export function Modal(props: {
   const existing = id ? (state[type] as { id: string }[]).find((x) => x.id === id) : undefined;
 
   const [title, setTitle] = useState((existing as ScheduleEvent | TodoItem | undefined)?.标题 || "");
-  const [date, setDate] = useState((existing as ScheduleEvent | Txn | undefined)?.日期 || scheduleDraft?.date || todayStr());
+  const [date, setDate] = useState(() => type === "todo" && existing ? (existing as TodoItem).截止日期 : (existing as ScheduleEvent | Txn | undefined)?.日期 ?? scheduleDraft?.date ?? todayStr());
   const [start, setStart] = useState((existing as ScheduleEvent | undefined)?.开始时间 || scheduleDraft?.start || "");
   const [end, setEnd] = useState((existing as ScheduleEvent | undefined)?.结束时间 || scheduleDraft?.end || "");
   const [allDay, setAllDay] = useState((existing as ScheduleEvent | undefined)?.全天 || false);
@@ -24,7 +25,12 @@ export function Modal(props: {
   const [kind, setKind] = useState<TxnKind>((existing as Txn | undefined)?.类型 || "支出");
   const [amount, setAmount] = useState((existing as Txn | undefined)?.金额?.toString() || "");
   const [cat, setCat] = useState((existing as Txn | undefined)?.分类 || "吃饭");
-  const [acct, setAcct] = useState((existing as Txn | undefined)?.账户 || "现金");
+  const originalTxn = type === "txn" ? existing as Txn | undefined : undefined;
+  const accounts = transactionAccounts(state.accounts, originalTxn?.账户);
+  const [chosenAccount, setAcct] = useState(originalTxn?.账户 ?? "");
+  const acct = accounts.includes(chosenAccount) ? chosenAccount : accounts[0] ?? "";
+  const categories = kind === "收入" ? INC_CATS : EXP_CATS;
+  const categoryOptions = originalTxn?.类型 === kind && originalTxn.分类 && !categories.includes(originalTxn.分类) ? [...categories, originalTxn.分类] : categories;
   const [atts, setAtts] = useState<AttachmentMeta[]>((existing as ScheduleEvent | TodoItem | undefined)?.attachments || []);
   const attInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -70,6 +76,7 @@ export function Modal(props: {
     try {
       if (type === "schedule") {
         if (!title.trim()) { alert("请填写标题"); return; }
+        if (!date) { setSaveError("请选择日程日期"); return; }
         await onSave("schedule", id, { 标题: title.trim(), 日期: date, 开始时间: start, 结束时间: end, 全天: allDay, 地点: loc.trim(), 备注: note.trim(), remind, attachments: atts.length ? atts : undefined });
       } else if (type === "todo") {
         if (!title.trim()) { alert("请填写标题"); return; }
@@ -82,7 +89,8 @@ export function Modal(props: {
         });
       } else {
         const v = parseFloat(amount);
-        if (!v || v <= 0) { alert("请填写金额"); return; }
+        if (!Number.isFinite(v) || v <= 0) { alert("请填写金额"); return; }
+        if (!acct || !date) { setSaveError("请选择账户和日期"); return; }
         await onSave("txn", id, { 类型: kind, 金额: v, 分类: cat, 账户: acct, 日期: date, 备注: note.trim() });
       }
       onClose();
@@ -156,8 +164,8 @@ export function Modal(props: {
             </div>
             <div className="field"><label>金额（¥）</label><input className="input" type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" /></div>
             <div className="field-row">
-              <div className="field"><label>分类</label><select className="select" value={cat} onChange={(e) => setCat(e.target.value)}>{(kind === "收入" ? INC_CATS : EXP_CATS).map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
-              <div className="field"><label>账户</label><select className="select" value={acct} onChange={(e) => setAcct(e.target.value)}>{ACCOUNTS.map((a) => <option key={a} value={a}>{a}</option>)}</select></div>
+              <div className="field"><label>分类</label><select aria-label="分类" className="select" value={cat} onChange={(e) => setCat(e.target.value)}>{categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
+              <div className="field"><label>账户</label><select aria-label="账户" className="select" value={acct} onChange={(e) => setAcct(e.target.value)}>{accounts.map((a) => <option key={a} value={a}>{a}</option>)}</select></div>
             </div>
             <div className="field"><label>日期</label><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
             <div className="field"><label>备注</label><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="可选" /></div>

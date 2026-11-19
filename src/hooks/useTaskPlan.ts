@@ -5,6 +5,7 @@ import { parseTasks, toggleLine, type TaskPlan } from "../lib/taskplan";
 export function useTaskPlan(
   path: string,
   showToast: (message: string) => void,
+  savePath: (path: string) => Promise<void>,
 ) {
   const [plan, setPlan] = useState<TaskPlan | null>(null);
   const [planNote, setPlanNote] = useState("");
@@ -12,6 +13,8 @@ export function useTaskPlan(
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const epoch = useRef(0);
   const mounted = useRef(false);
+  const picking = useRef(false);
+  const [selectingFile, setSelectingFile] = useState(false);
   const toast = useRef(showToast);
   toast.current = showToast;
   const assign = (next: TaskPlan) => {
@@ -24,11 +27,16 @@ export function useTaskPlan(
   const load = useCallback((requested: string) => {
     const generation = ++epoch.current;
     const task = queue.current.then(async () => {
-      const selected = requested || (await invoke<string>("default_task_file"));
-      if (!selected) throw Error("未找到默认任务文件");
-      const text = await invoke<string>("read_file", { path: selected });
+      if (!mounted.current || epoch.current !== generation) return;
+      if (current.current?.path !== requested) {
+        current.current = null;
+        setPlan(null);
+        setPlanNote("");
+      }
+      if (!requested) return;
+      const text = await invoke<string>("read_file", { path: requested });
       if (mounted.current && epoch.current === generation)
-        assign({ path: selected, ...parseTasks(text) });
+        assign({ path: requested, ...parseTasks(text) });
     });
     queue.current = task.catch((error) => {
       if (mounted.current && epoch.current === generation)
@@ -48,7 +56,7 @@ export function useTaskPlan(
     const generation = epoch.current;
     const task = queue.current.then(async () => {
       const previous = current.current;
-      if (!mounted.current || generation !== epoch.current || !previous) return;
+      if (!mounted.current || generation !== epoch.current || previous?.path !== path) return;
       const lines = toggleLine(previous.lines, lineNo);
       if (!lines) return;
       const content = lines.join("\n");
@@ -68,15 +76,33 @@ export function useTaskPlan(
       }
     });
     return queue.current;
-  }, []);
+  }, [path]);
   const reloadPlan = useCallback(() => {
-    void load(current.current?.path || path);
+    void load(path);
   }, [load, path]);
+  const choosePlanFile = useCallback(async () => {
+    if (picking.current) return;
+    picking.current = true;
+    setSelectingFile(true);
+    try {
+      const selected = await invoke<string | null>("pick_task_file");
+      if (!selected || !mounted.current) return;
+      if (selected === path) await load(selected);
+      else await savePath(selected);
+    } catch (error) {
+      if (mounted.current) toast.current("选择任务文件失败：" + String(error));
+    } finally {
+      picking.current = false;
+      if (mounted.current) setSelectingFile(false);
+    }
+  }, [load, path, savePath]);
   return {
-    plan,
-    planPath: plan?.path || path,
+    plan: plan?.path === path ? plan : null,
+    planPath: path,
     planNote,
     togglePlanTask,
     reloadPlan,
+    choosePlanFile,
+    selectingFile,
   };
 }

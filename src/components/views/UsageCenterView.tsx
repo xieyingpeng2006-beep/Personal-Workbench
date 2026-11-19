@@ -3,15 +3,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Icon } from "../../lib/icons";
 import { FEATURE_ICONS } from "../../lib/constants";
-import { quotaError, quotaMembership, quotaPeriod, quotaUsedPercent, usageDateTime, usageNumber, usageProviders } from "../../lib/usageCenter";
+import { ledgerApiProviders, quotaError, quotaMembership, quotaPeriod, quotaUsedPercent, usageDateTime, usageNumber, usageProviders, type LedgerApiProvider } from "../../lib/usageCenter";
 import type { CenterData, HistoryReport, ProviderId } from "../../lib/quotaTypes";
 import { isAgentProvider, isCliAgentProvider, saveAgentAccess, useAgentAccess } from "../../lib/agentProviders";
 import { AgentProviderSettings } from "../AgentProviderSettings";
 import { AgentMediaSettings } from "../AgentMediaSettings";
 import { ConfirmAction } from "../ConfirmAction";
-import { ExtraCredential, ProviderDetail, QuotaHistory, RuleEditor, type QuotaAction } from "./QuotaPanels";
+import { ExtraCredential, ProviderDetail, ProviderRuleCard, QuotaHistory, type QuotaAction } from "./QuotaPanels";
 import { UsageCliAccess } from "./UsageCliAccess";
 import { UsageLedger } from "./UsageLedger";
+import { UsageApiCard, UsageApiDetail, useApiUsageCards } from "./UsageApiProviders";
 
 const pages = [
   ["local", "本地用量"], ["providers", "服务商额度"], ["history", "额度历史"], ["alerts", "提醒规则"], ["settings", "凭据管理"],
@@ -19,9 +20,9 @@ const pages = [
 type UsagePage = (typeof pages)[number][0];
 const descriptions: Record<UsagePage, string> = {
   local: "查看 Chat / Work 的 API 和 CLI 返回的 Token 用量。",
-  providers: "按服务商查询账户余额、套餐窗口和重置时间。",
+  providers: "查看服务商余额、套餐窗口和本机 API 用量。",
   history: "比较本机采集的余额变化和额度趋势。",
-  alerts: "设置可用余额与剩余额度的提醒阈值。",
+  alerts: "设置 API 可用余额与订阅可用额度提醒。",
   settings: "管理 Chat / Work 共用密钥、音频服务和本机 CLI 登录。",
 };
 const statusNames = { ok: "已更新", warning: "部分可用", error: "刷新失败", unauthorized: "授权失效", not_configured: "待配置" };
@@ -37,7 +38,10 @@ export function UsageCenterView({ showToast }: { showToast: (message: string) =>
   const selectedAccess = { ...agentAccess, ...draftAccess };
   const changedProviders = accessProviders.filter(provider => selectedAccess[provider] !== agentAccess[provider]);
   const [selected, setSelected] = useState<ProviderId>("deepseek");
-  const [credentialTarget, setCredentialTarget] = useState<ProviderId>();
+  const [selectedApi, setSelectedApi] = useState<LedgerApiProvider>();
+  const [ledgerShortcut, setLedgerShortcut] = useState<{ provider?: LedgerApiProvider; revision: number }>({ revision: 0 });
+  const [credentialTarget, setCredentialTarget] = useState<ProviderId | LedgerApiProvider>();
+  const apiCards = useApiUsageCards(page === "providers");
   const [data, setData] = useState<CenterData>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -85,6 +89,10 @@ export function UsageCenterView({ showToast }: { showToast: (message: string) =>
     setBusy(true);
     try {
       await invoke(command, args);
+      const { provider, enabled } = args;
+      if (command === "quota_monitor" && typeof provider === "string" && typeof enabled === "boolean") {
+        setData(current => current && { ...current, monitors: { ...current.monitors, [provider]: enabled } });
+      }
       const loaded = await reload();
       showToast(!loaded ? "操作已完成，页面读取失败，请重试读取。"
         : command === "quota_refresh" ? "查询完成，请查看服务商状态。" : "已保存。");
@@ -94,7 +102,7 @@ export function UsageCenterView({ showToast }: { showToast: (message: string) =>
     } finally { action.current = false; setBusy(false); }
   };
   const provider = data?.providers.find(item => item.provider === selected);
-  const liveSubscription = page === "providers" &&
+  const liveSubscription = page === "providers" && !selectedApi && data?.monitors[selected] === true &&
     (selected === "codex" || selected === "grok" || (selected === "glm" && provider?.codingConfigured));
   useEffect(() => {
     if (!liveSubscription) return;
@@ -146,14 +154,14 @@ export function UsageCenterView({ showToast }: { showToast: (message: string) =>
     <div className="uc-content">
     <div className="uc-page-head"><h2>{pageLabel}</h2><p>{descriptions[page]}</p></div>
     <div hidden={remote} className="uc-body">
-      <UsageLedger active={!remote} />
+      <UsageLedger key={ledgerShortcut.revision} active={!remote} initialProvider={ledgerShortcut.provider} />
     </div>
     {remote && <div className="uc-body">
       {error && <div className="uc-message" role="alert">{error}<button className="btn btn-soft btn-sm" onClick={() => void reload()}>重试读取</button></div>}
       {!data && !error && page !== "settings" && <div className="uc-panel uc-loading" role="status">正在读取服务商额度…</div>}
-      {page === "providers" && data && <>
+      {page === "providers" && <>
         <div className="uc-provider-grid" role="group" aria-label="选择服务商">
-          {data.providers.map(item => {
+          {data?.providers.map(item => {
             const snapshot = item.snapshot;
             const balances = snapshot.monetaryBalances.filter(balance => balance.kind !== "credits");
             const credits = snapshot.monetaryBalances.filter(balance => balance.kind === "credits");
@@ -167,7 +175,10 @@ export function UsageCenterView({ showToast }: { showToast: (message: string) =>
             const summary = isCli ? (used != null ? `${period ?? "订阅"}已用 ${usageNumber(used)}%` : "订阅待查询") :
               balances.length === 1 ? `${usageNumber(balances[0].available)} ${balances[0].currency}` :
                 balances.length > 1 ? `${balances.length} 项余额` : used != null ? `${period ? period + " · " : ""}已用 ${usageNumber(used)}%` : "—";
-            return <button key={item.provider} className="uc-panel uc-provider-card" aria-pressed={selected === item.provider} onClick={() => setSelected(item.provider)}>
+            return <button key={item.provider} className="uc-panel uc-provider-card" aria-pressed={!selectedApi && selected === item.provider} onClick={() => {
+              setSelectedApi(undefined);
+              setSelected(item.provider);
+            }}>
               <span className="uc-row"><span className="uc-provider-title"><strong>{usageProviders[item.provider]}</strong>
                 {membership && <span className="uc-member-badge">{membership}</span>}</span>
                 <span className={`uc-badge uc-${item.health}`}>{statusNames[snapshot.status]}</span></span>
@@ -177,8 +188,14 @@ export function UsageCenterView({ showToast }: { showToast: (message: string) =>
                 {data.monitors[item.provider] ? " · 自动监测" : ""}</span>
             </button>;
           })}
+          {ledgerApiProviders.map(id => <UsageApiCard key={id} provider={id} data={apiCards.data[id]}
+            selected={selectedApi === id} onSelect={() => setSelectedApi(id)} />)}
         </div>
-        {provider && <ProviderDetail item={provider} data={data} busy={busy} run={run} onManage={() => {
+        {selectedApi ? <UsageApiDetail key={selectedApi} provider={selectedApi} data={apiCards.data[selectedApi]}
+          error={apiCards.error} loading={apiCards.loading} onRefresh={apiCards.refresh}
+          onManage={() => { setCredentialTarget(selectedApi); setPage("settings"); }}
+          onLedger={() => { setLedgerShortcut(previous => ({ provider: selectedApi, revision: previous.revision + 1 })); setPage("local"); }} /> :
+        provider && data && <ProviderDetail item={provider} data={data} busy={busy} run={run} onManage={() => {
           setCredentialTarget(provider.provider);
           setPage("settings");
         }} />}
@@ -194,9 +211,11 @@ export function UsageCenterView({ showToast }: { showToast: (message: string) =>
         !historyError && <div className="uc-panel uc-loading" role="status">正在读取额度历史…</div>}
       </>}
       {page === "alerts" && data && <>
-        <section className="uc-panel"><div className="uc-section-head"><h2>阈值设置</h2>
-          <p>刷新取得有效数据后检查规则。余额阈值按返回的币种分别比较。</p></div>
-          {data.rules.map(rule => <RuleEditor key={rule.id} rule={rule} busy={busy} run={run} />)}
+        <section className="uc-rule-settings" aria-label="阈值设置">
+          <div className="uc-section-head"><h2>阈值设置</h2>
+            <p>刷新取得有效数据后检查规则。中国区余额用 CNY，国际区用 USD，订阅额度用百分比。</p></div>
+          {[...data.providers.map(item => item.provider), ...ledgerApiProviders].map(provider => <ProviderRuleCard key={provider} provider={provider}
+            rules={data.rules.filter(rule => rule.provider === provider)} busy={busy} run={run} />)}
         </section>
         <section className="uc-panel"><h2>最近提醒</h2>{data.events.length ? <ul className="uc-events">
           {data.events.map(event => <li key={event.id}><span>{event.provider === "codex" ? event.message.replace(/^Codex\b/, usageProviders.codex) : event.message}</span><time dateTime={event.createdAt}>{usageDateTime(event.createdAt)}</time></li>)}
@@ -204,7 +223,7 @@ export function UsageCenterView({ showToast }: { showToast: (message: string) =>
       </>}
       {page === "settings" && <>
         <section className="uc-panel">
-          <div className="uc-section-head"><h2>Chat / Work 调用方式</h2><p>选择各服务商在 Chat / Work 中使用的凭据。</p></div>
+          <div className="uc-section-head"><h2>Chat / Work 调用方式</h2><p>ChatGPT 和 Grok 可切换订阅登录与 API Key。Gemini 固定使用 Google 官方 API Key。</p></div>
           <div className="uc-fields uc-access-fields">
             {accessProviders.map(provider => <label key={provider}>
               {usageProviders[provider]}
@@ -230,6 +249,7 @@ export function UsageCenterView({ showToast }: { showToast: (message: string) =>
           </div>
         </section>
         <UsageCliAccess onRefresh={provider => {
+          setSelectedApi(undefined);
           setSelected(provider);
           setPage("providers");
           void run("quota_refresh", { provider }).catch(() => {});

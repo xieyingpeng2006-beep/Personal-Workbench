@@ -1,7 +1,8 @@
-import { fillCenterDays, totalTokens, usageBounds, usageIdentity, USAGE_PAGE_SIZE, USAGE_PREVIEW_SIZE, type UsageEntry, type UsageFilter } from "./usageCenter";
+import { API_CARD_DAYS, fillCenterDays, ledgerApiProviders, totalTokens, usageBounds, usageIdentity, usageRange, USAGE_PAGE_SIZE, USAGE_PREVIEW_SIZE, type LedgerApiProvider, type UsageEntry, type UsageFilter } from "./usageCenter";
 import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
 import type { AgentSession, AgentSessionSummary } from "./agentConversation";
+import type { AgentMode } from "./agentWork";
 import { fillUsageDays, usageWindow, type UsageDashboard, type UsageDay, type UsageTotal } from "./agentUsage";
 import type { ScheduleEvent, TodoItem, Txn, Account, Settings, AppState, AttachmentMeta } from "./types";
 
@@ -17,7 +18,7 @@ type Writer = Pick<Database, "execute">;
 type Statement = { query: string; values: unknown[] };
 
 export async function loadAgentSessions(): Promise<AgentSessionSummary[]> {
-  return connection().select<AgentSessionSummary[]>("SELECT id,mode,title,updated_at AS updated,CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload,'$.pinned'),0) ELSE 0 END AS pinned FROM agent_session ORDER BY updated_at DESC");
+  return connection().select<AgentSessionSummary[]>("SELECT id,mode,title,updated_at AS updated,CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload,'$.pinned'),0) ELSE 0 END AS pinned,CASE WHEN json_valid(payload) THEN json_extract(payload,'$.surface') END AS surface,CASE WHEN json_valid(payload) THEN json_extract(payload,'$.origin') END AS origin FROM agent_session ORDER BY updated_at DESC");
 }
 export async function loadAgentSession(id: string): Promise<AgentSession> {
     const rows = await connection().select<{ payload: string }[]>("SELECT payload FROM agent_session WHERE id=$1", [id]);
@@ -26,8 +27,27 @@ export async function loadAgentSession(id: string): Promise<AgentSession> {
     if (!value || typeof value.id !== "string" || !["chat", "work"].includes(value.mode) || !Array.isArray(value.chat) || !Array.isArray(value.history) || !Array.isArray(value.plan) || !Array.isArray(value.artifacts)) throw Error("会话数据损坏，原记录已保留");
     return value;
 }
+export async function loadImportMetadata(ids: string[]) {
+  type Metadata = { id: string; title: string; updated: number; origin: string | null; pinned: number | null; titleLocked: number | null };
+  if (!ids.length) return [] as Metadata[];
+  return connection().select<Metadata[]>(`SELECT id,title,updated_at AS updated,
+    CASE WHEN json_valid(payload) THEN json_extract(payload,'$.origin') END AS origin,
+    CASE WHEN json_valid(payload) THEN json_extract(payload,'$.pinned') END AS pinned,
+    CASE WHEN json_valid(payload) THEN json_extract(payload,'$.titleLocked') END AS titleLocked
+    FROM agent_session WHERE id IN (${ids.map((_, index) => `$${index + 1}`).join(",")})`, ids);
+}
 export async function saveAgentSession(session: AgentSession): Promise<void> {
   await connection().execute("INSERT INTO agent_session(id, mode, title, payload, updated_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET mode=$2,title=$3,payload=$4,updated_at=$5", [session.id, session.mode, session.title, JSON.stringify(session), session.updated]);
+}
+export async function saveImportedDeepSeekSessions(sessions: readonly AgentSession[]): Promise<void> {
+  await transaction(async writer => {
+    for (const session of sessions) {
+      await writer.execute(`INSERT INTO agent_session(id,mode,title,payload,updated_at) VALUES($1,'chat',$2,$3,$4)
+        ON CONFLICT(id) DO UPDATE SET title=excluded.title,payload=excluded.payload,updated_at=excluded.updated_at
+        WHERE CASE WHEN json_valid(agent_session.payload) THEN json_extract(agent_session.payload,'$.origin') = 'deepseek-web' ELSE 0 END
+        AND excluded.updated_at > agent_session.updated_at`, [session.id, session.title, JSON.stringify(session), session.updated]);
+    }
+  });
 }
 export async function deleteAgentSessions(ids: string[]): Promise<void> {
   await transaction(async writer => {
@@ -318,12 +338,20 @@ export async function getUsageDashboard(now = new Date()): Promise<UsageDashboar
 
 const usageDateRange = "created_at >= $1 AND created_at < $2";
 const usageModelKey = "(CASE WHEN model LIKE 'grok-cursor/%' THEN 'grok/' || substr(model, 13) ELSE model END)";
-const usageMatching = `${usageDateRange} AND ($3 = '' OR (CASE
+const usageProviderKey = `(CASE
   WHEN model LIKE 'kimi/%' THEN 'kimi' WHEN model LIKE 'glm/%' THEN 'glm'
   WHEN model LIKE 'qwen/%' THEN 'qwen' WHEN model LIKE 'custom/%' THEN 'custom'
   WHEN model LIKE 'codex/%' THEN 'codex' WHEN model LIKE 'grok/%' OR model LIKE 'grok-cursor/%' THEN 'grok'
   WHEN model LIKE 'openai/%' THEN 'openai' WHEN model LIKE 'xai/%' THEN 'xai' WHEN model LIKE 'gemini/%' THEN 'gemini'
-  ELSE 'deepseek' END) = $3) AND ($4 = '' OR ${usageModelKey} = $4)`;
+  ELSE 'deepseek' END)`;
+const usageMatching = `${usageDateRange} AND ($3 = '' OR ${usageProviderKey} = $3) AND ($4 = '' OR ${usageModelKey} = $4)`;
+
+export async function getLedgerApiTotals() {
+  const bounds = usageBounds({ ...usageRange(API_CARD_DAYS), provider: "", model: "" });
+  return connection().select<(UsageTotal & { provider: LedgerApiProvider })[]>(`SELECT ${usageProviderKey} AS provider,
+    COUNT(*) AS calls, SUM(token_in) AS token_in, SUM(token_out) AS token_out FROM llm_usage
+    WHERE ${usageDateRange} AND ${usageProviderKey} IN ($3, $4) GROUP BY 1`, [...bounds, ...ledgerApiProviders]);
+}
 
 function selectUsageEntries(database: Database, args: (number | string)[], limit: number, offset: number) {
   return database.select<UsageEntry[]>(`SELECT id, model, profile, token_in, token_out, latency_ms, created_at
@@ -384,25 +412,46 @@ export async function writeAgentProfile(value: string): Promise<void> {
   await connection().execute("INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=$2", ["agent_profile", value]);
   window.dispatchEvent(new Event("wb-agent-profile-changed"));
 }
-export async function editMemory(id: string, content: string): Promise<void> {
-  if (!content.trim() || content.length > 2000) throw Error("记忆需为 1–2000 字");
-  await connection().execute("UPDATE memory SET content=$2 WHERE id=$1", [id, content.trim()]);
-  window.dispatchEvent(new Event("wb-agent-memory-changed"));
-}
-export async function deleteMemory(id: string): Promise<void> {
-  await connection().execute("DELETE FROM memory WHERE id=$1", [id]);
-  window.dispatchEvent(new Event("wb-agent-memory-changed"));
-}
-export async function saveMemory(content: string): Promise<void> {
-  if (!content.trim() || content.length > 2000) throw Error("记忆需为 1–2000 字");
-  const db = connection();
-  await db.execute("INSERT INTO memory (id, content, created_at) VALUES ($1,$2,$3)", ["m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), content, Date.now()]);
-  window.dispatchEvent(new Event("wb-agent-memory-changed"));
+export type MemoryScope = AgentMode | "legacy";
+
+function memoryChanged(scope: MemoryScope) {
+  window.dispatchEvent(new CustomEvent("wb-agent-memory-changed", { detail: scope }));
 }
 
-export async function listMemory(): Promise<{ id: string; content: string; created_at: number }[]> {
-  const rows = await connection().select<Row[]>("SELECT * FROM memory ORDER BY created_at DESC LIMIT 100");
+export async function editMemory(id: string, content: string, scope: MemoryScope): Promise<void> {
+  if (!content.trim() || content.length > 2000) throw Error("记忆需为 1–2000 字");
+  const result = await connection().execute("UPDATE memory SET content=$2 WHERE id=$1 AND scope=$3", [id, content.trim(), scope]);
+  if (!result.rowsAffected) throw Error("当前范围中找不到该记忆");
+  memoryChanged(scope);
+}
+export async function deleteMemory(id: string, scope: MemoryScope): Promise<void> {
+  const result = await connection().execute("DELETE FROM memory WHERE id=$1 AND scope=$2", [id, scope]);
+  if (!result.rowsAffected) throw Error("当前范围中找不到该记忆");
+  memoryChanged(scope);
+}
+export async function saveMemory(content: string, mode: AgentMode, sessionId?: string): Promise<void> {
+  if (!content.trim() || content.length > 2000) throw Error("记忆需为 1–2000 字");
+  const db = connection();
+  await db.execute("INSERT INTO memory (id, content, created_at, scope, source_session_id) VALUES ($1,$2,$3,$4,$5)", [crypto.randomUUID(), content.trim(), Date.now(), mode, sessionId ?? null]);
+  memoryChanged(mode);
+}
+
+type MemoryRow = { id: string; content: string; created_at: number };
+function memoryRows(rows: Row[]): MemoryRow[] {
   return rows.map((r) => ({ id: String(r.id), content: String(r.content ?? ""), created_at: Number(r.created_at ?? 0) }));
+}
+
+export async function listMemory(scope: MemoryScope): Promise<MemoryRow[]> {
+  return memoryRows(await connection().select<Row[]>(
+    "SELECT id,content,created_at FROM memory WHERE scope=$1 ORDER BY created_at DESC LIMIT 100", [scope],
+  ));
+}
+
+export async function listSessionMemory(mode: AgentMode, sessionId: string, includeManual: boolean): Promise<MemoryRow[]> {
+  return memoryRows(await connection().select<Row[]>(
+    "SELECT id,content,created_at FROM memory WHERE scope=$1 AND (source_session_id=$2 OR ($3 AND source_session_id IS NULL)) ORDER BY created_at DESC LIMIT 100",
+    [mode, sessionId, includeManual ? 1 : 0],
+  ));
 }
 
 /* ---------- 复盘报告 ---------- */

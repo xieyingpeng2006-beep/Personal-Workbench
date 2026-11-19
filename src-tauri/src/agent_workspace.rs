@@ -153,6 +153,30 @@ fn with_workspace<T>(
     }
     run(&approved_path).map(Some)
 }
+pub(crate) fn preview_existing<T>(
+    window: &tauri::Window,
+    id: &str,
+    target: &str,
+    run: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    with_workspace(window, id, target, Operation::Read, |path| {
+        readable(path)?;
+        run(path)
+    })?.ok_or_else(|| "用户取消了文件读取".into())
+}
+pub(crate) fn with_confirmed_existing<T>(
+    window: &tauri::Window,
+    id: &str,
+    target: &str,
+    run: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    let state = window.state::<Workspaces>();
+    let values = state.0.lock().map_err(error)?;
+    let (_, root, _) = grant(window.label(), &values, id)?;
+    let path = within(root, target)?;
+    readable(&path)?;
+    run(&path)
+}
 fn within(root: &Path, relative: &str) -> Result<PathBuf, String> {
     if relative.len() > 2000 || relative.contains(':') || relative.contains('\0') {
         return Err("无效的相对路径".into());

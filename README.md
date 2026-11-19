@@ -1,31 +1,25 @@
 # 个人工作台
 
-Tauri v2 + React 19 + TypeScript + Rust。全部已完成功能见 [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) 1.1，协作约定见 [AGENTS.md](AGENTS.md)。父目录交接副本同步维护；仓库副本纳入 Git。
+面向 Windows 的个人桌面工作台，使用 Tauri、React、TypeScript 和 Rust。包含待办、日程、本地财务记录、Markdown 任务计划、音乐播放器及可选的 AI 助手。
 
-所有命令从本目录执行：
+## 构建和运行
 
-```powershell
-npm run dev          # 仅前端
-npm run tauri dev    # 桌面开发
-npm test             # 全部回归测试，含真实 CLI 发布失败门禁
-npm run build        # 类型检查与前端生产构建
-npm run release      # 前端构建成功后再打包 NSIS
-```
-
-发布入口调用 tauri build，beforeBuildCommand 强制 npm run build。前端失败即终止，即使存在旧 dist。直接 npm run tauri build 也经过该门禁；不要清空 hook 绕过失败。
-
-后端在 src-tauri 目录顺序检查：
+安装 Node.js、Rust、Windows C++ 构建工具和 WebView2 后，在仓库根目录执行：
 
 ```powershell
-cargo test --offline --locked
-cargo clippy --offline --locked --all-targets -- -D warnings
-cargo build --offline --locked
+npm ci
+npm run tauri dev
+npm test
+npm run build
+npm run release -- --bundles nsis -- --locked
 ```
 
-前端通过 useNavigation/useApps/useReminders/useAppDialogs 拆分状态，Sidebar/AppDialogs/AppsManagerDialog 拆分呈现。音乐引擎仍为 player.ts 全局单例，切页和关面板不断播。
+任务计划可在应用内选择 Markdown 或文本文件。在线音乐和 AI 功能取决于相应服务商、用户授权及网络。外部平台仅以名称和通用图标标识。
 
-后端 lib.rs 负责组合与注册，snapshot/launcher/migrations/files 分别负责快照、启动器、迁移和文件访问；保留全部 IPC 和既有迁移。
+## 许可和署名
 
-当前测试基线：前端 29 文件 / 297 项，Rust 140 项。P3 适配层与本地曲库已完成验收，P4.1–P4.4 的系统集成、元数据/封面、歌词、歌单/M3U 与播放器布局已纳入当前交付；P4.5 液态玻璃、独立背景、歌词拖动、列表封面、品牌图标及收尾修复已完成并全部验收通过。正式 release 构建结果、安装包路径和校验值见 PROJECT_SUMMARY.md 7.32。历史暂停描述不再代表当前状态。
+本项目以非商业方式公开源码。自有代码及自有素材采用 [PolyForm Noncommercial 1.0.0](LICENSE)，允许按条款非商业使用、引用、修改、优化与再分发。再分发应保留许可证和适用声明。
 
-播放器直链解析复用 HTTP 连接池，酷狗单接口最多 2 秒、总解析预算 5 秒。同曲加载合并，直链缓存 60 秒（失败/账号变化失效），进度/歌词/队列独立订阅；暂停恢复不重新请求直链。网络预算不等于点击到出声时长。
+鲸鱼娘的形象、动画与静帧适用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。原型「溟月」由上善无形创作，女仆形象由 ZipZipPipe 设计，动作与移植来源为 [DSH 桌宠](https://github.com/PC2005-cloud/dsh-pet) 和 [跨平台移植项目](https://github.com/MerZlin/dsh-pet-indesktop)。详见 [素材署名](public/whale/anim/SOURCE.md)。
+
+第三方代码、字体和素材继续适用其各自的许可。见 [第三方声明](THIRD_PARTY_NOTICES.md)。

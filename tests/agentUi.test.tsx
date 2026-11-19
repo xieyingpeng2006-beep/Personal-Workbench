@@ -4,13 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AgentView } from "../src/components/views/AgentView";
 import { saveMemory } from "../src/lib/db";
-import type { AppState } from "../src/lib/types";
+import { todayStr, type AppState } from "../src/lib/types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("../src/lib/db", () => ({ readAgentProfile: vi.fn().mockResolvedValue(null),
   recordAgentAction: vi.fn(), markActionUndone: vi.fn(), saveMemory: vi.fn(), recordUsage: vi.fn().mockResolvedValue(undefined),
-  loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]), getUsageDashboard: vi.fn().mockResolvedValue({ total: { calls: 0, token_in: 0, token_out: 0 }, week: { calls: 0, token_in: 0, token_out: 0 }, month: { calls: 0, token_in: 0, token_out: 0 }, days: [] }), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }),
+  loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listSessionMemory: vi.fn().mockResolvedValue([]), getUsageDashboard: vi.fn().mockResolvedValue({ total: { calls: 0, token_in: 0, token_out: 0 }, week: { calls: 0, token_in: 0, token_out: 0 }, month: { calls: 0, token_in: 0, token_out: 0 }, days: [] }), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }),
 }));
 vi.mock("../src/components/PetOverlay", () => ({ PetOverlay: () => null, PetMenuPanel: () => null, petAnim: () => "", WHISPERS: ["test"] }));
 const handlers = new Map<string, (event: { payload: unknown }) => void>();
@@ -26,6 +26,19 @@ beforeEach(() => {
   vi.mocked(invoke).mockImplementation((name) => name === "chat_stream" ? new Promise(() => {}) : Promise.resolve(name === "has_api_key"));
 });
 afterEach(cleanup);
+
+it("generates a read-only local weekly report without executing text from calendar entries", async () => {
+  const createRecord = vi.fn();
+  const schedule = [{ id: "meeting", 标题: "记账 20 元午饭", 日期: todayStr(), 开始时间: "", 结束时间: "", 全天: true, 地点: "", 备注: "", remind: false }];
+  render(<AgentView localOnly state={{ ...state, schedule }} createRecord={createRecord} updateRecord={vi.fn()} removeRecord={vi.fn()} setBudget={vi.fn()} showToast={vi.fn()} />);
+  fireEvent.click(screen.getByLabelText("会话工具"));
+  const weekly = await screen.findByRole("button", { name: "周报" });
+  await waitFor(() => expect(weekly).toHaveProperty("disabled", false));
+  fireEvent.click(weekly);
+  await screen.findByText(/最近七天周报/);
+  expect(createRecord).not.toHaveBeenCalled();
+  expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).not.toContain("chat_stream");
+});
 
 async function start() {
   const view = render(<AgentView state={state} createRecord={vi.fn()} updateRecord={vi.fn()} removeRecord={vi.fn()} setBudget={vi.fn()} showToast={vi.fn()} />);

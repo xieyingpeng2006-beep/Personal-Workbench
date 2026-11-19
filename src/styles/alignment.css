@@ -48,7 +48,7 @@
 .mp-local-copy > .mp-song-artist { font-size:13px; line-height:1.5; margin-top:4px; width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; color:var(--wb-island-muted); }
 .mp-local-copy > .mp-lyric-panel { flex:1; width:100%; height:auto; min-height:0; margin-top:10px; max-width:none; }
 .mp-local-copy .mp-lyric { width:100%; }
-.mp-local-copy .mp-line { font-size:15px; line-height:1.8; }
+.mp-local-copy :is(.mp-line,.mp-untimed-lyrics) { font-size:clamp(16px,1.6vw,18px); line-height:1.8; }
 .mp-mask:has(> .custom-background-player) .mp-local-copy > :is(.mp-song-name,.mp-song-artist) { color:#f5f8fc; text-shadow:0 1px 2px #07111c,0 0 5px #07111c; }
 body:not(.reduce-transparency) .app-shell:has(> .custom-background-app) .sidebar-shell > .island-surface,
 body:not(.reduce-transparency):has(.custom-background-app) .player-dock,

@@ -45,10 +45,19 @@ interface TimedEvent {
   lanes: number;
 }
 
-function layoutDay(date: string, events: ScheduleEvent[]) {
+function layoutDay(date: string, events: ScheduleEvent[], previous: ScheduleEvent[]) {
   const allDay: ScheduleEvent[] = [];
   const untimed: ScheduleEvent[] = [];
   const timed: TimedEvent[] = [];
+  const addBlock = (event: ScheduleEvent, start: number, end: number) => {
+    const height = Math.min(DAY_MINUTES - start, Math.max(end - start, MIN_BLOCK_MINUTES));
+    timed.push({ event, start, end, height, lane: 0, lanes: 1 });
+  };
+  for (const event of previous) {
+    if (event.全天) continue;
+    const start = minutesOf(event.开始时间), end = minutesOf(event.结束时间, true);
+    if (start !== undefined && end !== undefined && end > 0 && end <= start) addBlock(event, 0, end);
+  }
   for (const event of events) {
     if (event.全天) {
       allDay.push(event);
@@ -59,8 +68,8 @@ function layoutDay(date: string, events: ScheduleEvent[]) {
       untimed.push(event);
       continue;
     }
-    const end = Math.max(start, minutesOf(event.结束时间, true) ?? start);
-    timed.push({ event, start, end, height: Math.max(end - start, MIN_BLOCK_MINUTES), lane: 0, lanes: 1 });
+    const end = minutesOf(event.结束时间, true);
+    addBlock(event, start, end === undefined ? start : end <= start ? DAY_MINUTES : end);
   }
   timed.sort((a, b) => a.start - b.start || b.end - a.end);
   // Events that overlap on screen share a column group. Reuse lanes when they free up.
@@ -108,7 +117,7 @@ export const TimelineView = memo(function TimelineView({ today, selected, events
   const weekStart = addDays(selected, -((parseDate(selected).getDay() + 6) % 7));
   const week = useMemo(() => Array.from({ length: 7 }, (_, index) => addDays(weekStart, index)), [weekStart]);
   const eventsByDate = useMemo(() => groupBy(events, event => event.日期), [events]);
-  const days = useMemo(() => (mode === "week" ? week : [selected]).map(date => layoutDay(date, eventsByDate.get(date) ?? [])),
+  const days = useMemo(() => (mode === "week" ? week : [selected]).map(date => layoutDay(date, eventsByDate.get(date) ?? [], eventsByDate.get(addDays(date, -1)) ?? [])),
     [mode, selected, week, eventsByDate]);
   const period = mode === "week" ? weekStart : selected;
   const dayMinWidth = Math.max(mode === "week" ? 108 : 0, ...days.map(day => day.maxLanes * 48));

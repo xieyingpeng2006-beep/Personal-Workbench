@@ -256,6 +256,13 @@ export function useAppState() {
     commit({ ...s, settings });
   }), [commit, mutate]);
 
+  const setTaskFile = useCallback((taskFile: string) => mutate(async () => {
+    const state = stateRef.current;
+    const settings = { ...state.settings, taskFile };
+    await saveSettingsToDb(settings);
+    commit({ ...state, settings });
+  }), [commit, mutate]);
+
   const changeTransparency = useCallback((value?: boolean) => mutate(async () => {
     const s = stateRef.current;
     const settings = { ...s.settings, reduceTransparency: value ?? !s.settings.reduceTransparency };
@@ -309,6 +316,6 @@ export function useAppState() {
     createRecord, updateRecord, removeRecord,
     toggleTodo, setTodoStatus, moveEvent, toggleFocus,
     createAccount, updateAccount, removeAccount,
-    setBudget, toggleReduce, changeTransparency, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup,
+    setBudget, setTaskFile, toggleReduce, changeTransparency, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup,
   };
 }

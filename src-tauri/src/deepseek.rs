@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
+use crate::custom_protocol::{NativeStream, Protocol};
 
 // 配置驱动（不硬编码价格；模型名变更时改这一处即可）
 const BASE_URL: &str = "https://api.deepseek.com";
@@ -225,9 +226,12 @@ fn completion_request(
     key: &str,
     body: &serde_json::Value,
 ) -> Result<reqwest::RequestBuilder, String> {
-    Ok(build_client(base.starts_with("http://"))?
-        .post(format!("{base}/chat/completions"))
-        .bearer_auth(key)
+    protocol_request(base, key, Protocol::default(), body)
+}
+
+fn protocol_request(base: &str, key: &str, protocol: Protocol, body: &serde_json::Value) -> Result<reqwest::RequestBuilder, String> {
+    let client = build_client(base.starts_with("http://"))?;
+    Ok(protocol.authenticate(client.post(format!("{base}/{}", protocol.path())), key)
         .timeout(std::time::Duration::from_secs(600))
         .json(body))
 }
@@ -240,6 +244,7 @@ pub fn save_api_key(
     region: Option<String>,
     workspace: Option<String>,
     base_url: Option<String>,
+    protocol: Option<Protocol>,
 ) -> Result<(), String> {
     crate::llm_providers::save(
         &app,
@@ -248,6 +253,7 @@ pub fn save_api_key(
         region.as_deref().unwrap_or("cn"),
         workspace.as_deref().unwrap_or("").trim(),
         base_url.as_deref().map(str::trim),
+        protocol,
     )
 }
 
@@ -272,6 +278,7 @@ pub fn delete_api_key(app: tauri::AppHandle, provider: Option<String>) -> Result
 pub struct DraftConnection {
     base_url: Option<String>,
     key: String,
+    protocol: Option<Protocol>,
 }
 
 #[tauri::command]
@@ -290,20 +297,23 @@ pub async fn test_connection(
         body["max_tokens"] = if has_api_effort_levels(provider) { 256 } else { 16 }.into();
     }
     body["stream"] = false.into();
-    let (base, key) = match draft {
+    let (base, key, protocol) = match draft {
         Some(draft) if provider == "custom" => {
-            crate::llm_providers::custom_connection(
+            let (base, key) = crate::llm_providers::custom_connection(
                 draft.base_url.as_deref().unwrap_or(""),
                 &draft.key,
-            )?
+            )?;
+            (base, key, draft.protocol.unwrap_or_default())
         }
-        Some(draft) if has_api_effort_levels(provider) && draft.base_url.is_none() => {
-            crate::llm_providers::fixed_connection(provider, &draft.key)?
+        Some(draft) if has_api_effort_levels(provider) && draft.base_url.is_none() && draft.protocol.is_none() => {
+            let (base, key) = crate::llm_providers::fixed_connection(provider, &draft.key)?;
+            (base, key, Protocol::default())
         }
         Some(_) => return Err("当前服务商不支持测试临时连接".into()),
-        None => crate::llm_providers::connection(&app, provider)?,
+        None => crate::llm_providers::api_connection(&app, provider)?,
     };
-    let resp = completion_request(&base, &key, &body)?
+    let body = protocol.body(body, &protocol.route(&base, options.model_id()))?;
+    let resp = protocol_request(&base, &key, protocol, &body)?
         .timeout(std::time::Duration::from_secs(60))
         .send()
         .await
@@ -311,15 +321,13 @@ pub async fn test_connection(
     let status = resp.status();
     if status.is_success() {
         let data: serde_json::Value = resp.json().await.map_err(|_| "连接响应解析失败")?;
-        if !data["choices"][0]["message"].is_object() {
-            return Err("连接响应缺少有效消息".into());
-        }
-        let usage = crate::sse::parse_usage(&data["usage"]);
+        let reply = protocol.parse_reply(&data)?;
+        let usage = reply.usage_received.then_some(reply.usage);
         let warning = record_usage(&app, &options, usage, started.elapsed()).await;
         Ok(warning.map_or_else(|| "连接成功".to_string(), |w| format!("连接成功；{w}")))
     } else {
         let help = if provider == "custom" {
-            "请检查接口地址、模型 ID、密钥及额度"
+            "请检查所选协议、Base URL、模型 ID、密钥及额度"
         } else if has_api_effort_levels(provider) {
             "请检查 API Key、模型权限及额度"
         } else {
@@ -366,7 +374,7 @@ pub async fn chat(
     let started = std::time::Instant::now();
     let options = options.unwrap_or_default();
     options.validate()?;
-    let (base, key) = crate::llm_providers::connection(
+    let (base, key, protocol) = crate::llm_providers::api_connection(
         &app,
         crate::llm_providers::provider(options.provider.as_deref())?,
     )?;
@@ -374,7 +382,8 @@ pub async fn chat(
         .iter()
         .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
         .collect();
-    let resp = completion_request(&base, &key, &options.body(msgs)?)?
+    let body = protocol.body(options.body(msgs)?, &protocol.route(&base, options.model_id()))?;
+    let resp = protocol_request(&base, &key, protocol, &body)?
         .send()
         .await
         .map_err(|e| format!("网络错误: {}", e.without_url()))?;
@@ -383,30 +392,21 @@ pub async fn chat(
         return Err(format!("HTTP {}", status.as_u16()));
     }
     let data: serde_json::Value = resp.json().await.map_err(|_| "响应解析失败")?;
-    let content = data["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
-    let reasoning = data["choices"][0]["message"]["reasoning_content"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
-    let token_in = data["usage"]["prompt_tokens"].as_i64().unwrap_or(0);
-    let token_out = data["usage"]["completion_tokens"].as_i64().unwrap_or(0);
+    let reply = protocol.parse_reply(&data)?;
     let usage_warning = record_usage(
         &app,
         &options,
-        crate::sse::parse_usage(&data["usage"]),
+        reply.usage_received.then_some(reply.usage),
         started.elapsed(),
     )
     .await;
     Ok(ChatResponse {
-        content,
-        reasoning,
+        content: reply.content,
+        reasoning: reply.reasoning,
         usage_warning,
         usage: Usage {
-            token_in,
-            token_out,
+            token_in: reply.usage.0,
+            token_out: reply.usage.1,
         },
     })
 }
@@ -666,6 +666,10 @@ async fn stream(
         if !tools.is_empty() || research.is_some() {
             return Err("CLI 模型仅支持文字对话".into());
         }
+        let mut messages = messages;
+        for message in messages.iter_mut().filter_map(serde_json::Value::as_object_mut) {
+            message.remove("protocol_context");
+        }
         let route = cli.for_model(&options.model, &options.effort).await;
         let reply = route.run(&options.model, &options.effort, &messages).await?;
         let usage_warning = record_usage(app, &options, reply.usage, started.elapsed()).await;
@@ -690,8 +694,10 @@ async fn stream(
         config.apply(&mut body, &options)?;
     }
     let p = crate::llm_providers::provider(options.provider.as_deref())?;
-    let (base, key) = crate::llm_providers::connection(app, p)?;
-    let mut response = completion_request(&base, &key, &body)?
+    let (base, key, protocol) = crate::llm_providers::api_connection(app, p)?;
+    let route = protocol.route(&base, options.model_id());
+    let body = protocol.body(body, &route)?;
+    let mut response = protocol_request(&base, &key, protocol, &body)?
         .send()
         .await
         .map_err(|e| format!("网络错误: {}", e.without_url()))?;
@@ -699,6 +705,7 @@ async fn stream(
         return Err(format!("HTTP {}", response.status().as_u16()));
     }
     let mut decoder = crate::sse::Decoder::default();
+    let mut native = NativeStream::default();
     let mut completion = crate::sse::Completion {
         keep_gemini_signature: p == "gemini",
         keep_deepseek_extension: research.is_some(),
@@ -714,7 +721,7 @@ async fn stream(
             None => decoder.finish()?,
         };
         for event in events {
-            if let Some(delta) = completion.accept(&event)?.filter(|_| research.is_none()) {
+            if let Some(delta) = native.accept(protocol, &event, &mut completion)?.filter(|_| research.is_none()) {
                 window
                     .emit(
                         "agent-delta",
@@ -738,7 +745,9 @@ async fn stream(
     )
     .await;
     let refused = completion.finish_reason.as_deref() == Some("content_filter");
-    window.emit("agent-done", serde_json::json!({ "requestId": request_id, "content": if refused { String::new() } else { completion.content }, "reasoning_content": if refused { String::new() } else { completion.reasoning }, "finish_reason": completion.finish_reason, "model": options.model, "effort": options.effort, "usage_warning": usage_warning, "tool_calls": if refused || research.is_some() { vec![] } else { completion.tools.into_values().collect::<Vec<_>>() }, "server_tool_calls": if refused { serde_json::Value::Null } else { completion.server_tool_calls }, "annotations": if refused { serde_json::Value::Null } else { completion.annotations }, "title": if refused { None } else { completion.title }, "usage": { "token_in": completion.usage.0, "token_out": completion.usage.1 } }))
+    let context = (!refused && completion.finish_reason.as_deref() != Some("length")).then(|| native.context(&route)).flatten();
+    let usage = (protocol.is_default() || completion.usage_received).then(|| serde_json::json!({ "token_in": completion.usage.0, "token_out": completion.usage.1 }));
+    window.emit("agent-done", serde_json::json!({ "requestId": request_id, "content": if refused { String::new() } else { completion.content }, "reasoning_content": if refused { String::new() } else { completion.reasoning }, "finish_reason": completion.finish_reason, "model": options.model, "effort": options.effort, "usage_warning": usage_warning, "tool_calls": if refused || research.is_some() { vec![] } else { completion.tools.into_values().collect::<Vec<_>>() }, "protocol_context": context, "server_tool_calls": if refused { serde_json::Value::Null } else { completion.server_tool_calls }, "annotations": if refused { serde_json::Value::Null } else { completion.annotations }, "title": if refused { None } else { completion.title }, "usage": usage }))
         .map_err(|e| format!("发送完成事件失败: {e}"))
 }
 
@@ -757,6 +766,21 @@ pub async fn get_balance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_protocols_pick_their_own_path_and_credentials() {
+        let base = "https://gateway.example/prefix/v1";
+        let body = serde_json::json!({"model":"demo"});
+        let response = protocol_request(base, "synthetic-key", Protocol::Responses, &body).unwrap().build().unwrap();
+        assert_eq!(response.url().path(), "/prefix/v1/responses");
+        assert_eq!(response.headers()["authorization"], "Bearer synthetic-key");
+        assert!(!response.headers().contains_key("x-api-key"));
+        let messages = protocol_request(base, "synthetic-key", Protocol::Messages, &body).unwrap().build().unwrap();
+        assert_eq!(messages.url().path(), "/prefix/v1/messages");
+        assert_eq!(messages.headers()["x-api-key"], "synthetic-key");
+        assert_eq!(messages.headers()["anthropic-version"], "2023-06-01");
+        assert!(!messages.headers().contains_key("authorization"));
+    }
     #[tokio::test]
     async fn provider_transport_uses_bearer_and_decodes_real_loopback_sse() {
         use std::io::{Read, Write};

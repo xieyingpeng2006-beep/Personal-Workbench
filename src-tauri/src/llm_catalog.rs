@@ -1,6 +1,7 @@
 //! Live model catalogs; public documentation requests never carry an API key.
 use serde_json::{json, Value};
 use std::time::Duration;
+use crate::custom_protocol::Protocol;
 fn snapshot() -> &'static Value {
     static DATA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
     DATA.get_or_init(|| {
@@ -113,11 +114,28 @@ async fn fetch_models(app: &tauri::AppHandle, provider: &str) -> Result<Vec<Valu
         let config = crate::llm_providers::llm_provider_config(app.clone(), provider.into())?;
         return docs(provider, config["region"] == "global").await;
     }
-    let (base, key) = crate::llm_providers::connection(app, provider)?;
+    let (base, key, protocol) = crate::llm_providers::api_connection(app, provider)?;
     let http = client(base.starts_with("http://"))?;
-    let response = http
-        .get(format!("{base}/models"))
-        .bearer_auth(&key)
+    let url = format!("{base}/models");
+    if protocol == Protocol::Messages {
+        let mut all = Vec::new();
+        let mut after = String::new();
+        for _ in 0..6 {
+            let mut request = protocol.authenticate(http.get(&url), &key).query(&[("limit", "100")]);
+            if !after.is_empty() { request = request.query(&[("after_id", &after)]); }
+            let response = request.send().await.map_err(|_| "模型目录连接失败")?;
+            let data: Value = serde_json::from_str(&text(response).await?).map_err(|_| "模型目录 JSON 无效")?;
+            let (models, next) = messages_model_page(&data)?;
+            all.extend(models);
+            match next {
+                None => return Ok(all),
+                Some(id) if id != after => after = id.to_owned(),
+                _ => return Err("模型目录分页没有推进".into()),
+            }
+        }
+        return Err("模型目录超过读取上限，可手动添加模型 ID".into());
+    }
+    let response = protocol.authenticate(http.get(url), &key)
         .send()
         .await
         .map_err(|_| "模型目录连接失败")?;
@@ -165,6 +183,20 @@ async fn fetch_models(app: &tauri::AppHandle, provider: &str) -> Result<Vec<Valu
     }
     Err("千问模型目录超过读取上限，保留已有目录".into())
 }
+
+fn messages_model_page(data: &Value) -> Result<(Vec<Value>, Option<&str>), String> {
+    let models = data["data"].as_array().ok_or("模型目录格式无效")?;
+    let next = if data["has_more"] == true {
+        Some(data["last_id"].as_str().filter(|id| !id.is_empty()).ok_or("模型目录缺少分页标识")?)
+    } else { None };
+    let normal = models.iter().cloned().map(|mut model| {
+        if let Some(name) = model["display_name"].as_str().filter(|name| !name.is_empty()) {
+            model["name"] = json!(name);
+        }
+        model
+    }).collect();
+    Ok((normal, next))
+}
 pub async fn models(app: &tauri::AppHandle, provider: &str) -> Result<Vec<Value>, String> {
     tokio::time::timeout(Duration::from_secs(30), fetch_models(app, provider))
         .await
@@ -173,6 +205,14 @@ pub async fn models(app: &tauri::AppHandle, provider: &str) -> Result<Vec<Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn messages_catalog_preserves_display_names_and_requires_pagination_cursor() {
+        let page = json!({"data":[{"id":"sample-model","display_name":"Sample"}],"has_more":true,"last_id":"sample-model"});
+        let (items, after) = messages_model_page(&page).unwrap();
+        assert_eq!(items[0]["name"], "Sample");
+        assert_eq!(after, Some("sample-model"));
+        assert!(messages_model_page(&json!({"data":[],"has_more":true})).is_err());
+    }
     #[test]
     fn documentation_discovery_and_paged_metadata_are_bounded_and_normalized() {
         let rows = documented_models(

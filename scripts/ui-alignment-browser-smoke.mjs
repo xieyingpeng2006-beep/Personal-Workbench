@@ -50,7 +50,7 @@ page.on('pageerror', error => errors.push(error.message));
 try {
   await page.goto(process.env.WB_LAYOUT_URL || 'http://localhost:1420');
   await page.getByRole('navigation', { name: '主入口' }).waitFor();
-  await page.locator('.auxiliary-rail[data-liquid-glass="ready"]').waitFor();
+  await page.locator(wallpaper ? '.auxiliary-rail[data-liquid-glass="ready"]' : '.auxiliary-rail').waitFor();
   report.performance.lens = await page.evaluate(async () => {
     const { createLensMap } = await import('/src/lib/liquidGlass.ts');
     return [[80, 600], [200, 600], [760, 72]].map(([w, h]) => {
@@ -83,9 +83,10 @@ try {
   });
   for (const theme of ['light', 'dark']) {
     await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
-    for (const view of ['今日', '日程', '待办', '资金', '任务计划', '复盘']) {
+    for (const view of ['今日', '日程', '24h时间安排', '待办', '资金', '任务计划', '复盘']) {
       const button = page.locator('.auxiliary-rail .nav-item').filter({ hasText: view });
-      if (await button.count()) await button.first().click();
+      await button.click();
+      await page.locator('.topbar h1').filter({ hasText: view }).waitFor();
       await page.waitForTimeout(220);
       if (!before) report.contrast.push({ theme, view, ratio: await assertReadableGlass(page, '.topbar h1,.today-sub,.main .card-h h2') });
       await page.screenshot({ path: `${output}/page-${theme}-${view}.png` });

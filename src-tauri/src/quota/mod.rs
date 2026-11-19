@@ -14,7 +14,7 @@ mod security;
 
 use chrono::{DateTime, Utc};
 use error::AppError;
-use model::{ProviderId, ProviderKind, ProviderOverview, ProviderStatus};
+use model::{AlertProvider, ProviderId, ProviderKind, ProviderOverview, ProviderStatus};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -38,6 +38,7 @@ struct RefreshSchedule {
     failures: u32,
     next: Option<DateTime<Utc>>,
     retry_on_login_after: Option<SystemTime>,
+    network_retry: Option<scheduler::NetworkRetry>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,12 +77,42 @@ fn subscription_due(
 }
 
 fn monitor_enabled(center: &Center, provider: ProviderId) -> Result<bool, AppError> {
+    monitor_setting(&*lock(&center.db)?, provider)
+}
+
+fn monitor_setting(db: &rusqlite::Connection, provider: ProviderId) -> Result<bool, AppError> {
     Ok(database::setting(
-        &*lock(&center.db)?,
+        db,
         &format!("monitor_{}", provider.as_str()),
     )?
     .as_deref()
         == Some("true"))
+}
+
+fn network_retry_key(provider: ProviderId) -> String {
+    format!("monitor_network_retry_{}", provider.as_str())
+}
+
+fn restore_network_retries(db: &rusqlite::Connection) -> Result<BTreeMap<ProviderId, RefreshSchedule>, AppError> {
+    let mut schedule = BTreeMap::new();
+    for provider in ProviderId::ALL {
+        if let Some(retry) = database::setting(db, &network_retry_key(provider))?
+            .and_then(|value| serde_json::from_str::<scheduler::NetworkRetry>(&value).ok())
+            .filter(|retry| retry.streak > 0)
+        {
+            schedule.insert(provider, RefreshSchedule {
+                failures: retry.streak,
+                next: Some(retry.next),
+                network_retry: Some(retry),
+                ..Default::default()
+            });
+        }
+    }
+    Ok(schedule)
+}
+
+fn refresh_allowed(center: &Center, provider: ProviderId, mode: RefreshMode) -> Result<bool, AppError> {
+    if mode == RefreshMode::Manual { Ok(true) } else { monitor_enabled(center, provider) }
 }
 
 fn quota_transport(center: &Center) -> Result<Arc<providers::ReqwestTransport>, AppError> {
@@ -112,6 +143,7 @@ fn center(app: &tauri::AppHandle) -> Result<Arc<Center>, AppError> {
         .join("usage-center");
     let db = database::open(&root.join("data.db"))?;
     db.busy_timeout(Duration::from_secs(3))?;
+    let schedule = restore_network_retries(&db)?;
     let value = Arc::new(Center {
         db: Mutex::new(db),
         vault: Mutex::new(security::Vault::open(&root.join("secrets.dat"))?),
@@ -120,7 +152,7 @@ fn center(app: &tauri::AppHandle) -> Result<Arc<Center>, AppError> {
             .into_iter()
             .map(|p| (p, Mutex::new(())))
             .collect(),
-        schedule: Mutex::new(BTreeMap::new()),
+        schedule: Mutex::new(schedule),
     });
     *slot = Some(value.clone());
     Ok(value)
@@ -154,6 +186,9 @@ pub fn start(app: tauri::AppHandle) {
 }
 
 fn schedule_monitor_retry(center: &Center, provider: ProviderId) -> bool {
+    if !monitor_enabled(center, provider).unwrap_or(false) {
+        return false;
+    }
     let Ok(mut schedule) = lock(&center.schedule) else {
         return false;
     };
@@ -163,12 +198,14 @@ fn schedule_monitor_retry(center: &Center, provider: ProviderId) -> bool {
         return false;
     }
     let failures = previous.map_or(1, |entry| entry.failures.saturating_add(1));
+    let network_retry = previous.and_then(|entry| entry.network_retry);
     let next = now + chrono::Duration::seconds(scheduler::backoff_seconds(failures) as i64);
     schedule.insert(
         provider,
         RefreshSchedule {
             failures,
             next: Some(next),
+            network_retry,
             ..Default::default()
         },
     );
@@ -251,7 +288,7 @@ fn refresh(
     let _gate = center.gates[&provider]
         .try_lock()
         .map_err(|_| AppError::new("BUSY", "该服务商正在刷新，请稍后"))?;
-    if mode == RefreshMode::Monitor && !monitor_enabled(center, provider)? {
+    if !refresh_allowed(center, provider, mode)? {
         return Ok(());
     }
     let cache = database::latest_snapshot(&*lock(&center.db)?, provider)?;
@@ -318,6 +355,19 @@ fn refresh(
         outcome = providers::rejected_secret(provider);
     }
     let success = outcome.snapshot.status == ProviderStatus::Ok;
+    let network_failure = !success && (outcome.timed_out
+        || matches!(outcome.http_status, Some(408 | 504))
+        || outcome.snapshot.error.as_ref().is_some_and(|error| {
+            error.retryable && matches!(error.code.as_str(), "NETWORK" | "TIMEOUT")
+        }));
+    let now = Utc::now();
+    let (failures, previous_network) = {
+        let schedules = lock(&center.schedule)?;
+        let previous = schedules.get(&provider);
+        let failures = if success { 0 } else { previous.map_or(1, |item| item.failures.saturating_add(1)) };
+        (failures, previous.and_then(|item| item.network_retry))
+    };
+    let network_retry = network_failure.then(|| scheduler::NetworkRetry::after_failure(previous_network, now));
     if !success {
         // Do not persist snippets of failed upstream responses.
         outcome.snapshot.debug_note = None;
@@ -339,6 +389,14 @@ fn refresh(
     {
         let db = lock(&center.db)?;
         database::record_snapshot(&db, &outcome.snapshot, success)?;
+        if let Some(retry) = network_retry {
+            database::set_setting(&db, &network_retry_key(provider), &serde_json::to_string(&retry)?)?;
+            if mode != RefreshMode::Manual && monitor_setting(&db, provider).unwrap_or(false) {
+                messages.extend(alerts::record_network_notice(&db, provider, now).unwrap_or_default());
+            }
+        } else if previous_network.is_some() {
+            database::remove_setting(&db, &network_retry_key(provider))?;
+        }
         if success {
             let rules = database::list_alert_rules(&db)?;
             let fired = alerts::collect(&rules, &outcome.snapshot, Utc::now(), |id| {
@@ -352,7 +410,7 @@ fn refresh(
                 database::insert_alert_event(
                     &db,
                     &event.rule_id,
-                    provider,
+                    AlertProvider::Remote(provider),
                     &event.metric,
                     &event.message,
                 )?;
@@ -360,17 +418,9 @@ fn refresh(
             }
         }
     }
-    let mut schedules = lock(&center.schedule)?;
-    let failures = if success {
-        0
-    } else {
-        schedules
-            .get(&provider)
-            .map(|v| v.failures)
-            .unwrap_or(0)
-            .saturating_add(1)
-    };
-    let next = if !success
+    let next = if let Some(retry) = network_retry {
+        Some(retry.next)
+    } else if !success
         && outcome
             .snapshot
             .error
@@ -389,12 +439,11 @@ fn refresh(
             retry_after_secs: outcome.retry_after_secs,
             failure_count: failures,
             schema_error: outcome.schema_error,
-            timed_out: outcome.timed_out,
         }) {
             scheduler::RefreshDecision::AfterSeconds(seconds) => i64::try_from(seconds)
                 .ok()
                 .and_then(chrono::Duration::try_seconds)
-                .and_then(|delay| Utc::now().checked_add_signed(delay)),
+                .and_then(|delay| now.checked_add_signed(delay)),
             _ => None,
         }
     };
@@ -407,19 +456,17 @@ fn refresh(
     } else {
         None
     };
-    schedules.insert(provider, RefreshSchedule { failures, next, retry_on_login_after });
-    drop(schedules);
+    lock(&center.schedule)?.insert(provider, RefreshSchedule { failures, next, retry_on_login_after, network_retry });
     let _ = app.emit("quota-updated", provider.as_str());
     for message in messages {
-        use tauri_plugin_notification::NotificationExt;
-        let _ = app
-            .notification()
-            .builder()
-            .title("用量中心提醒")
-            .body(message)
-            .show();
+        notify(app, message);
     }
     Ok(())
+}
+
+fn notify(app: &tauri::AppHandle, message: String) {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = app.notification().builder().title("用量中心提醒").body(message).show();
 }
 
 #[derive(Serialize)]
@@ -430,6 +477,7 @@ pub struct CenterData {
     events: Vec<model::AlertEvent>,
     monitors: BTreeMap<String, bool>,
     next_refresh: BTreeMap<String, Option<String>>,
+    network_backoff: Vec<ProviderId>,
 }
 fn data(app: &tauri::AppHandle) -> Result<CenterData, AppError> {
     let center = center(app)?;
@@ -438,7 +486,10 @@ fn data(app: &tauri::AppHandle) -> Result<CenterData, AppError> {
         .map(|p| overview(app, &center, p))
         .collect::<Result<_, _>>()?;
     let db = lock(&center.db)?;
-    let rules = database::list_alert_rules(&db)?;
+    let rules = database::list_alert_rules(&db)?
+        .into_iter()
+        .filter(|rule| matches!(rule.provider, AlertProvider::Remote(_)))
+        .collect();
     let events = database::list_alert_events(&db, 100)?;
     let monitors = ProviderId::ALL
         .into_iter()
@@ -451,16 +502,19 @@ fn data(app: &tauri::AppHandle) -> Result<CenterData, AppError> {
         })
         .collect::<Result<_, AppError>>()?;
     drop(db);
-    let next_refresh = lock(&center.schedule)?
+    let schedule = lock(&center.schedule)?;
+    let next_refresh = schedule
         .iter()
         .map(|(p, item)| (p.as_str().into(), item.next.map(|v| v.to_rfc3339())))
         .collect();
+    let network_backoff = schedule.iter().filter_map(|(provider, entry)| entry.network_retry.map(|_| *provider)).collect();
     Ok(CenterData {
         providers,
         rules,
         events,
         monitors,
         next_refresh,
+        network_backoff,
     })
 }
 #[tauri::command]
@@ -600,7 +654,10 @@ pub async fn quota_credential(
             next.delete_named(provider, Some(&slot))?
         }
         *vault = next;
-        lock(&c.schedule)?.remove(&provider);
+        let mut schedule = lock(&c.schedule)?;
+        if schedule.get(&provider).is_some_and(|entry| entry.network_retry.is_none()) {
+            schedule.remove(&provider);
+        }
         Ok(())
     })
     .await
@@ -621,7 +678,7 @@ pub async fn quota_rule(
         let db = lock(&c.db)?;
         let rule = database::list_alert_rules(&db)?
             .into_iter()
-            .find(|r| r.id == id)
+            .find(|r| r.id == id && matches!(r.provider, AlertProvider::Remote(_)))
             .ok_or_else(|| AppError::new("RULE", "规则不存在"))?;
         if rule.metric.contains("percent") && threshold > 100.0 {
             return Err(AppError::new("BAD_THRESHOLD", "百分比不能大于100"));
@@ -635,6 +692,52 @@ pub async fn quota_rule(
 #[cfg(test)]
 mod monitoring_tests {
     use super::*;
+
+    #[test]
+    fn network_retry_survives_restart_and_blocks_both_automatic_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("quota.db");
+        let provider = ProviderId::Codex;
+        let now = Utc::now();
+        let retry = scheduler::NetworkRetry::after_failure(None, now);
+        {
+            let db = database::open(&path).unwrap();
+            database::set_setting(&db, &network_retry_key(provider), &serde_json::to_string(&retry).unwrap()).unwrap();
+        }
+        let db = database::open(&path).unwrap();
+        let restored = restore_network_retries(&db).unwrap();
+        let paused = restored.get(&provider);
+        assert_eq!(paused.unwrap().network_retry, Some(retry));
+        assert!(!monitor_due(paused, retry.next - chrono::Duration::seconds(1)));
+        assert!(!subscription_due(paused, None, retry.next - chrono::Duration::seconds(1)));
+        assert!(monitor_due(paused, retry.next));
+        assert!(subscription_due(paused, None, retry.next));
+        assert!(monitor_due(restored.get(&ProviderId::Kimi), now));
+        database::remove_setting(&db, &network_retry_key(provider)).unwrap();
+        assert!(restore_network_retries(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn refresh_modes_share_the_persisted_monitor_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        database::migrate(&db).unwrap();
+        let center = Center {
+            db: Mutex::new(db),
+            vault: Mutex::new(security::Vault::open(&dir.path().join("secrets.dat")).unwrap()),
+            transport: Mutex::new(None), gates: BTreeMap::new(), schedule: Mutex::new(BTreeMap::new()),
+        };
+        let provider = ProviderId::Codex;
+        assert!(refresh_allowed(&center, provider, RefreshMode::Manual).unwrap());
+        for mode in [RefreshMode::Monitor, RefreshMode::VisibleSubscription] {
+            assert!(!refresh_allowed(&center, provider, mode).unwrap());
+            database::set_setting(&lock(&center.db).unwrap(), "monitor_codex", "true").unwrap();
+            assert!(refresh_allowed(&center, provider, mode).unwrap());
+            assert!(!refresh_allowed(&center, ProviderId::Grok, mode).unwrap());
+            database::set_setting(&lock(&center.db).unwrap(), "monitor_codex", "false").unwrap();
+            assert!(!refresh_allowed(&center, provider, mode).unwrap());
+        }
+    }
 
     #[test]
     fn background_refresh_skips_future_and_paused_schedules() {

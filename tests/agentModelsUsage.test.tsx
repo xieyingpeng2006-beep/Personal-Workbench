@@ -15,7 +15,7 @@ vi.mock("../src/lib/agentStream", () => ({ AgentStream: class {
   start(history: unknown, tools: unknown, callbacks: { done: typeof stream.done }, options: unknown) { stream.start(history, tools, options); stream.done = callbacks.done; }
   cancel() {} dispose() {}
 } }));
-vi.mock("../src/lib/db", () => ({ readAgentProfile: vi.fn().mockResolvedValue(null), loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]), getUsageDashboard: vi.fn() }));
+vi.mock("../src/lib/db", () => ({ readAgentProfile: vi.fn().mockResolvedValue(null), loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listSessionMemory: vi.fn().mockResolvedValue([]), getUsageDashboard: vi.fn() }));
 vi.mock("../src/components/PetOverlay", () => ({ PetOverlay: () => null, PetMenuPanel: () => null, petAnim: () => "", WHISPERS: [] }));
 const state = { schedule: [], todo: [], txn: [], accounts: [], settings: { budget: 0, reduceTransparency: false, taskFile: "" } };
 const dashboard = () => ({ week: { calls: 2, token_in: 100, token_out: 20 }, month: { calls: 4, token_in: 300, token_out: 40 }, total: { calls: 9, token_in: 1000, token_out: 500 }, days: fillUsageDays([{ day: "2026-10-26", calls: 2, token_in: 100, token_out: 20 }], "2026-10-26") });

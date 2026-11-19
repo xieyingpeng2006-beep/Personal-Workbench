@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
 import { deleteAgentSessions, initDb, loadAgentSessions, saveAgentSession } from "../src/lib/db";
+import { importDeepSeekSessions, type AgentSession } from "../src/lib/agentConversation";
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 vi.mock("@tauri-apps/api/core", () => ({ invoke:vi.fn() }));
 vi.mock("@tauri-apps/plugin-sql", () => ({ default:{ get:vi.fn() } }));
@@ -27,6 +28,18 @@ beforeEach(async () => {
   for(const id of ["one","two"]) await saveAgentSession({id,mode:"chat",title:id,updated:10,chat:[],history:[],plan:[],artifacts:[],pinned:id==="one"});
 });
 afterEach(()=>sqlite.close());
+it("updates only imported IDs, retaining local metadata and skipping collisions and duplicate revisions", async () => {
+  const source: AgentSession = { id: "deepseek-web:one", mode: "chat", origin: "deepseek-web", title: "云端", updated: 50, chat: [], history: [], plan: [], artifacts: [] };
+  await saveAgentSession({ ...source, title: "本地标题", titleLocked: true, pinned: true, updated: 1 });
+  await saveAgentSession({ ...source, id: "deepseek-web:collision", origin: undefined, updated: 2 });
+  const select = vi.spyOn(Database.get("sqlite:workbench.db"), "select");
+  expect(await importDeepSeekSessions([source, { ...source, updated: 10 }, { ...source, id: "deepseek-web:collision" }])).toBe(1);
+  expect(select).toHaveBeenCalledTimes(1);
+  expect(select.mock.calls[0][1]).toEqual([source.id, "deepseek-web:collision"]);
+  const saved = sqlite.prepare("SELECT payload FROM agent_session WHERE id=?").get(source.id);
+  expect(JSON.parse(saved.payload)).toMatchObject({ title: "本地标题", titleLocked: true, pinned: true, updated: 50 });
+  expect(await importDeepSeekSessions([source])).toBe(0);
+});
 it("loads and saves Agent data after the frontend DB module is re-evaluated", async () => {
   const profile = '{"name":"旧助手配置"}';
   sqlite.prepare("INSERT INTO meta VALUES ('agent_profile', ?)").run(profile);

@@ -5,9 +5,9 @@ import { Icon } from "../lib/icons";
 import { validAppIcon } from "../lib/appIconUpload";
 
 const logos: Record<string, string> = {
-  iqiyi: "iqiyi.ico", youku: "youku.ico", tencent: "tencent.ico", bilibili: "bilibili.svg",
-  netease: "neteasecloudmusic.svg", qqmusic: "qqmusic.ico", kugou: "kugou.ico",
-  chatgpt: "openai.svg", deepseek: "deepseek-color.svg", kimi: "kimi-color.svg", doubao: "doubao-color.svg",
+  iqiyi: "video.svg", youku: "video.svg", tencent: "video.svg", bilibili: "video.svg",
+  netease: "music.svg", qqmusic: "music.svg", kugou: "music.svg",
+  chatgpt: "assistant.svg", deepseek: "assistant.svg", kimi: "assistant.svg", doubao: "assistant.svg",
 };
 
 export function AppBrandIcon({ app, size = 20 }: { app: AppEntry; size?: number }) {

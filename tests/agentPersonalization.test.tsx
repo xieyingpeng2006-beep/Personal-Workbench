@@ -53,9 +53,9 @@ it("allows manual memory CRUD and keeps failed deletion reviewable", async () =>
   fireEvent.click(screen.getByRole("button",{name:"编辑记忆 喜欢中文"}));
   fireEvent.change(screen.getByLabelText("记忆内容"),{target:{value:"喜欢简短中文"}});
   fireEvent.click(screen.getByRole("button",{name:"保存记忆"})); await screen.findByText("记忆已保存");
-  expect(editMemory).toHaveBeenCalledWith("m1","喜欢简短中文");
+  expect(editMemory).toHaveBeenCalledWith("m1","喜欢简短中文","chat");
   fireEvent.change(screen.getByLabelText("记忆内容"),{target:{value:"使用 Windows"}});
-  fireEvent.click(screen.getByRole("button",{name:"添加记忆"})); await waitFor(()=>expect(saveMemory).toHaveBeenCalledWith("使用 Windows"));
+  fireEvent.click(screen.getByRole("button",{name:"添加记忆"})); await waitFor(()=>expect(saveMemory).toHaveBeenCalledWith("使用 Windows","chat"));
   await waitFor(()=>expect((screen.getByRole("button",{name:"删除记忆 喜欢中文"}) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole("button",{name:"删除记忆 喜欢中文"})); expect(deleteMemory).not.toHaveBeenCalled();
   vi.mocked(deleteMemory).mockRejectedValueOnce(Error("disk full"));

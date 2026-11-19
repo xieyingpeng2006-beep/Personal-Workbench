@@ -64,7 +64,7 @@ pub fn fetch(
             &format!("{}{ACCOUNT_PATH}", region.origin()),
             key,
         ) {
-            Probe::Ready(body) => match parse_wallet(&body) {
+            Probe::Ready(body) => match parse_wallet(&body, region) {
                 Some(balance) => {
                     collected.balances.push(balance);
                     collected.success = true;
@@ -439,7 +439,7 @@ fn percent_window(
     }
 }
 
-pub fn parse_wallet(body: &str) -> Option<MonetaryBalance> {
+fn parse_wallet(body: &str, region: GlmRegion) -> Option<MonetaryBalance> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     if business_error(&value).is_some() {
         return None;
@@ -458,7 +458,11 @@ pub fn parse_wallet(body: &str) -> Option<MonetaryBalance> {
     let currency = data
         .get("currency")
         .and_then(|item| item.as_str())
-        .unwrap_or("CNY");
+        .filter(|item| !item.trim().is_empty())
+        .unwrap_or(match region {
+            GlmRegion::Cn => "CNY",
+            GlmRegion::Global => "USD",
+        });
     let granted = data
         .get("giveAmount")
         .and_then(number_of)
@@ -870,6 +874,7 @@ mod tests {
 
     #[test]
     fn wallet_uses_cash_balance_or_available_minus_granted_never_recharge_amount() {
+        let parse_wallet = |body| super::parse_wallet(body, GlmRegion::Cn);
         assert!(parse_wallet(r#"{"code":404}"#).is_none());
         // 旧钱包形状：cashBalance 优先。
         let legacy = parse_wallet(include_str!("../fixtures/glm/wallet_v1.json")).expect("wallet");
@@ -898,6 +903,14 @@ mod tests {
         assert_eq!(with_grant.available, Some(12.0));
         assert_eq!(with_grant.cash, Some(10.0));
         assert_eq!(with_grant.granted, Some(2.0));
+    }
+
+    #[test]
+    fn wallet_uses_region_currency_when_the_response_omits_it() {
+        let wallet = parse_wallet(r#"{"data":{"balance":7.5}}"#, GlmRegion::Global).unwrap();
+        assert_eq!(wallet.currency, "USD");
+        let wallet = parse_wallet(r#"{"data":{"balance":7.5,"currency":"USD"}}"#, GlmRegion::Cn).unwrap();
+        assert_eq!(wallet.currency, "USD");
     }
 
     #[test]

@@ -1,21 +1,29 @@
-import { loadAgentSessions, loadAgentSession, saveAgentSession, deleteAgentSessions } from "./db";
+import { loadAgentSessions, loadAgentSession, loadImportMetadata, saveAgentSession, deleteAgentSessions, saveImportedDeepSeekSessions } from "./db";
+import { DEEPSEEK_IMPORT_BATCH } from "./deepseekChatArchive";
 import type { ChatAttachment } from "./agentAttachments";
 import type { AgentMode, WorkArtifact, WorkStep } from "./agentWork";
 import type { WebReference } from "./agentResearch";
+import type { SessionReference } from "./agentSessionReferences";
 export type ModelMessage = Record<string, unknown>;
-export interface ChatMessage { role: "user" | "assistant"; content: string; attachments?: ChatAttachment[]; img?: string; sources?: WebReference[] }
+export interface MessageQuote {
+  id: string; sessionId: string; title: string; mode: AgentMode; role: ChatMessage["role"]; text: string;
+}
+export type MessageQuoteSource = Omit<MessageQuote, "text">;
+export interface ChatMessage { role: "user" | "assistant"; content: string; attachments?: ChatAttachment[]; img?: string; sources?: WebReference[]; references?: SessionReference[]; quotes?: MessageQuoteSource[] }
 export interface Workspace { id: string; path: string }
 export interface AgentSession {
   id: string; mode: AgentMode; title: string; updated: number;
+  surface?: "side";
+  origin?: "deepseek-web";
   chat: ChatMessage[]; history: ModelMessage[]; plan: WorkStep[]; artifacts: WorkArtifact[];
   workspace?: Workspace;
   pinned?: boolean;
   titleLocked?: boolean;
   lastUsage?: { input: number; output: number; model: string };
 }
-export type AgentSessionSummary = Pick<AgentSession, "id" | "mode" | "title" | "updated" | "pinned">;
-export function newSession(mode: AgentMode): AgentSession {
-  return { id: crypto.randomUUID(), mode, title: "新会话", updated: Date.now(), chat: [], history: [], plan: [], artifacts: [] };
+export type AgentSessionSummary = Pick<AgentSession, "id" | "mode" | "title" | "updated" | "pinned" | "surface" | "origin">;
+export function newSession(mode: AgentMode, surface?: AgentSession["surface"]): AgentSession {
+  return { id: crypto.randomUUID(), mode, surface, title: "新会话", updated: Date.now(), chat: [], history: [], plan: [], artifacts: [] };
 }
 export function isBlankSession(session: AgentSession): boolean {
   return !session.chat.length && !session.history.length && !session.plan.length && !session.artifacts.length
@@ -55,6 +63,34 @@ export async function readSession(id: string): Promise<AgentSession> {
   await queue.catch(() => {});
   if (deleted.has(id)) throw Error("会话已删除");
   return unsaved.get(id) ?? await loadAgentSession(id);
+}
+export function importDeepSeekSessions(sessions: AgentSession[]) {
+  const task = queue.catch(() => {}).then(async () => {
+    if (sessions.some(session => session.origin !== "deepseek-web" || !session.id.startsWith("deepseek-web:"))) throw Error("导入会话来源无效");
+    if (sessions.length > DEEPSEEK_IMPORT_BATCH) throw Error("导入批次过大");
+    const latest = new Map<string, AgentSession>();
+    for (const session of sessions) {
+      const current = latest.get(session.id);
+      if (!current || session.updated > current.updated) latest.set(session.id, session);
+    }
+    const existing = new Map((await loadImportMetadata([...latest.keys()])).map(session => [session.id, session]));
+    const changed: AgentSession[] = [];
+    for (const session of latest.values()) {
+      const old = existing.get(session.id);
+      if (!old) changed.push(session);
+      else if (old.origin === "deepseek-web" && session.updated > old.updated) {
+        changed.push({ ...session, ...(old.titleLocked ? { title: old.title, titleLocked: true } : {}), pinned: !!old.pinned });
+      }
+    }
+    if (changed.length) await saveImportedDeepSeekSessions(changed);
+    for (const session of changed) deleted.delete(session.id);
+    return changed;
+  });
+  queue = task;
+  return task.then(changed => {
+    if (changed.length) notifySessions(changed.map(session => session.id));
+    return changed.length;
+  });
 }
 export function persistSession(session: AgentSession): Promise<void> {
   const copy = structuredClone(session);

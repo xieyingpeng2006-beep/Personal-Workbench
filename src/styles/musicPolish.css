@@ -1,12 +1,16 @@
 /* The lyric viewport owns the free stage height; its spacers center either end. */
 .mp-record .mp-disc { box-shadow:inset 0 0 0 2px rgba(204,224,244,.25),inset 0 0 0 6px rgba(255,255,255,.06); }
-.mp-main > .mp-lyric-panel { height:82%; }
+.mp-main > .mp-lyric-panel { height:92%; max-width:min(54%,840px); }
+.mp-main > .mp-lyric-panel :is(.mp-line,.mp-untimed-lyrics) { font-size:clamp(17px,1.45vw,22px); }
+@media(min-width:651px) {
+  .music-stage > .mp-main:not(.mp-local-stage) { gap:clamp(24px,3vw,48px); }
+}
+@media(max-width:650px) {
+  .music-stage > .mp-main:not(.mp-local-stage) { min-height:max-content; }
+  .mp-main > .mp-lyric-panel { height:clamp(240px,40vh,360px); max-width:none; }
+}
 .mp-local > .music-stage { flex-basis:34vh; min-height:200px; }
 .mp-local .music-stage > .mp-local-stage { flex:none; width:100%; max-width:960px; margin-inline:auto; grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr); gap:clamp(28px,4cqw,64px); padding:10px 24px; }
-@media(min-width:900px) {
-  .mp-local.mp-drawer-left > .music-stage { margin-left:416px; }
-  .mp-local.mp-drawer-right > .music-stage { margin-right:416px; }
-}
 @media(max-width:700px) {
   .mp-local .music-stage > .mp-local-stage { gap:20px; padding-inline:12px; }
 }

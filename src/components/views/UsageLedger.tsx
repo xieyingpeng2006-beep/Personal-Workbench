@@ -44,7 +44,7 @@ function DailyTrend({ days }: { days: UsageDay[] }) {
   </section>;
 }
 
-export function UsageLedger({ active }: { active: boolean }) {
+export function UsageLedger({ active, initialProvider = "" }: { active: boolean; initialProvider?: string }) {
   const [modelLabel, setModelLabel] = useState(loadUsageModelLabels);
   useEffect(() => {
     const reload = () => setModelLabel(loadUsageModelLabels);
@@ -55,7 +55,7 @@ export function UsageLedger({ active }: { active: boolean }) {
       window.removeEventListener("storage", reload);
     };
   }, []);
-  const [filter, setFilter] = useState<UsageFilter>(() => ({ ...usageRange(30), provider: "", model: "" }));
+  const [filter, setFilter] = useState<UsageFilter>(() => ({ ...usageRange(30), provider: initialProvider, model: "" }));
   const [period, setPeriod] = useState(30);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [version, setVersion] = useState(0);

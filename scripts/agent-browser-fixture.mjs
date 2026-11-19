@@ -14,7 +14,9 @@ export function installAgentFixture({dark}) {
           if (command === 'plugin:sql|select') {
             if (args.query === 'SELECT 1 AS ready') { await new Promise(resolve=>setTimeout(resolve,180)); return [{ready:1}]; }
             if(args.query.includes('FROM meta WHERE key=') && args.values[0]==='agent_profile') { const profile=localStorage.getItem('_fixture_profile'); return profile ? [{value:profile}] : []; }
-            if(args.query.includes('FROM memory')) return JSON.parse(localStorage.getItem('_fixture_memory')||'[]');
+            if(args.query.includes('FROM memory')) return JSON.parse(localStorage.getItem('_fixture_memory')||'[]')
+              .filter(row => (row.scope ?? 'legacy') === args.values[0]
+                && (!args.query.includes('source_session_id=') || row.source_session_id === args.values[1] || (args.values[2] && row.source_session_id == null)));
             if(args.query.includes('FROM agent_session')) { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); if(args.query.includes('WHERE id=')) return sessions[args.values[0]] ? [{payload:JSON.stringify(sessions[args.values[0]])}] : []; return Object.values(sessions).sort((a,b)=>b.updated-a.updated); }
             if (args.query.includes('AS week_in')) return [{ calls: 80, token_in: 420000, token_out: 180000, week_in: 70000, week_out: 30000, week_calls: 12, month_in: 210000, month_out: 90000, month_calls: 40 }];
             if (args.query.includes('GROUP BY day')) return Array.from({ length: 30 }, (_, i) => { const day = new Date(); day.setDate(day.getDate() - 29 + i); const label = `${day.getFullYear()}-${String(day.getMonth()+1).padStart(2,'0')}-${String(day.getDate()).padStart(2,'0')}`; return { day: label, token_in: (i % 6 + 1) * 800, token_out: (i % 4 + 1) * 300, calls: 2 }; });
@@ -23,9 +25,9 @@ export function installAgentFixture({dark}) {
           if (command === 'plugin:sql|execute') {
             if(args.query.includes('INSERT INTO meta') && args.values[0]==='agent_profile') localStorage.setItem('_fixture_profile',args.values[1]);
             const memory=JSON.parse(localStorage.getItem('_fixture_memory')||'[]');
-            if(args.query.startsWith('INSERT INTO memory')) memory.unshift({id:args.values[0],content:args.values[1],created_at:args.values[2]});
-            if(args.query.startsWith('UPDATE memory')) { const row=memory.find(r=>r.id===args.values[0]);if(row)row.content=args.values[1]; }
-            if(args.query.startsWith('DELETE FROM memory')) { const i=memory.findIndex(r=>r.id===args.values[0]);if(i>=0)memory.splice(i,1); }
+            if(args.query.startsWith('INSERT INTO memory')) memory.unshift({id:args.values[0],content:args.values[1],created_at:args.values[2],scope:args.values[3],source_session_id:args.values[4]});
+            if(args.query.startsWith('UPDATE memory')) { const row=memory.find(r=>r.id===args.values[0] && (r.scope ?? 'legacy')===args.values[2]);if(!row)return [0,null];row.content=args.values[1]; }
+            if(args.query.startsWith('DELETE FROM memory')) { const i=memory.findIndex(r=>r.id===args.values[0] && (r.scope ?? 'legacy')===args.values[1]);if(i<0)return [0,null];memory.splice(i,1); }
             localStorage.setItem('_fixture_memory',JSON.stringify(memory)); if(args.query.includes('INSERT INTO agent_session')) { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); sessions[args.values[0]]=JSON.parse(args.values[3]); localStorage.setItem('_fixture_sessions',JSON.stringify(sessions)); } return [1,1]; }
           if (command === 'execute_transaction') { const sessions=JSON.parse(localStorage.getItem('_fixture_sessions')||'{}'); for(const s of args.statements) if(s.query==='DELETE FROM agent_session WHERE id=$1') delete sessions[s.values[0]]; localStorage.setItem('_fixture_sessions',JSON.stringify(sessions)); return null; }
           if (command === 'plugin:event|listen') { listeners.set(args.event, args.handler); return ++sequence; }

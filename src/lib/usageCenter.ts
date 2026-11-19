@@ -7,6 +7,9 @@ import { emptyUsage, type UsageTotal, type UsageDay } from "./agentUsage";
 export const usageProviders = providerAccountNames;
 export const USAGE_PREVIEW_SIZE = 6;
 export const USAGE_PAGE_SIZE = 25;
+export const ledgerApiProviders = ["gemini", "custom"] as const;
+export type LedgerApiProvider = (typeof ledgerApiProviders)[number];
+export const API_CARD_DAYS = 30;
 
 const paidTiers: Partial<Record<ProviderId, Record<string, string>>> = {
   codex: {

@@ -354,7 +354,7 @@ mod tests {
     fn dpapi_file_roundtrip_does_not_store_plaintext() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("secrets.dat");
-        let plaintext = "sk-unit-test-key-not-for-network";
+        let plaintext = "local-dpapi-roundtrip-fixture-001";
         let mut vault = Vault::open(&path).expect("open");
         vault.set(ProviderId::Deepseek, plaintext).expect("set");
 

@@ -47,14 +47,25 @@ function quotaFixture({ failFrontendLoad }) {
       },
     };
   });
-  const rules = providers.map(({provider}) => ({ provider, id: provider, threshold: 15, operator: "lt", enabled: true, cooldownMinutes: 30, metric: "balance.available" }));
-  const fixture = { providers, monitors: {}, nextRefresh: {}, rules, events: [
+  const rule = (id, provider, metric, threshold, enabled = true) => ({ id, provider, metric, threshold, enabled, operator: "lt", cooldownMinutes: 30 });
+  const rules = ["deepseek", "kimi", "glm", "qwen"].flatMap(provider => ["CNY", "USD"].map(currency =>
+    rule(`${provider}-${currency}`, provider, `balance.available.${currency}`, 20, provider !== "glm")));
+  rules.push(
+    rule("glm-weekly", "glm", "quota.weekly.remaining_percent", 10),
+    rule("codex-weekly", "codex", "quota.weekly.remaining_percent", 15),
+    rule("grok-credits", "grok", "quota.subscription.remaining_percent", 15),
+  );
+  const fixture = { providers, monitors: {}, nextRefresh: {}, networkBackoff: [], rules, events: [
     { id: 1, provider: "deepseek", message: "DeepSeek 当前 3.21 USD，阈值 20 USD", createdAt: now },
     { id: 2, provider: "codex", message: "Codex 当前 10.00 %，阈值 20.00 %", createdAt: now },
   ] };
   window.quotaTest = { calls: [], error: false, failCredential: false, empty: false, delayUsage: false, loginProviders: [], fixture };
   window.backgroundResets = [];
   window.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
+    if (command === "plugin:opener|open_url") {
+      window.quotaTest.openedUrl = args.url;
+      return;
+    }
     if (failFrontendLoad && command === "plugin:sql|select" && args.query === "SELECT 1 AS ready") throw new Error("合成前端初始化探测失败");
     if (command === "agent_audio_key") {
       if (args.key !== null) localStorage.setItem("_fixture_audio_configured", args.key ? "1" : "0");
@@ -268,6 +279,57 @@ try {
     await page.evaluate(() => { window.quotaTest.error = false; });
     await center.getByRole("button", { name: "重试读取" }).click();
     await center.getByText("56.78 CNY", { exact: true }).waitFor();
+    const cards = center.getByRole("group", { name: "选择服务商" });
+    const geminiCard = cards.getByRole("button", { name: /^Gemini/ });
+    const gatewayCard = cards.getByRole("button", { name: /^第三方 API/ });
+    await geminiCard.getByText("待配置", { exact: true }).waitFor();
+    assert.equal(await cards.getByRole("button").count(), 8);
+    if (width >= 1440) assert.equal(await cards.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length), 4);
+    insert.run("card-gemini", "gemini/models/gemini-card", "none", 115, 42, 200, Date.now() - 3600000);
+    insert.run("card-custom", "custom/gateway/card", "none", 17, 9, 200, Date.now() - 3600000);
+    await page.evaluate(() => {
+      window.quotaTest.empty = false;
+      localStorage.setItem("_fixture_provider_keys", JSON.stringify({ custom: true }));
+      localStorage.setItem("_fixture_provider_config", JSON.stringify({ custom: { baseUrl: "https://gateway.example.test/v1", region: "cn", workspace: "" } }));
+      window.__emit("llm-usage-updated", null);
+    });
+    await geminiCard.getByText("157 Token").waitFor();
+    await gatewayCard.getByText("26 Token").waitFor();
+    await gatewayCard.getByText("已配置", { exact: true }).waitFor();
+    await geminiCard.click();
+    const geminiUsage = center.getByRole("region", { name: "Gemini API 用量", exact: true });
+    await geminiUsage.getByText("115", { exact: true }).waitFor();
+    await geminiUsage.getByRole("button", { name: "AI Studio 用量" }).click();
+    assert.equal(await page.evaluate(() => window.quotaTest.openedUrl), "https://aistudio.google.com/usage");
+    await geminiUsage.getByRole("button", { name: "AI Studio 账单" }).click();
+    assert.equal(await page.evaluate(() => window.quotaTest.openedUrl), "https://aistudio.google.com/billing");
+    await geminiUsage.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: prefix + "-gemini-card.png" });
+    await geminiUsage.getByRole("button", { name: "查看本地用量" }).click();
+    assert.equal(await center.getByLabel("服务商", { exact: true }).inputValue(), "gemini");
+    await metrics.getByText("157", { exact: true }).waitFor();
+    await selectPage("服务商额度");
+    await gatewayCard.click();
+    const gatewayUsage = center.getByRole("region", { name: "第三方 API 用量", exact: true });
+    await gatewayUsage.getByText(/gateway\.example\.test/).waitFor();
+    await page.evaluate(() => { window.quotaTest.failUsage = true; });
+    await gatewayUsage.getByRole("button", { name: "刷新本地数据" }).click();
+    await gatewayUsage.getByText(/当前显示上次读取的数据/).waitFor();
+    assert(await gatewayUsage.getByText("17", { exact: true }).isVisible());
+    await page.evaluate(() => { window.quotaTest.failUsage = false; });
+    await gatewayUsage.getByRole("button", { name: "刷新本地数据" }).click();
+    await gatewayUsage.getByText(/当前显示上次读取的数据/).waitFor({ state: "hidden" });
+    await gatewayUsage.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: prefix + "-gateway-card.png" });
+    await gatewayUsage.getByRole("button", { name: "管理第三方凭据与模型" }).click();
+    assert.equal(await center.getByRole("group", { name: "配置 API 服务商" }).getByRole("button", { name: "第三方 API", exact: true }).getAttribute("aria-pressed"), "true");
+    await page.evaluate(() => {
+      localStorage.removeItem("_fixture_provider_keys");
+      localStorage.removeItem("_fixture_provider_config");
+    });
+    db.prepare("DELETE FROM llm_usage WHERE id IN ('card-gemini', 'card-custom')").run();
+    await selectPage("服务商额度");
+    await cards.getByRole("button", { name: /^深度求索DeepSeek/ }).click();
     const membership = center.locator(".uc-provider-card .uc-provider-title .uc-member-badge");
     const badgeBackground = dark ? "rgb(62, 48, 25)" : "rgb(255, 243, 207)";
     assert.deepEqual(await membership.evaluateAll(chips => chips.map(chip => {
@@ -286,12 +348,14 @@ try {
       const { calls, fixture } = window.quotaTest;
       const item = fixture.providers.find(provider => provider.provider === "deepseek");
       item.snapshot.error = { code: "TIMEOUT", message: "合成自动监测请求超时", retryable: true };
-      fixture.nextRefresh.deepseek = new Date(Date.now() + 120_000).toISOString();
+      fixture.nextRefresh.deepseek = new Date(Date.now() + 15 * 60_000).toISOString();
+      fixture.networkBackoff = ["deepseek"];
+      fixture.events.unshift({ id: 4, provider: "deepseek", metric: "monitor.network", message: "DeepSeek 额度自动监测暂时无法连接。请检查网络，或确认所需的 VPN 已连接。自动重试已放缓。", createdAt: new Date().toISOString() });
       window.__emit("quota-updated", "deepseek");
       return calls.filter(call => call === "quota_refresh").length;
     });
     await center.getByText("合成自动监测请求超时").waitFor();
-    await center.getByText(/下次检查/).waitFor();
+    await center.getByText(/网络连接异常，已延长重试间隔 · 下次检查/).waitFor();
     assert(await center.getByText("56.78 CNY", { exact: true }).isVisible());
     assert.equal(await page.evaluate(() => window.quotaTest.calls.filter(call => call === "quota_refresh").length), refreshCount);
     await center.getByRole("button", { name: /ChatGPT/ }).click();
@@ -311,10 +375,23 @@ try {
       bars.map(bar => getComputedStyle(bar).getPropertyValue("--uc-progress-color").trim()));
     assert.equal(new Set(tones).size, 2);
     const weekly = subscription.getByRole("progressbar", { name: "每周 已用额度" });
+    const subscriptionRefreshes = () => page.evaluate(() => window.quotaTest.calls.filter(call => call === "quota_refresh_visible_subscription").length);
+    await center.getByText("仅手动刷新").waitFor();
+    const initialRefreshes = await subscriptionRefreshes();
+    assert.equal(initialRefreshes, 0, "Opening subscription detail must respect the disabled switch");
     await page.evaluate(() => {
       window.quotaTest.nextSubscriptionPercent = 91;
       window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
     });
+    await page.waitForTimeout(230);
+    assert.equal(await subscriptionRefreshes(), initialRefreshes);
+    assert.equal(await weekly.getAttribute("value"), "75");
+    const subscriptionMonitor = center.getByRole("checkbox", { name: "自动监测" });
+    await subscriptionMonitor.check();
+    await page.waitForFunction(() => window.quotaTest.fixture.monitors.codex === true);
+    await page.getByText("已保存。", { exact: true }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await subscription.locator('progress[aria-label="每周 已用额度"][data-tone="red"]').waitFor();
     assert.equal(await weekly.getAttribute("value"), "91");
     assert(!tones.includes(await weekly.evaluate(el => getComputedStyle(el).getPropertyValue("--uc-progress-color").trim())));
@@ -323,6 +400,17 @@ try {
       window.dispatchEvent(new Event("focus"));
     });
     await subscription.locator('progress[aria-label="每周 已用额度"][data-tone="yellow"]').waitFor();
+    await subscriptionMonitor.uncheck();
+    await center.getByText("仅手动刷新").waitFor();
+    const disabledRefreshes = await subscriptionRefreshes();
+    await page.evaluate(() => {
+      window.quotaTest.nextSubscriptionPercent = 99;
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForTimeout(230);
+    assert.equal(await subscriptionRefreshes(), disabledRefreshes);
+    assert.equal(await weekly.getAttribute("value"), "75");
     await center.getByRole("region", { name: "额外 Credits" }).getByText("25 Credits").waitFor();
     await center.getByRole("region", { name: "API Key 与按量用量" }).getByRole("button", { name: "OpenAI API 用量" }).waitFor();
     await center.getByRole("region", { name: "订阅额度", exact: true }).scrollIntoViewIfNeeded();
@@ -344,11 +432,50 @@ try {
     await page.screenshot({ path: prefix + "-history.png" });
     await selectPage("提醒规则");
     await center.getByText("ChatGPT 当前 10.00 %，阈值 20.00 %", { exact: true }).waitFor();
-    const rule = center.getByLabel("深度求索DeepSeek 提醒阈值");
-    await rule.fill("22");
-    await rule.locator("xpath=ancestor::form").getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByText("已保存。", { exact: true }).waitFor();
-    assert.equal(await rule.inputValue(), "22");
+    await center.getByText(/DeepSeek 额度自动监测暂时无法连接.*VPN/).waitFor();
+    const thresholds = center.getByRole("region", { name: "阈值设置", exact: true });
+    const deepseek = thresholds.getByRole("region", { name: "深度求索DeepSeek", exact: true });
+    const glm = thresholds.getByRole("region", { name: "智谱GLM", exact: true });
+    const apiRule = "API · 可用余额";
+    const subscriptionRule = "订阅 · 可用额度";
+    async function saveThreshold(card, metric, id, threshold, enabled) {
+      const name = await card.getByRole("heading").innerText();
+      const field = card.getByLabel(`${name} ${metric} 提醒阈值`);
+      await field.fill(String(threshold));
+      await card.getByLabel(`${name} ${metric} 启用提醒`).setChecked(enabled);
+      const save = field.locator("xpath=ancestor::form").getByRole("button", { name: "保存", exact: true });
+      await save.click();
+      await page.waitForFunction(({id, threshold, enabled}) => window.quotaTest.fixture.rules.some(rule =>
+        rule.id === id && rule.threshold === threshold && rule.enabled === enabled), {id, threshold, enabled});
+      await page.waitForFunction(name => [...document.querySelectorAll(".uc-rule input[type=number]")]
+        .find(input => input.getAttribute("aria-label") === name)?.form.querySelector("button").disabled, `${name} ${metric} 提醒阈值`);
+    }
+    assert.equal(await deepseek.getByRole("button", { name: subscriptionRule }).count(), 0);
+    await saveThreshold(deepseek, "中国区可用余额（CNY）", "deepseek-CNY", 22, true);
+    assert.equal(await deepseek.getByLabel(/国际区可用余额.*提醒阈值/).inputValue(), "20");
+    await saveThreshold(glm, "国际区可用余额（USD）", "glm-USD", 3.5, true);
+    await glm.getByRole("button", { name: subscriptionRule }).click();
+    assert.equal(await glm.getByRole("button", { name: subscriptionRule }).getAttribute("aria-pressed"), "true");
+    assert.equal(await glm.getByLabel(/每周可用额度.*提醒阈值/).getAttribute("max"), "100");
+    await saveThreshold(glm, "每周可用额度 (%)", "glm-weekly", 8, false);
+    await glm.getByRole("button", { name: apiRule }).click();
+    assert.equal(await glm.getByLabel(/国际区可用余额.*提醒阈值/).inputValue(), "3.5");
+    assert(await glm.getByLabel(/国际区可用余额.*启用提醒/).isChecked());
+    assert.equal(await glm.getByLabel(/中国区可用余额.*提醒阈值/).inputValue(), "20");
+    for (const name of ["ChatGPT", "Grok"]) {
+      const card = thresholds.getByRole("region", { name, exact: true });
+      await card.getByRole("button", { name: apiRule }).click();
+      await card.getByText(/暂无法自动读取可用余额/).waitFor();
+      await card.getByRole("button", { name: subscriptionRule }).click();
+      await card.getByRole("spinbutton").waitFor();
+    }
+    for (const name of ["Gemini", "第三方 API"]) {
+      const card = thresholds.getByRole("region", { name, exact: true });
+      await card.getByRole("button", { name: apiRule }).waitFor();
+      await card.getByText(/暂无法自动读取/).waitFor();
+      assert.equal(await card.getByRole("spinbutton").count(), 0);
+    }
+    assert.equal(await center.getByRole("region", { name: "本机 Token 用量提醒" }).count(), 0);
     await page.screenshot({ path: prefix + "-alerts.png" });
 
     await selectPage("凭据管理");
@@ -508,7 +635,7 @@ try {
     await backgroundRow.getByText("使用默认背景", { exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.backgroundResets), ["app"]);
     assert.deepEqual(errors, []);
-    report.push({ width, height, dark, rail: layout, overflow, pages: 12 });
+    report.push({ width, height, dark, rail: layout, overflow, pages: 14 });
     await context.close();
   }
 } finally {
@@ -516,4 +643,4 @@ try {
   db.close();
   await writeFile(output + "/report.json", JSON.stringify(report, null, 2));
 }
-console.log("Verified", report.length, "layout variants and", report.length * 12, "screenshots");
+console.log("Verified", report.length, "layout variants and", report.reduce((total, variant) => total + variant.pages, 0), "screenshots");

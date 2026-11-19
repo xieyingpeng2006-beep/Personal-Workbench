@@ -15,8 +15,13 @@ export async function assertReadableGlass(page,selectors) {
     let opacity=1;for(let parent=node;parent;parent=parent.parentElement)opacity*=Number(getComputedStyle(parent).opacity);
     const color=style.color.match(/[\d.]+/g).map(Number);opacity*=color[3]??1;
     node.setAttribute("data-contrast-sample","");
-    return [{label:node.getAttribute("aria-label")||node.textContent.trim().slice(0,30),color,opacity,
-      left:Math.max(0,rect.left),top:Math.max(0,rect.top),right:Math.min(innerWidth,rect.right),bottom:Math.min(innerHeight,rect.bottom)}];
+    const left=Math.max(0,rect.left),top=Math.max(0,rect.top),right=Math.min(innerWidth,rect.right),bottom=Math.min(innerHeight,rect.bottom);
+    const points=[];
+    for(const across of [.2,.5,.8])for(const down of [.3,.5,.7]){
+      const x=Math.floor(left+(right-left)*across),y=Math.floor(top+(bottom-top)*down);
+      if(node.contains(document.elementFromPoint(x,y)))points.push([x,y]);
+    }
+    return points.length ? [{label:node.getAttribute("aria-label")||node.textContent.trim().slice(0,30),color,opacity,points}] : [];
   }));
   assert(samples.length>0,`No contrast samples: ${selectors}`);
   const hidden=await page.addStyleTag({content:"[data-contrast-sample],[data-contrast-sample] * {color:transparent!important;text-shadow:none!important;}"});
@@ -25,9 +30,7 @@ export async function assertReadableGlass(page,selectors) {
   finally{await hidden.evaluate(node=>node.remove());await page.locator("[data-contrast-sample]").evaluateAll(nodes=>nodes.forEach(node=>node.removeAttribute("data-contrast-sample")));}
   let minimum=Infinity;
   for(const sample of samples){
-    for(const xFraction of [.2,.5,.8])for(const yFraction of [.3,.5,.7]){
-      const x=Math.min(png.width-1,Math.floor(sample.left+(sample.right-sample.left)*xFraction));
-      const y=Math.min(png.height-1,Math.floor(sample.top+(sample.bottom-sample.top)*yFraction));
+    for(const [x,y] of sample.points){
       const background=[...png.data.subarray((y*png.width+x)*4,(y*png.width+x)*4+3)];
       const foreground=sample.color.slice(0,3).map((value,index)=>value*sample.opacity+background[index]*(1-sample.opacity));
       const a=luminance(background),b=luminance(foreground),ratio=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);

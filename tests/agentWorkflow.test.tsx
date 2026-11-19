@@ -6,6 +6,7 @@ import { AGENT_OPTIONS_KEY, FALLBACK_MODELS, providerModels } from "../src/lib/a
 import { newSession, editSession, persistSession, readSession, removeSessions, listSessions, saveSessionWorkspace, type AgentSession } from "../src/lib/agentConversation";
 import type { ToolDoneResp } from "../src/lib/agentStream";
 import { invoke } from "@tauri-apps/api/core";
+import { listSessionMemory, saveMemory } from "../src/lib/db";
 const fixture = vi.hoisted(() => ({ sessions: new Map<string, AgentSession>(), failSave: false, failDelete: false, start: vi.fn(), done: null as null | ((r: ToolDoneResp, c: () => boolean) => Promise<void>), error: null as null | ((e: unknown) => void) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
@@ -15,7 +16,7 @@ vi.mock("../src/lib/db", () => ({
   loadAgentSession: vi.fn(async (id: string) => fixture.sessions.get(id)),
   saveAgentSession: vi.fn(async (s: AgentSession) => { if (fixture.failSave) throw Error("disk full"); fixture.sessions.set(s.id, structuredClone(s)); }),
   deleteAgentSessions: vi.fn(async (ids: string[]) => { if (fixture.failDelete) throw Error("delete failed"); ids.forEach(id => fixture.sessions.delete(id)); }),
-  listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]),
+  listAgentActions: vi.fn().mockResolvedValue([]), listSessionMemory: vi.fn(), saveMemory: vi.fn(),
   getUsageDashboard: vi.fn().mockResolvedValue({total:{},week:{},month:{},days:[]}),
 }));
 vi.mock("../src/lib/agentStream", () => ({ AgentStream: class {
@@ -27,12 +28,142 @@ const props = {state:{ schedule:[],todo:[],txn:[],accounts:[],settings:{budget:0
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   fixture.sessions.clear(); fixture.start.mockClear(); fixture.failSave=false; fixture.failDelete=false; localStorage.clear(); localStorage.setItem("wb_chat_channel","web"); localStorage.setItem("wb_chat_drawer_channel","web"); HTMLElement.prototype.scrollTo=vi.fn();
+  vi.mocked(listSessionMemory).mockReset().mockResolvedValue([]);
+  vi.mocked(saveMemory).mockClear().mockResolvedValue(undefined);
   vi.mocked(invoke).mockImplementation(async name => name === "has_api_key" ? true : name === "deepseek_models" ? FALLBACK_MODELS : name === "agent_workspace_pick" ? {id:"grant",path:"D:\\Fixture"} : name === "agent_file_store" ? {id:"a".repeat(64)} : name === "agent_artifact_save" ? "D:\\Fixture\\成果.md" : null);
 });
 afterEach(async () => { cleanup(); await act(async () => {}); });
 async function ready() { await waitFor(() => expect((screen.getByRole("button",{name:"发送",exact:true}) as HTMLButtonElement).disabled).toBe(false)); }
 async function send(q:string) { await ready(); fireEvent.change(screen.getByRole("textbox"),{target:{value:q}}); await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"发送",exact:true}));}); }
 async function done(content:string, calls:ToolDoneResp["tool_calls"]=[]) { await act(async()=>{ await fixture.done!({requestId:"test",content,tool_calls:calls,usage:{token_in:120,token_out:30}},()=>true); }); }
+
+it("starts a fresh side conversation with the selected excerpt and keeps it out of later prompts", async () => {
+  const main = { ...newSession("work"), title: "主任务",
+    chat: [{ role: "assistant" as const, content: "所选的原文。主任务其他文字。" }] };
+  fixture.sessions.set(main.id, main);
+  render(<AgentPanel {...props} chatOnly surface="side" initialQuote={{
+    id: "selected", sessionId: main.id, mode: main.mode, title: main.title, role: "assistant", text: "所选的原文。",
+  }}/>);
+  await ready();
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" }).value).toBe("");
+  expect(screen.getByText("1 条引用")).toBeTruthy();
+  await send("解释一下");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[0])).toContain("所选的原文。");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[0])).not.toContain("主任务其他文字。");
+  const side = [...fixture.sessions.values()].find(value => value.surface === "side")!;
+  expect(side.mode).toBe("chat");
+  expect(side.chat[0].content).toBe("解释一下");
+  expect(side.chat[0].quotes?.[0].sessionId).toBe(main.id);
+  expect(fixture.sessions.get(main.id)).toEqual(main);
+  await done("独立会话的回答");
+  await send("再问一个问题");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[0])).not.toContain("所选的原文。");
+  await done("完成");
+});
+
+it.each(["chat", "work"] as const)("sends selected %s excerpts for one turn without importing memory or attachments", async sourceMode => {
+  const source = { ...newSession(sourceMode), title: "引用来源",
+    chat: [{ role: "user" as const, content: "原始消息" }],
+    workspace: { id: "private-workspace-grant", path: "D:/private-workspace-path" },
+    history: [{ role: "system", content: "private-source-system" }, { role: "tool", content: "private-tool-result" }],
+    artifacts: sourceMode === "work" ? [
+      { id: "readable", name: "进度.md", format: "md" as const, title: "", content: "真实产物正文", bytes: 100 },
+      { id: "opaque", name: "data.dat", format: "binary" as const, title: "", content: "private-binary-data", bytes: 100 },
+    ] : [],
+  };
+  fixture.sessions.set(source.id, source);
+  vi.mocked(listSessionMemory).mockImplementation(async (mode, id, includeManual) =>
+    mode === sourceMode && id === source.id && !includeManual ? [{ id: "scoped", content: "所选会话记忆", created_at: 1 }] : []);
+  localStorage.setItem("wb_chat_channel", "api");
+  render(<AgentPanel {...props} />);
+  if (sourceMode === "chat") {
+    fireEvent.click(screen.getByRole("button", { name: "Work", exact: true }));
+  }
+  await ready();
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "请接续 @引用" } });
+  await screen.findByRole("option", { name: /引用来源/ });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.getByRole("list", { name: "待发送的会话引用" })).toBeTruthy();
+  expect(input.value.trim()).toBe("请接续");
+  expect(fixture.start).not.toHaveBeenCalled();
+  fixture.sessions.set(source.id, { ...source, chat: [{ role: "user", content: "发送时的最新消息" }] });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "发送", exact: true })));
+  const first = fixture.start.mock.calls.at(-1)!;
+  const context = JSON.stringify(first[0]);
+  expect(context).toContain("请接续");
+  expect(context).toContain("发送时的最新消息");
+  expect(context).toContain("所选会话记忆");
+  if (sourceMode === "work") expect(context).toContain("真实产物正文");
+  for (const omitted of ["原始消息", "private-workspace", "private-tool-result", "private-source-system", "private-binary-data"]) {
+    expect(context).not.toContain(omitted);
+  }
+  expect(JSON.stringify(first[1])).not.toContain('"name":"save_memory"');
+  // Ignore a provider that nevertheless proposes a memory write, and keep the reference during tool continuation.
+  await done("", [{ id: "memory", function: { name: "save_memory", arguments: '{"内容":"不应写入"}' } }]);
+  expect(saveMemory).not.toHaveBeenCalled();
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)![0])).toContain("发送时的最新消息");
+  await done("已接续。");
+  expect(screen.getByRole("list", { name: "已引用的会话" })).toBeTruthy();
+  const target = [...fixture.sessions.values()].find(value => value.mode !== sourceMode)!;
+  expect(target.chat[0].references).toEqual([expect.objectContaining({ id: source.id, mode: sourceMode })]);
+  expect(JSON.stringify(target.history)).not.toContain("发送时的最新消息");
+  vi.mocked(listSessionMemory).mockClear();
+  await send("继续这个会话");
+  expect(listSessionMemory).not.toHaveBeenCalledWith(sourceMode, source.id, false);
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)![0])).not.toContain("所选会话记忆");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)![0])).not.toContain("发送时的最新消息");
+  await done("继续完成。");
+});
+
+it("keeps the draft and avoids sending a placeholder if the selected source disappears", async () => {
+  const source = { ...newSession("work"), title: "将被删除的会话", chat: [{ role: "user" as const, content: "旧消息" }] };
+  fixture.sessions.set(source.id, source);
+  render(<AgentView {...props} chatOnly />);
+  await ready();
+  fireEvent.click(screen.getByRole("button", { name: "引用会话", exact: true }));
+  fireEvent.click(await screen.findByRole("option", { name: /将被删除的会话/ }));
+  await act(async () => removeSessions([source.id]));
+  await send("保持这段草稿");
+  expect((await screen.findByRole("alert")).textContent).toContain("无法引用");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" }).value).toBe("保持这段草稿");
+  expect(fixture.start).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "移除引用 将被删除的会话" }));
+  await send("继续普通对话");
+  expect(fixture.start).toHaveBeenCalledTimes(1);
+  await done("已继续。");
+});
+it.each([true, false])("shows the Excel file and exact cell diff before confirming or cancelling (save=%s)", async save => {
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  const preview = { token: "preview-fixture", file: "D:/Fixture/已有.xlsm", backup: "D:/Fixture/已有.workbench-backup.xlsm",
+    changes: [{ sheet: "销售", cell: "B2", before: { kind: "formula", value: "=1+1" }, after: { kind: "number", value: 42 } }] };
+  vi.mocked(invoke).mockImplementation((command, args) => command === "agent_excel_preview" ? Promise.resolve(preview)
+    : command === "agent_excel_commit" ? Promise.resolve({ file: preview.file, backup: preview.backup, edited: 1 }) : previous(command, args));
+  vi.mocked(invoke).mockClear();
+  render(<AgentView {...props} workOnly />);
+  await ready();
+  fireEvent.click(screen.getByRole("button", { name: "选择工作区" }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "选择文件夹…" })); });
+  await send("把已有.xlsm 的销售工作表 B2 改成 42");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[1])).toContain("edit_existing_excel");
+  await done("", [{ id: "excel-edit", function: { name: "edit_existing_excel", arguments: JSON.stringify({
+    path: "已有.xlsm", edits: [{ sheet: "销售", cell: "B2", content: { kind: "number", value: 42 } }],
+  }) } }]);
+  expect(screen.getByRole("region", { name: "Excel 修改预览" }).textContent).toContain(preview.backup);
+  expect(screen.getByRole("rowheader", { name: "销售!B2" })).toBeTruthy();
+  expect(screen.getByRole("cell", { name: "公式 =1+1" })).toBeTruthy();
+  expect(screen.getByRole("cell", { name: "42" })).toBeTruthy();
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "agent_excel_commit")).toBe(false);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: save ? "备份并保存原文件" : "取消", exact: true })));
+  expect(screen.queryByRole("region", { name: "Excel 修改预览" })).toBeNull();
+  if (save) {
+    expect(invoke).toHaveBeenCalledWith("agent_excel_commit", { workspaceId: "grant", token: preview.token });
+    expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[0])).toContain("备份在");
+  } else {
+    expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "agent_excel_commit")).toBe(false);
+    expect(invoke).toHaveBeenCalledWith("agent_excel_discard", { token: preview.token });
+  }
+});
 it.each([false, true])("reads links by default and restores the Chat search toggle on remount (drawer=%s)", async chatOnly => {
   localStorage.setItem(chatOnly ? "wb_chat_drawer_channel" : "wb_chat_channel", "api");
   const view = render(<AgentPanel {...props} chatOnly={chatOnly} />);
@@ -161,11 +292,20 @@ it("switches official/API Chat, protects active turns, preserves drafts and rest
   await screen.findByText("draft.txt"); await ready();
   fireEvent.click(screen.getByRole("button",{name:"官网版",exact:true}));
   expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button",{name:"本地助手",exact:true})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"自定义版 · API",exact:true})); await ready();
+  fireEvent.click(screen.getByLabelText("会话工具"));
   fireEvent.click(screen.getByRole("button",{name:"本地助手",exact:true})); await ready();
+  expect(screen.getByText("本地规则 · 不调用 API")).toBeTruthy();
+  expect(screen.getByRole("button",{name:"官网版",exact:true}).getAttribute("aria-pressed")).toBe("false");
+  expect(screen.getByRole("button",{name:"自定义版 · API",exact:true}).getAttribute("aria-pressed")).toBe("false");
+  expect(screen.queryByRole("button",{name:"模型与思考强度",exact:true})).toBeNull();
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"新会话",exact:true}));});
   await send("今天安排"); await screen.findByText("今天暂无日程。");
-  fireEvent.click(screen.getByRole("button",{name:"自定义版 · API",exact:true}));
+  fireEvent.click(screen.getByLabelText("会话工具"));
+  fireEvent.click(screen.getByRole("button",{name:"返回自定义版",exact:true}));
   await ready();
+  expect(screen.getByRole("button",{name:"模型与思考强度",exact:true})).toBeTruthy();
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("保留草稿");
   expect(screen.getByText("draft.txt")).toBeTruthy(); expect(screen.getByText("自定义回答")).toBeTruthy();
   expect(screen.queryByText("今天暂无日程。")).toBeNull();
@@ -173,6 +313,27 @@ it("switches official/API Chat, protects active turns, preserves drafts and rest
   view.unmount(); render(<AgentPanel {...props}/>); await ready();
   expect(screen.getByRole("button",{name:"自定义版 · API",exact:true}).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("textbox")).toBeTruthy();
+});
+
+it("marks the open session tool and clears the mark when toggled or closed", async () => {
+  render(<AgentView {...props}/>); await ready();
+  const menu = screen.getByLabelText("会话工具");
+  const tool = (name: string) => screen.getByRole("button", { name, exact: true });
+  fireEvent.click(menu);
+  fireEvent.click(tool("Token 用量"));
+  expect(menu.getAttribute("data-panel-open")).toBe("true");
+  fireEvent.click(menu);
+  const active = menu.parentElement!.querySelector("button[aria-expanded='true']")!;
+  expect(active.textContent).toBe("Token 用量");
+  expect(active.querySelector("svg")).toBeTruthy();
+  fireEvent.click(active);
+  expect(screen.queryByRole("region", { name: "Token 用量" })).toBeNull();
+  expect(menu.getAttribute("data-panel-open")).toBe("false");
+  fireEvent.click(menu);
+  fireEvent.click(tool("操作记录"));
+  expect(menu.getAttribute("data-panel-open")).toBe("true");
+  fireEvent.click(tool("关闭操作记录"));
+  expect(menu.getAttribute("data-panel-open")).toBe("false");
 });
 it("drawer offers both Chat channels with its own preference, never Work", async () => {
   localStorage.setItem("wb_chat_channel","api");
@@ -411,7 +572,7 @@ it("keeps model selection visible on default API Chat, Work return, and panel re
 it("injects saved personality and runtime model information and excludes disabled memory tools", async () => {
   const db=await import("../src/lib/db");
   vi.mocked(db.readAgentProfile).mockResolvedValueOnce(JSON.stringify({name:"小蓝",avatar:"",instructions:"先结论",memoryEnabled:false}));
-  vi.mocked(db.listMemory).mockResolvedValueOnce([{id:"m1",content:"不应注入的记忆",created_at:1}]);
+  vi.mocked(db.listSessionMemory).mockResolvedValueOnce([{id:"m1",content:"不应注入的记忆",created_at:1}]);
   render(<AgentView {...props}/>); await send("详细介绍你现在的模型");
   const [history,tools]=fixture.start.mock.calls.at(-1)!;
   expect(JSON.stringify(history)).toContain("deepseek-flash"); expect(JSON.stringify(history)).toContain("小蓝");

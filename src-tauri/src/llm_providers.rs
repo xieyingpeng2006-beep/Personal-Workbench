@@ -3,6 +3,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tauri::Manager;
+use crate::custom_protocol::Protocol;
 
 pub fn provider(value: Option<&str>) -> Result<&str, String> {
     match value.unwrap_or("deepseek") {
@@ -18,6 +19,8 @@ struct Config {
     workspace: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     base_url: String,
+    #[serde(skip_serializing_if = "Protocol::is_default")]
+    protocol: Protocol,
     cipher: String,
 }
 
@@ -49,12 +52,9 @@ fn custom_endpoint(base_url: &str) -> Result<String, String> {
     {
         return Err(error());
     }
-    if url
-        .path()
-        .trim_end_matches('/')
-        .ends_with("/chat/completions")
-    {
-        return Err("请填写 Base URL，去掉末尾的 /chat/completions".into());
+    let path = url.path().trim_end_matches('/');
+    if ["/chat/completions", "/responses", "/messages", "/models"].iter().any(|suffix| path.ends_with(suffix)) {
+        return Err("请填写 Base URL，去掉末尾的调用或模型列表路径".into());
     }
     Ok(url.as_str().trim_end_matches('/').into())
 }
@@ -170,9 +170,13 @@ fn root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|_| "配置目录不可用".into())
 }
 pub fn connection(app: &tauri::AppHandle, p: &str) -> Result<(String, String), String> {
+    let (base, key, _) = api_connection(app, p)?;
+    Ok((base, key))
+}
+pub fn api_connection(app: &tauri::AppHandle, p: &str) -> Result<(String, String, Protocol), String> {
     connection_at(&root(app)?, p)
 }
-fn connection_at(root: &Path, p: &str) -> Result<(String, String), String> {
+fn connection_at(root: &Path, p: &str) -> Result<(String, String, Protocol), String> {
     if let Some(c) = config(root, p)? {
         if c.cipher.is_empty() {
             return Err("未配置所选服务商的 API Key".into());
@@ -185,12 +189,12 @@ fn connection_at(root: &Path, p: &str) -> Result<(String, String), String> {
         let bytes = STANDARD.decode(&c.cipher).map_err(|_| "密钥文件损坏")?;
         let key = String::from_utf8(protect(&bytes, false)?).map_err(|_| "密钥解码失败")?;
         validate_key(p, &key)?;
-        Ok((url, key))
+        Ok((url, key, if p == "custom" { c.protocol } else { Protocol::default() }))
     } else if p == "deepseek" {
         let key =
             crate::files::read_optional(&root.join("deepseek.key"))?.ok_or("未配置 API Key")?;
         validate_key(p, key.trim())?;
-        Ok((endpoint(p, "cn", "")?, key.trim().into()))
+        Ok((endpoint(p, "cn", "")?, key.trim().into(), Protocol::default()))
     } else {
         Err("未配置所选服务商的 API Key".into())
     }
@@ -222,19 +226,14 @@ pub fn save(
     region: &str,
     workspace: &str,
     base_url: Option<&str>,
+    protocol: Option<Protocol>,
 ) -> Result<(), String> {
     let dir = root(app)?;
     if p == "custom" {
-        let (base_url, key) = custom_connection(base_url.unwrap_or(""), key)?;
-        return write_config(
-            &dir,
-            p,
-            &Config {
-                base_url,
-                cipher: STANDARD.encode(protect(key.as_bytes(), true)?),
-                ..Default::default()
-            },
-        );
+        return save_custom_at(&dir, base_url.unwrap_or(""), key, protocol.unwrap_or_default());
+    }
+    if protocol.is_some() {
+        return Err("接口协议仅适用于第三方 API".into());
     }
     if p == "qwen" && key.is_empty() {
         endpoint(p, region, workspace)?;
@@ -246,6 +245,17 @@ pub fn save(
         return write_config(&dir, p, &saved);
     }
     save_at(&dir, p, key, region, workspace)
+}
+fn save_custom_at(root: &Path, base_url: &str, key: &str, protocol: Protocol) -> Result<(), String> {
+    let base_url = custom_endpoint(base_url.trim())?;
+    let cipher = if key.trim().is_empty() {
+        config(root, "custom")?.filter(|c| !c.cipher.is_empty() && custom_endpoint(&c.base_url).ok().as_ref() == Some(&base_url))
+            .ok_or("请填写此 Base URL 对应的 API Key")?.cipher
+    } else {
+        validate_key("custom", key.trim())?;
+        STANDARD.encode(protect(key.trim().as_bytes(), true)?)
+    };
+    write_config(root, "custom", &Config { base_url, protocol, cipher, ..Default::default() })
 }
 fn save_at(root: &Path, p: &str, key: &str, region: &str, workspace: &str) -> Result<(), String> {
     endpoint(p, region, workspace)?;
@@ -286,7 +296,7 @@ pub fn llm_provider_config(
 ) -> Result<serde_json::Value, String> {
     let c = config(&root(&app)?, &provider)?.unwrap_or_default();
     Ok(
-        serde_json::json!({"region": if c.region.is_empty() {"cn"} else {&c.region}, "workspace":c.workspace, "baseUrl":c.base_url}),
+        serde_json::json!({"region": if c.region.is_empty() {"cn"} else {&c.region}, "workspace":c.workspace, "baseUrl":c.base_url, "protocol": if provider == "custom" { c.protocol } else { Protocol::default() }}),
     )
 }
 
@@ -398,6 +408,8 @@ mod tests {
             "https://gateway.example/v1?secret=unsafe",
             "https://gateway.example/v1#fragment",
             "https://gateway.example/v1/chat/completions/",
+            "https://gateway.example/v1/responses",
+            "https://gateway.example/v1/messages",
         ] {
             assert!(custom_endpoint(base).is_err(), "{base}");
         }
@@ -406,6 +418,19 @@ mod tests {
             ("https://gateway.example/v1".into(), "synthetic-key".into())
         );
         assert!(custom_connection("https://gateway.example/v1", "invalid key").is_err());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn custom_protocol_migrates_legacy_and_reuses_key_only_for_same_base() {
+        let dir = std::env::temp_dir().join(format!("wb-custom-protocol-test-{}", uuid::Uuid::new_v4()));
+        save_custom_at(&dir, "https://gateway.example/v1/", "synthetic-key", Protocol::default()).unwrap();
+        let raw = std::fs::read_to_string(dir.join("llm-custom.json")).unwrap();
+        assert!(!raw.contains("protocol") && !raw.contains("synthetic-key"));
+        assert_eq!(connection_at(&dir, "custom").unwrap().2, Protocol::ChatCompletions);
+        assert!(save_custom_at(&dir, "https://other.example/v1", "", Protocol::Messages).is_err());
+        save_custom_at(&dir, "https://gateway.example/v1", "", Protocol::Messages).unwrap();
+        assert_eq!(connection_at(&dir, "custom").unwrap(), ("https://gateway.example/v1".into(), "synthetic-key".into(), Protocol::Messages));
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[cfg(windows)]
     #[test]

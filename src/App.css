@@ -166,7 +166,7 @@ body.reduce-transparency .sidebar{background:linear-gradient(180deg,var(--color-
 .mp-search input::placeholder{color:rgba(234,240,248,.35)}
 .mp-go{width:44px;height:36px;border-radius:10px;background:rgba(255,217,160,.9);color:#3A2C10;font-weight:700;font-size:13px}
 .mp-go:disabled{opacity:.5}
-.mp-close{display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border-radius:10px;background:rgba(255,255,255,.08);color:#EAF0F8}
+.mp-close{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;min-height:36px;padding:0 12px;border-radius:10px;background:rgba(255,255,255,.08);color:#EAF0F8;white-space:nowrap}
 .mp-close:hover{background:rgba(255,255,255,.16)}
 .mp-results{position:absolute;top:64px;left:50%;transform:translateX(-50%);width:min(680px,86%);max-height:46%;overflow-y:auto;background:rgba(16,22,36,.92);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:8px;z-index:5;backdrop-filter:blur(8px)}
 .mp-results-head{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 8px;font-size:12.5px;font-weight:700;color:rgba(234,240,248,.75);border-bottom:1px solid rgba(255,255,255,.08);margin-bottom:4px}
@@ -727,6 +727,9 @@ body.reduce-transparency .confirm-card{background:#fff8e6}
 /* 右键菜单（FR-04） */
 .pet-menu{position:fixed;z-index:90;pointer-events:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-lg);padding:6px;min-width:150px;animation:pop-in .15s ease}
 .pm-item{display:block;width:100%;text-align:left;padding:8px 12px;border-radius:8px;font-size:13px;color:var(--text);font-weight:500}
+.pm-item.pm-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pm-toggle>span:last-child{color:var(--text-2);font-size:11px}
+.pm-toggle[aria-pressed="true"]>span:last-child{color:var(--accent-ink)}
 .pm-item:hover{background:var(--accent-soft);color:var(--accent)}
 .pm-group{font-size:11px;color:var(--text-3);font-weight:700;padding:8px 12px 3px;border-top:1px solid var(--line-soft);margin-top:4px}
 .pet-menu-actions{max-height:420px;overflow-y:auto;min-width:190px}

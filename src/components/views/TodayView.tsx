@@ -13,11 +13,16 @@ export function TodayView(props: { state: AppState; toggleTodo: (id: string) => 
   const focused = useMemo(() => state.todo.filter((x) => x.focus && x.状态 !== "已完成" && x.状态 !== "已取消"), [state.todo]);
   const todayEvents = useMemo(() => state.schedule.filter((x) => x.日期 === today).sort((a, b) => a.开始时间.localeCompare(b.开始时间)), [state.schedule, today]);
   const month = monthStr();
-  const mTxns = useMemo(() => state.txn.filter((x) => (x.日期 || "").slice(0, 7) === month), [state.txn, month]);
-  const monthIncome = mTxns.filter((x) => x.类型 === "收入").reduce((s, x) => s + (+x.金额 || 0), 0);
-  const monthExpense = mTxns.filter((x) => x.类型 === "支出").reduce((s, x) => s + (+x.金额 || 0), 0);
+  const { monthIncome, monthExpense } = useMemo(() => {
+    let monthIncome = 0, monthExpense = 0;
+    for (const txn of state.txn) {
+      if ((txn.日期 || "").slice(0, 7) !== month) continue;
+      if (txn.类型 === "收入") monthIncome += Number(txn.金额) || 0;
+      else if (txn.类型 === "支出") monthExpense += Number(txn.金额) || 0;
+    }
+    return { monthIncome, monthExpense };
+  }, [state.txn, month]);
   const budget = +state.settings.budget || 0;
-  const budgetPct = budget > 0 ? Math.min(100, Math.round((monthExpense / budget) * 100)) : 0;
 
   return (
     <section className="view">
@@ -115,7 +120,7 @@ export function TodayView(props: { state: AppState; toggleTodo: (id: string) => 
 
       <div className="card">
         <div className="card-h"><h2><Icon name="wallet" size={20} />本月收支与预算</h2></div>
-        <FinanceSummary income={monthIncome} expense={monthExpense} budget={budget} pct={budgetPct} />
+        <FinanceSummary income={monthIncome} expense={monthExpense} budget={budget} />
       </div>
     </section>
   );

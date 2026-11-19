@@ -1,13 +1,16 @@
 mod app_icons;
 mod agent_workspace;
+mod agent_excel;
 mod agent_media;
 mod agent_web;
+mod agent_harness;
 mod backgrounds;
 mod deepseek;
 mod agent_cli;
 mod cursor_cli;
 mod llm_providers;
 mod llm_catalog;
+mod custom_protocol;
 mod quota;
 mod files;
 mod launcher;
@@ -28,7 +31,9 @@ mod system_media;
 pub fn run() {
     library::asset::register(tauri::Builder::default())
         .manage(agent_workspace::Workspaces::default())
+        .manage(agent_excel::ExcelPreviews::default())
         .manage(agent_web::ChatWeb::default())
+        .manage(agent_harness::Harness::default())
         .manage(quota::QuotaRuntime::default())
         .manage(system_integration::SystemIntegration::default())
         .setup(|app| {
@@ -73,7 +78,9 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(|invoke| {
-            if invoke.message.webview().label() == agent_web::LABEL {
+            let webview = invoke.message.webview();
+            let label = webview.label();
+            if agent_web::owns_webview(label) || agent_harness::owns_webview(label) {
                 invoke.resolver.reject("网页不允许调用本地命令");
                 return true;
             }
@@ -91,12 +98,26 @@ pub fn run() {
             agent_web::agent_web_show,
             agent_web::agent_web_hide,
             agent_web::agent_web_reload,
+            agent_web::agent_web_open_downloads,
+            agent_web::agent_web_pick_archive,
+            agent_web::agent_web_pending_archives,
+            agent_web::agent_web_read_archive,
+            agent_web::agent_web_finish_archive,
+            agent_harness::agent_harness_status,
+            agent_harness::agent_harness_start,
+            agent_harness::agent_harness_show,
+            agent_harness::agent_harness_hide,
+            agent_harness::agent_harness_open_browser,
             agent_workspace::agent_workspace_pick,
             agent_workspace::agent_workspace_permission,
             agent_workspace::agent_workspace_revoke,
             agent_workspace::agent_workspace_list,
             agent_workspace::agent_workspace_read,
             agent_workspace::agent_artifact_save,
+            agent_excel::agent_excel_inspect,
+            agent_excel::agent_excel_preview,
+            agent_excel::agent_excel_commit,
+            agent_excel::agent_excel_discard,
             agent_media::agent_file_store,
             agent_media::agent_file_read,
             agent_media::agent_audio_key,
@@ -148,7 +169,7 @@ pub fn run() {
             library::library_lyric,
             files::read_file,
             files::write_file,
-            files::default_task_file,
+            files::pick_task_file,
             snapshot::save_snapshot,
             deepseek::save_api_key,
             deepseek::has_api_key,
@@ -157,6 +178,7 @@ pub fn run() {
             deepseek::get_balance,
             deepseek::chat,
             launcher::launch_app,
+            launcher::agent_open_local,
             launcher::open_windows_setting,
             launcher::windows_audio,
             deepseek::chat_stream,
@@ -208,6 +230,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                agent_harness::shutdown(app);
                 system_integration::shutdown(app);
             }
         });

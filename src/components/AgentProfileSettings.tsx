@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { deleteMemory, editMemory, listMemory, saveMemory } from "../lib/db";
+import { deleteMemory, editMemory, listMemory, saveMemory, type MemoryScope } from "../lib/db";
 import { DEFAULT_AGENT_PROFILE, importAgentAvatar, saveAgentProfile, type AgentProfile } from "../lib/agentProfile";
 import { Icon } from "../lib/icons";
+import type { AgentMode } from "../lib/agentWork";
 import { PetModuleEditor } from "./PetModuleEditor";
 
-export function AgentProfileSettings({ profile, onClose }: { profile: AgentProfile; onClose: () => void }) {
+export function AgentProfileSettings({ profile, mode = "chat", onClose }: { profile: AgentProfile; mode?: AgentMode; onClose: () => void }) {
   const [draft, setDraft] = useState({ ...profile });
   const [tab, setTab] = useState<"profile" | "pet" | "memory">("profile");
+  const [scope, setScope] = useState<MemoryScope>(mode);
   const [memories, setMemories] = useState<Awaited<ReturnType<typeof listMemory>>>([]);
   const [memory, setMemory] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -43,9 +45,9 @@ export function AgentProfileSettings({ profile, onClose }: { profile: AgentProfi
   useEffect(() => {
     if (tab !== "memory") return;
     let active = true;
-    void listMemory().then(rows => { if (active) setMemories(rows); }).catch(() => { if (active) setError("记忆读取失败，请重新打开记忆页"); });
+    void listMemory(scope).then(rows => { if (active) setMemories(rows); }).catch(() => { if (active) setError("记忆读取失败，请重新打开记忆页"); });
     return () => { active = false; };
-  }, [tab]);
+  }, [tab, scope]);
   return createPortal(<div className="modal-mask show agent-profile-mask" onClick={e => { if (e.target === e.currentTarget) close(); }}>
     <div ref={dialog} className="modal agent-profile-dialog" role="dialog" aria-modal="true" aria-label="助手设置" tabIndex={-1}>
       <header><h3>助手设置</h3><button className="icon-btn agent-profile-close" aria-label="关闭助手设置" disabled={busy} onClick={close}><Icon name="close" size={22}/></button></header>
@@ -63,18 +65,23 @@ export function AgentProfileSettings({ profile, onClose }: { profile: AgentProfi
           <label className="field">助手名字<input className="input" aria-label="助手名字" maxLength={32} value={draft.name} disabled={busy} onChange={e => setDraft(p => ({ ...p, name: e.target.value }))}/></label>
           <label className="field">默认要求<textarea className="textarea" aria-label="默认要求" rows={5} maxLength={6000} value={draft.instructions} disabled={busy} placeholder="例如：用中文回答，先给结论；代码附上使用方法。" onChange={e => setDraft(p => ({ ...p, instructions: e.target.value }))}/><small>{draft.instructions.length} / 6000 · 保存后从下一轮对话起生效</small></label>
           <label className="agent-memory-toggle"><input type="checkbox" checked={draft.memoryEnabled} disabled={busy} onChange={e => setDraft(p => ({ ...p, memoryEnabled: e.target.checked }))}/>使用长期记忆</label>
-          <p className="agent-profile-note">Chat 自定义 API、Work 和抽屉共用这些设置。默认要求与启用的相关记忆会随请求发给所选服务商；官网版由官网管理。</p>
+          <p className="agent-profile-note">助手形象与默认要求适用于自定义 API。Chat 和 Work 的长期记忆分别保存。</p>
           <p className="agent-profile-note">关闭记忆后保留已存内容，后续请求不再注入或检索。当前对话中已经出现的内容仍属于对话历史。</p>
         </> : tab === "pet" ? <PetModuleEditor profile={draft} onChange={pet=>setDraft(p=>({...p,pet}))} busy={busy} run={run}/> : <>
-          <p className="agent-profile-note">可手动添加，或在聊天中说“记住……”。这里展示最近 100 条记忆；删除不改写已有聊天记录。</p>
-          <label className="field">{editing ? "编辑记忆" : "添加记忆"}<textarea className="textarea" aria-label="记忆内容" rows={3} maxLength={2000} value={memory} disabled={busy} onChange={e => setMemory(e.target.value)}/></label>
-          <div className="agent-memory-actions"><button className="btn btn-sm btn-soft" disabled={busy || !memory.trim()} onClick={() => void run(async () => {
-            if (editing) await editMemory(editing, memory); else await saveMemory(memory.trim());
-            setMemory(""); setEditing(null); setMemories(await listMemory()); setStatus("记忆已保存");
-          })}>{editing ? "保存记忆" : "添加记忆"}</button>{editing && <button className="btn btn-sm" disabled={busy} onClick={() => { setEditing(null); setMemory(""); }}>取消编辑</button>}</div>
+          <label className="field">记忆范围<select className="input" aria-label="记忆范围" value={scope} disabled={busy} onChange={event => {
+            setScope(event.target.value as MemoryScope); setMemories([]); setMemory(""); setEditing(null); setRemoving(null); setError(""); setStatus("");
+          }}><option value="chat">Chat</option><option value="work">Work</option><option value="legacy">旧记忆</option></select></label>
+          <p className="agent-profile-note">{scope === "legacy" ? "这些记忆来自升级前的共享记录，仅在这里查看和管理。" : "手动添加的记忆适用于此模式。在会话中说“记住……”保存的内容随该会话使用，也可通过 @ 引用。"}</p>
+          {(scope !== "legacy" || editing) && <>
+            <label className="field">{editing ? "编辑记忆" : "添加记忆"}<textarea className="textarea" aria-label="记忆内容" rows={3} maxLength={2000} value={memory} disabled={busy} onChange={e => setMemory(e.target.value)}/></label>
+            <div className="agent-memory-actions"><button className="btn btn-sm btn-soft" disabled={busy || !memory.trim()} onClick={() => void run(async () => {
+              if (editing) await editMemory(editing, memory, scope); else if (scope !== "legacy") await saveMemory(memory, scope);
+              setMemory(""); setEditing(null); setMemories(await listMemory(scope)); setStatus("记忆已保存");
+            })}>{editing ? "保存记忆" : "添加记忆"}</button>{editing && <button className="btn btn-sm" disabled={busy} onClick={() => { setEditing(null); setMemory(""); }}>取消编辑</button>}</div>
+          </>}
           <div className="agent-memory-list">{!memories.length && <p>暂无已保存的记忆</p>}{memories.map(m => <article key={m.id}><p>{m.content}</p><div className="agent-memory-actions">
             <button className="btn btn-sm btn-ghost" disabled={busy} aria-label={`编辑记忆 ${m.content.slice(0, 20)}`} onClick={() => { setEditing(m.id); setMemory(m.content); setRemoving(null); }}>编辑</button>
-            {removing === m.id ? <><button className="btn btn-sm btn-danger" disabled={busy} onClick={() => void run(async () => { await deleteMemory(m.id); setMemories(rows => rows.filter(r => r.id !== m.id)); setRemoving(null); if (editing === m.id) { setEditing(null); setMemory(""); } setStatus("记忆已删除"); })}>确认删除</button><button className="btn btn-sm" disabled={busy} onClick={() => setRemoving(null)}>取消</button></> : <button className="btn btn-sm btn-ghost" disabled={busy} aria-label={`删除记忆 ${m.content.slice(0, 20)}`} onClick={() => setRemoving(m.id)}>删除</button>}
+            {removing === m.id ? <><button className="btn btn-sm btn-danger" disabled={busy} onClick={() => void run(async () => { await deleteMemory(m.id, scope); setMemories(rows => rows.filter(r => r.id !== m.id)); setRemoving(null); if (editing === m.id) { setEditing(null); setMemory(""); } setStatus("记忆已删除"); })}>确认删除</button><button className="btn btn-sm" disabled={busy} onClick={() => setRemoving(null)}>取消</button></> : <button className="btn btn-sm btn-ghost" disabled={busy} aria-label={`删除记忆 ${m.content.slice(0, 20)}`} onClick={() => setRemoving(m.id)}>删除</button>}
           </div></article>)}</div>
         </>}
         {error && <p role="alert">{error}</p>}{status && <p role="status">{status}</p>}

@@ -3,7 +3,9 @@
   --lyric-guide-ink: #ffdfa4;
   --lyric-guide-text: #fff;
   --lyric-guide-edge: 48px;
+  --lyric-highlight-scale: 1.18;
 }
+.mp-lyric-panel-full { --lyric-highlight-scale: 1.21; }
 
 [data-theme="light"] .mp-mask:not(:has(>.custom-background-player)):is(:not(.mp-pure),[data-player-backdrop="original"]) .mp-lyric-panel {
   --lyric-guide-ink: #205b88;
@@ -11,6 +13,7 @@
 }
 
 .mp-lyric-panel > .mp-lyric {
+  container-type: inline-size;
   scrollbar-width: none;
   overscroll-behavior: contain;
 }
@@ -22,14 +25,26 @@
   cursor: grab;
 }
 .mp-lyric-panel > .mp-lyric.dragging { cursor: grabbing; user-select: none; }
-.mp-lyric .mp-line { padding: 0 clamp(5px, 8%, 56px); }
-.mp-line-text {
+.mp-lyric .mp-line { padding: 0 clamp(4px, 2.8%, 24px); text-align: center; }
+.mp-line-copy {
   display: block;
-  transform: scale(1);
   transition: transform .25s cubic-bezier(.2,.75,.25,1);
 }
-.mp-lyric:not([data-browsing="true"]) .mp-line[aria-current="true"] > .mp-line-text { transform: scale(1.14); }
-.mp-lyric-full:not([data-browsing="true"]) .mp-line[aria-current="true"] > .mp-line-text { transform: scale(1.18); }
+.mp-line-text {
+  display: block;
+  font-size: clamp(max(14px, .88em),
+    min(calc(110cqi / var(--lyric-text-width, 1)), calc(1.16em - .005em * var(--lyric-text-width, 1))), 1em);
+  line-height: 1.38;
+  text-wrap: pretty;
+}
+.mp-line-translation {
+  margin-block-start: .2em;
+  font-size: clamp(max(13px, .75em), calc(100cqi / var(--lyric-text-width, 1)), .86em);
+  opacity: .84;
+}
+.mp-lyric:not([data-browsing="true"]) .mp-line[aria-current="true"] > .mp-line-copy {
+  transform: scale(clamp(1.04, calc(var(--lyric-highlight-scale) + .08 - .004 * var(--lyric-text-width, 1)), var(--lyric-highlight-scale)));
+}
 .mp-lyric .mp-line:focus-visible { outline-offset: -2px; border-radius: 6px; }
 .mp-mask .mp-lyric[data-browsing="true"] .mp-line.on:not([data-preview="true"]) { opacity: .6; }
 .mp-mask .mp-lyric-panel > .mp-lyric[data-timed="true"][data-browsing="true"] button.mp-line[data-preview="true"] {
@@ -52,9 +67,9 @@
 .mp-lyric-timing-actions button[aria-disabled="true"] { opacity: .5; cursor: default; }
 
 body.reduce-motion .mp-lyric .mp-line,
-body.reduce-motion .mp-lyric .mp-line-text { transition: none; }
+body.reduce-motion .mp-lyric .mp-line-copy { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  .mp-lyric .mp-line-text { transition: none; }
+  .mp-lyric .mp-line-copy { transition: none; }
 }
 
 .mp-lyric-guide {

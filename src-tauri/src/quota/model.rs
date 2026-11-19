@@ -13,6 +13,69 @@ pub enum ProviderId {
     Grok,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedgerProvider {
+    Gemini,
+    Custom,
+}
+
+impl LedgerProvider {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "gemini" => Some(Self::Gemini),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Gemini => "Gemini",
+            Self::Custom => "第三方 API",
+        }
+    }
+}
+
+pub const LEDGER_TOKEN_METRIC: &str = "usage.30d.total_tokens";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AlertProvider {
+    Remote(ProviderId),
+    Ledger(LedgerProvider),
+}
+
+impl AlertProvider {
+    pub fn parse(value: &str) -> Result<Self, AppError> {
+        if let Some(provider) = LedgerProvider::parse(value) {
+            return Ok(Self::Ledger(provider));
+        }
+        ProviderId::parse(value).map(Self::Remote)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Remote(provider) => provider.as_str(),
+            Self::Ledger(provider) => provider.as_str(),
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Remote(provider) => provider.display_name(),
+            Self::Ledger(provider) => provider.display_name(),
+        }
+    }
+}
+
 impl ProviderId {
     pub const ALL: [ProviderId; 6] = [
         ProviderId::Deepseek,
@@ -276,7 +339,7 @@ impl AlertOperator {
 #[serde(rename_all = "camelCase")]
 pub struct AlertRule {
     pub id: String,
-    pub provider: ProviderId,
+    pub provider: AlertProvider,
     pub metric: String,
     pub operator: AlertOperator,
     pub threshold: f64,
@@ -289,7 +352,7 @@ pub struct AlertRule {
 pub struct AlertEvent {
     pub id: i64,
     pub rule_id: Option<String>,
-    pub provider: ProviderId,
+    pub provider: AlertProvider,
     pub metric: String,
     pub message: String,
     pub created_at: String,

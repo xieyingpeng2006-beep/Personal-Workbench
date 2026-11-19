@@ -41,7 +41,7 @@ try {
   await rail.getByRole('button', { name: '应用', exact: true }).click();
   const qqApp = page.locator('.app-item').filter({ hasText: 'QQ音乐' });
   await qqApp.waitFor();
-  assert.equal(await qqApp.locator('img').getAttribute('src'), '/brands/qqmusic.ico');
+  assert.equal(await qqApp.locator('img').getAttribute('src'), '/brands/music.svg');
   await qqApp.locator('img').evaluate(img => img.decode());
   assert(await qqApp.locator('img').evaluate(img => img.complete && img.naturalWidth > 0));
   await rail.getByRole('button', { name: '音乐播放器', exact: true }).click();

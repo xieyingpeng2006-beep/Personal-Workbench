@@ -181,6 +181,33 @@ it("mutually excludes queue/playlists and restores focus on Escape without touch
   expect((audio as unknown as AudioStub).pause).toHaveBeenCalledTimes(pauseCalls); expect(AudioStub.instances).toHaveLength(1);
 });
 
+it("keeps closing drawers inert and cancels their removal when reopened", async () => {
+  const { MusicPlayer } = await import("../src/components/MusicPlayer");
+  render(<MusicPlayer open onClose={vi.fn()} />); await act(async () => {});
+  const queue = screen.getByTitle("列表");
+  const playlists = screen.getByRole("button", { name: "歌单", exact: true });
+  fireEvent.click(queue);
+  const panel = screen.getByRole("dialog", { name: "播放队列" });
+  let finishExit!: () => void;
+  Object.defineProperty(panel, "getAnimations", { value: () => [{ finished: new Promise<void>(done => { finishExit = done; }) }] });
+
+  fireEvent.click(playlists);
+  expect(panel.isConnected).toBe(true);
+  expect(panel.hasAttribute("inert")).toBe(true);
+  expect(screen.queryByRole("dialog", { name: "播放队列" })).toBeNull();
+  const playlistPanel = screen.getByRole("dialog", { name: "我的歌单" });
+  expect(document.activeElement).toBe(within(playlistPanel).getByRole("button", { name: "关闭抽屉" }));
+
+  fireEvent.click(queue);
+  await act(async () => { finishExit(); });
+  expect(screen.getByRole("dialog", { name: "播放队列" })).toBe(panel);
+  expect(panel.hasAttribute("inert")).toBe(false);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(queue);
+  await act(async () => { finishExit(); });
+  expect(panel.isConnected).toBe(false);
+});
+
 it("opening a playlist only navigates, and leaving its detail ignores late tracks without playing", async () => {
   let resolve!: (value: unknown) => void;
   vi.mocked(invoke).mockImplementation(name => name === "music_account_status" ? Promise.resolve({status:"unverified"})

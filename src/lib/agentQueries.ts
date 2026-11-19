@@ -1,6 +1,7 @@
-import { listMemory, saveMemory } from "./db";
+import { listSessionMemory, saveMemory } from "./db";
 import { addDays, money, monthStr, todayStr, type AppState } from "./types";
 import type { ToolExecution } from "./agentMutations";
+import type { AgentMode } from "./agentWork";
 import { normalizeDate } from "./validation";
 
 export function freeSlots(
@@ -43,6 +44,8 @@ export async function executeAgentQuery(
   state: AppState,
   name: string,
   args: Record<string, unknown>,
+  mode: AgentMode,
+  sessionId: string,
 ): Promise<ToolExecution> {
   let result: string;
   switch (name) {
@@ -95,7 +98,7 @@ export async function executeAgentQuery(
     }
     case "search_memory": {
       const keyword = String(args.关键词 ?? "").trim();
-      const rows = await listMemory();
+      const rows = await listSessionMemory(mode, sessionId, true);
       result =
         (keyword
           ? rows.filter((item) => item.content.includes(keyword))
@@ -107,7 +110,7 @@ export async function executeAgentQuery(
     }
     case "save_memory": {
       const content = String(args.内容 ?? "").trim();
-      if (content) await saveMemory(content);
+      if (content) await saveMemory(content, mode, sessionId);
       result = content ? "已记住" : "内容为空";
       break;
     }

@@ -9,7 +9,7 @@ vi.mock("../src/lib/agentStream", () => ({ AgentStream: class {
   cancel() {} dispose() {}
 } }));
 vi.mock("../src/lib/db", () => ({ readAgentProfile:vi.fn().mockResolvedValue(null),
-  loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listMemory: vi.fn().mockResolvedValue([]),
+  loadAgentSessions: vi.fn().mockResolvedValue([]), saveAgentSession: vi.fn().mockResolvedValue(undefined), listAgentActions: vi.fn().mockResolvedValue([]), listSessionMemory: vi.fn().mockResolvedValue([]),
   getUsageDashboard: vi.fn().mockResolvedValue({ total: { calls: 0, token_in: 0, token_out: 0 }, week: { calls: 0, token_in: 0, token_out: 0 }, month: { calls: 0, token_in: 0, token_out: 0 }, days: [] }), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }), recordUsage: vi.fn().mockResolvedValue(undefined),
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });

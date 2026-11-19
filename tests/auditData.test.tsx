@@ -141,7 +141,17 @@ it("sorts saved reports newest first and preserves the draft on a failed correct
   await screen.findByText("已更正的月报正文", { selector: ".report-content" });
   expect(db.updateReport).toHaveBeenLastCalledWith("newer", { title: "本月报告", content: "已更正的月报正文" });
 });
+it("recovers from a report read failure without treating the archive as empty", async () => {
+  vi.mocked(db.listReports).mockRejectedValueOnce(Error("busy")).mockResolvedValueOnce([]);
+  render(<ReviewView state={state} showToast={vi.fn()} />);
+  await screen.findByRole("alert");
+  expect(screen.queryByText(/还没有复盘报告/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
+  await screen.findByText(/还没有复盘报告/);
+});
+
 it("keeps generated week and month reports after reopening the view", async () => {
+  localStorage.setItem("wb_agent_options_v1", JSON.stringify({ provider: "kimi", model: "kimi-k3.1-pro", effort: "low" }));
   const saved: db.Report[] = [];
   vi.mocked(db.listReports).mockImplementation(async () => [...saved]);
   vi.mocked(db.saveReport).mockImplementation(async draft => {
@@ -156,6 +166,8 @@ it("keeps generated week and month reports after reopening the view", async () =
   await waitFor(() => expect(screen.getByRole("button", { name: "生成周报" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "生成周报" }));
   await screen.findByText("本周复盘正文");
+  expect(invoke).toHaveBeenCalledWith("has_api_key", { provider: "kimi" });
+  expect(invoke).toHaveBeenCalledWith("chat", expect.objectContaining({ options: expect.objectContaining({ provider: "kimi" }) }));
   fireEvent.click(screen.getByRole("button", { name: "生成月报" }));
   await screen.findByText(/^月报 · /, { selector: ".item-title" });
   view.unmount();

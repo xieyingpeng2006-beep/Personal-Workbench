@@ -13,11 +13,14 @@ export { petAnim, WHISPERS, type ActionItem } from '../lib/petCatalog';
 const PET_W = PET_WIDTH;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+export type PetVisibility = { showOutsideAgent: boolean; onChange: (showOutsideAgent: boolean) => void };
+
 export function PetOverlay(props: {
   profile?: AgentProfile;
   state: AppState;
   petEvent: { type: "thinking" | "success" | "error"; seq: number } | null;
   onChatFocus: () => void;
+  visibility?: PetVisibility;
 }) {
   const [pos, setPos] = useState(() => getPetPosition());
   const [dragging, setDragging] = useState(false);
@@ -227,7 +230,7 @@ export function PetOverlay(props: {
         onEnded={onVideoEnded}
       />
       {menu && createPortal(
-        <PetMenuPanel profile={props.profile} x={menu.x} y={menu.y} onCommand={onMenuCommand} onDismiss={()=>setMenu(null)} />,
+        <PetMenuPanel profile={props.profile} x={menu.x} y={menu.y} visibility={props.visibility} onCommand={onMenuCommand} onDismiss={()=>setMenu(null)} />,
         document.body,
       )}
     </div>
@@ -235,7 +238,8 @@ export function PetOverlay(props: {
 }
 
 /* —— 可复用宠物菜单（浮宠 / 欢迎页中心角色共用，Word APP3 需求1） —— */
-export function PetMenuPanel(props: { profile?:AgentProfile; x: number; y: number; onCommand: (cmd: string, item?: ActionItem) => void; onDismiss:()=>void }) {
+export function PetMenuPanel(props: { profile?:AgentProfile; x: number; y: number; visibility?: PetVisibility; onCommand: (cmd: string, item?: ActionItem) => void; onDismiss:()=>void }) {
+  const { visibility } = props;
   const [panel, setPanel] = useState<"main" | "actions">("main");
   const menuRef=useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -256,6 +260,13 @@ export function PetMenuPanel(props: { profile?:AgentProfile; x: number; y: numbe
           <button className="pm-item" onClick={() => props.onCommand("whisper")}>碎碎念</button>
           <button className="pm-item" onClick={() => props.onCommand("chat")}>对话</button>
           <button className="pm-item" onClick={() => props.onCommand("home")}>回到初始位置</button>
+          {visibility && <button type="button" className="pm-item pm-toggle" aria-pressed={visibility.showOutsideAgent} onClick={() => {
+            visibility.onChange(!visibility.showOutsideAgent);
+            props.onDismiss();
+          }}>
+            <span>在非 Agent 页面显示</span>
+            <span aria-hidden="true">{visibility.showOutsideAgent ? "开启" : "关闭"}</span>
+          </button>}
           <button className="pm-item" onClick={() => setPanel("actions")}>动作 ▸</button>
         </>
       ) : (

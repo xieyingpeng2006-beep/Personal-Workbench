@@ -1,4 +1,5 @@
 export type ProviderId = "deepseek" | "kimi" | "glm" | "qwen" | "codex" | "grok";
+export type AlertProviderId = ProviderId | "gemini" | "custom";
 
 export type ProviderKind = "api_key" | "cli";
 
@@ -64,7 +65,7 @@ export interface ProviderOverview {
 
 export interface AlertRule {
   id: string;
-  provider: ProviderId;
+  provider: AlertProviderId;
   metric: string;
   operator: "lt" | "lte" | "gt" | "gte";
   threshold: number;
@@ -76,7 +77,7 @@ export interface AlertRule {
 export interface AlertEvent {
   id: number;
   ruleId?: string | null;
-  provider: ProviderId;
+  provider: AlertProviderId;
   metric: string;
   message: string;
   createdAt: string;
@@ -122,4 +123,5 @@ export interface CenterData {
   events: AlertEvent[];
   monitors: Record<string, boolean>;
   nextRefresh: Record<string, string | null>;
+  networkBackoff?: ProviderId[];
 }

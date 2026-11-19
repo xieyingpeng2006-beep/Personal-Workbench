@@ -1,4 +1,26 @@
 const offsetTag = /\[offset\s*:\s*([+-]?\d+)\s*\]/gi;
+const eastAsianLyric = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const latinLyric = /\p{Script=Latin}/u;
+
+/** Some LRC sources put a translation directly after the original on one cue. */
+export function lyricTextParts(text: string): { primary: string; translation?: string } {
+  const eastAsian = eastAsianLyric.exec(text), latin = latinLyric.exec(text);
+  if (!eastAsian || !latin) return { primary: text };
+  const latinFirst = latin.index < eastAsian.index;
+  const switchAt = (latinFirst ? eastAsian : latin).index;
+  // Keep the opening quote/bracket with its phrase, and leave inline code-switching alone.
+  const whitespace = /\s+[("“‘（【「『《]*$/u.exec(text.slice(0, switchAt));
+  if (!whitespace) return { primary: text };
+  const primary = text.slice(0, whitespace.index).trimEnd();
+  const translation = text.slice(whitespace.index).trimStart();
+  const eastAsianText = latinFirst ? translation : primary;
+  const latinText = latinFirst ? primary : translation;
+  const wideLetters = [...eastAsianText].filter(char => eastAsianLyric.test(char)).length;
+  const embeddedLatin = [...eastAsianText].filter(char => latinLyric.test(char)).length;
+  const latinWords = latinText.match(/\p{Script=Latin}{2,}/gu)?.length ?? 0;
+  return wideLetters >= 4 && embeddedLatin <= Math.floor(wideLetters / 3) && latinWords >= 3 && !eastAsianLyric.test(latinText)
+    ? { primary, translation } : { primary: text };
+}
 
 /** Empty/interlude markers are not timed lyric rows: retain the preceding line. */
 export function parseLrc(lrc: string, adjustmentMs = 0): { time: number; text: string }[] {

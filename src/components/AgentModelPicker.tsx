@@ -112,7 +112,8 @@ export function AgentModelPicker({ settings, disabled }: {
   return <div className="agent-model-picker" ref={root} onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) close(); }}>
     <button ref={trigger} className="agent-model-trigger" aria-label="模型与思考强度" aria-expanded={open} aria-controls={id} disabled={disabled}
       title={selected === "default" ? name : `${name} · ${powerName(selected)}`} onClick={() => { if (open) close(); else { setOpen(true); setShowModels(false); } }}>
-      <span>{name}</span>{selected !== "default" && <small data-effort={selected}>{powerName(selected)}</small>}<span className="agent-picker-chevron" aria-hidden="true">⌄</span>
+      <span>{name}</span>{selected !== "default" && <small data-effort={selected}>{powerName(selected)}</small>}
+      <span className="agent-picker-chevron"><Icon name="chevron-down" size={14} /></span>
     </button>
     {(open || present) && <div className="agent-model-popover" data-open={open} data-effort={effort} data-palette={palette} data-max={topPalette} data-animated={animated} data-lightning={lightningActive} id={id} role="dialog" aria-label="模型与思考设置" aria-hidden={!open} inert={!open}>
       {showModels ? <div className="agent-model-page">

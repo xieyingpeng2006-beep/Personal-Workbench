@@ -1,5 +1,15 @@
 import { useSyncExternalStore } from "react";
 
+export const customProtocolLabels = {
+  chat_completions: "OpenAI Chat Completions",
+  responses: "OpenAI Responses",
+  messages: "Anthropic Messages",
+} as const;
+export type CustomProtocol = keyof typeof customProtocolLabels;
+export function customProtocol(value: unknown): CustomProtocol {
+  return value === "responses" || value === "messages" ? value : "chat_completions";
+}
+
 export const AGENT_PROVIDERS = [
   { id: "deepseek", model: "deepseek-flash" },
   { id: "kimi", model: "kimi-k3.1-pro" },

@@ -1,7 +1,8 @@
 import { NETEASE_UNAVAILABLE_MESSAGE } from "../../lib/music/errors";
 import { TrackArtwork } from "./TrackArtwork";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { player, parseLrc, fmtTime } from "../../lib/player";
+import { lyricTextParts } from "../../lib/music/lrc";
 import { usePlayerValue } from "../../hooks/usePlayerValue";
 import { Icon } from "../../lib/icons";
 import type { SourceId } from "../../lib/music/types";
@@ -47,6 +48,19 @@ export const MusicControls = memo(function MusicControls({ onToggleList }: { onT
   );
 });
 
+const wideLyricGlyph = /[\p{Ideographic}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\u3000-\u303f\uff01-\uff60\uffe0-\uffe6]/u;
+const lyricCombiningGlyph = /[\p{Mark}\p{Join_Control}]/u;
+
+// Estimate a lyric's width in em once, then let CSS adapt it to the panel width.
+function lyricTextWidth(text: string): number {
+  let width = 0;
+  for (const glyph of text) {
+    if (lyricCombiningGlyph.test(glyph)) continue;
+    width += wideLyricGlyph.test(glyph) ? 1 : glyph === " " ? .3 : .58;
+  }
+  return Math.max(1, Math.round(width * 10) / 10);
+}
+
 export const MusicLyrics = memo(function MusicLyrics({ full = false, visible = true, offset = 0 }: {
   full?: boolean; visible?: boolean; offset?: number;
 }) {
@@ -59,7 +73,12 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false, visible = t
   const panel = useRef<HTMLDivElement | null>(null);
   const lyricBox = useRef<HTMLDivElement | null>(null);
   const previewButton = useRef<HTMLButtonElement | null>(null);
-  const lines = useMemo(() => parseLrc(lyrics, offset), [lyrics, offset]);
+  const lines = useMemo(() => parseLrc(lyrics, offset).map(line => {
+    const { primary, translation } = lyricTextParts(line.text);
+    const primaryWidth = lyricTextWidth(primary);
+    const translationWidth = translation ? lyricTextWidth(translation) : 0;
+    return { ...line, primary, translation, primaryWidth, translationWidth };
+  }), [lyrics, offset]);
   const singingLine = useCurrentLyric(lines, visible);
   // Keep the first lyric in view during the intro; scaling starts at its cue.
   const activeLine = lines.length ? Math.max(0, singingLine) : -1;
@@ -212,6 +231,7 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false, visible = t
             ) : lines.map((l, i) => (
               <button key={i} type="button" data-line={i} data-player-space-native
                 data-preview={preview?.index === i} tabIndex={i === (preview?.index ?? activeLine) ? 0 : -1}
+                aria-label={l.translation ? l.text : undefined}
                 aria-current={i === singingLine ? "true" : undefined}
                 onClick={event => {
                   if (event.detail > 0 && suppressClick.current) { suppressClick.current = false; return; }
@@ -219,7 +239,10 @@ export const MusicLyrics = memo(function MusicLyrics({ full = false, visible = t
                   finishBrowse();
                 }}
                 className={"mp-line" + (full ? " mp-line-big" : "") + (i === activeLine ? " on" : Math.abs(i - activeLine) <= 2 ? " near" : " distant")}>
-                <span className="mp-line-text">{l.text}</span>
+                <span className="mp-line-copy" style={{ "--lyric-text-width": Math.max(l.primaryWidth, l.translationWidth) } as CSSProperties}>
+                  <span className="mp-line-text" style={{ "--lyric-text-width": l.primaryWidth } as CSSProperties}>{l.primary}</span>
+                  {l.translation && <span className="mp-line-text mp-line-translation" style={{ "--lyric-text-width": l.translationWidth } as CSSProperties}>{l.translation}</span>}
+                </span>
               </button>
             ))}
           </div>
