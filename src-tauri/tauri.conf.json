@@ -7,7 +7,7 @@
   "build": {
     "beforeDevCommand": "npm run local-runtime && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build && npm run local-runtime",
+    "beforeBuildCommand": "npm run build && npm run release-media && npm run local-runtime",
     "frontendDist": "../dist"
   },
   "app": {

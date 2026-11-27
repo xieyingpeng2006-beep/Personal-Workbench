@@ -11,7 +11,7 @@ if (!["source", "payload"].includes(mode) || (mode === "payload" && !roots.lengt
 const project = process.cwd();
 const findings = new Set();
 const sensitiveName = /(?:^|\/)(?:\.env(?:\..+)?|auth\.json|secrets?\.dat|id_(?:ed25519|rsa)|(?:business[-_])?backups?|[^/]+\.(?:db(?:-wal|-shm)?|sqlite3?|pem|key|p12|pfx|mobileprovision|log|map|pdb|gguf))(?:\/|$)/i;
-const knownKeys = /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|(?:ghp_|gho_|github_pat_|gitee_pat_)[a-z\d_]{24,}|sk-(?:proj-|ant-)?[a-z\d_-]{28,}|AKIA[A-Z\d]{16}|eyJ[a-zA-Z\d_-]{12,}\.eyJ[a-zA-Z\d_-]{12,}\.[a-zA-Z\d_-]{16,}/g;
+const knownKeys = /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n){1,200}-----END (?:[A-Z ]+ )?PRIVATE KEY-----|(?<![a-zA-Z\d_-])(?:(?:ghp_|gho_|github_pat_|gitee_pat_)[a-zA-Z\d_]{24,}|sk-(?:proj-|ant-)?[a-zA-Z\d_-]{28,}|AKIA[A-Z\d]{16}|eyJ[a-zA-Z\d_-]{12,}\.eyJ[a-zA-Z\d_-]{12,}\.[a-zA-Z\d_-]{16,})(?![a-zA-Z\d_-])/g;
 const normalizedPaths = [homedir(), process.env.HOURCHORD_PRIVATE_ROOT]
   .filter(Boolean)
   .map(value => value.replaceAll("\\", "/").toLowerCase());

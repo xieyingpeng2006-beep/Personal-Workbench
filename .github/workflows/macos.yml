@@ -46,6 +46,7 @@ jobs:
         run: |
           node scripts/check-release-privacy.mjs source
           npm run build
+          npm run release-media
           npm run local-runtime
           node scripts/check-release-privacy.mjs payload dist src-tauri/local-runtime/macos
           printf "RUSTFLAGS=--remap-path-prefix=%s=/workspace --remap-path-prefix=%s=/cargo\n" "$GITHUB_WORKSPACE" "$HOME/.cargo" >> "$GITHUB_ENV"
@@ -146,6 +147,8 @@ jobs:
           node scripts/check-release-privacy.mjs source
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run release-media
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run local-runtime
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

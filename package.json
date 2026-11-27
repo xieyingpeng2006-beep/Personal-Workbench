@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "tauri": "node scripts/tauri.mjs",
     "local-runtime": "node scripts/prepare-local-runtime.mjs",
+    "release-media": "node scripts/prune-release-media.mjs",
     "release": "node scripts/tauri.mjs build",
     "test": "vitest run"
   },
