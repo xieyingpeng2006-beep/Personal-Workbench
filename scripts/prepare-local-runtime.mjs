@@ -46,7 +46,7 @@ async function prepareMac() {
   const destination = fileURLToPath(new URL("../src-tauri/local-runtime/macos", import.meta.url));
   const marker = join(destination, "runtime-version.txt");
   const sidecar = join(destination, `llama-server-${expectedArch}-apple-darwin`);
-  const version = `${release} ${arch} ${digest} bundled-sidecar-v1\n`;
+  const version = `${release} ${arch} ${digest} bundled-sidecar-v2\n`;
   if (existsSync(marker) && readFileSync(marker, "utf8") === version &&
       existsSync(sidecar) &&
       files.every(([, name]) => existsSync(join(destination, name)))) return;
@@ -74,9 +74,12 @@ async function prepareMac() {
       const next = join(destination, `.${name}.next`);
       copyFileSync(join(staging, root, source), next);
       chmodSync(next, name === "llama-server" ? 0o755 : 0o644);
+      const updated = name.endsWith(".dylib") && redactMacBuildPaths(next);
       if (name === "llama-server") {
         execFileSync("/usr/bin/install_name_tool", ["-add_rpath", "@executable_path/../Frameworks", next],
           { stdio: "inherit" });
+      }
+      if (name === "llama-server" || updated) {
         execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", next], { stdio: "inherit" });
       }
       renameSync(next, join(destination, name));
@@ -87,4 +90,26 @@ async function prepareMac() {
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
+}
+
+// The checksum-pinned upstream dylibs contain build paths in diagnostics and
+// symbol strings. Replace their exact prefix without moving any Mach-O offsets.
+function redactMacBuildPaths(path) {
+  const runtime = readFileSync(path);
+  if (runtime.length < 32 || runtime.readUInt32LE(0) !== 0xfeedfacf) {
+    throw new Error("Unexpected llama.cpp Mach-O header");
+  }
+  const prefix = Buffer.from("/Users/runner/work/llama.cpp/llama.cpp/");
+  const replacement = Buffer.from("upstream/llama.cpp/".padEnd(prefix.length, "/"));
+  const endOfLoadCommands = 32 + runtime.readUInt32LE(20);
+  let changed = false;
+  for (let offset = runtime.indexOf(prefix); offset !== -1; offset = runtime.indexOf(prefix, offset + prefix.length)) {
+    if (offset < endOfLoadCommands) {
+      throw new Error("Upstream build path is referenced by a Mach-O load command");
+    }
+    replacement.copy(runtime, offset);
+    changed = true;
+  }
+  if (changed) writeFileSync(path, runtime);
+  return changed;
 }
