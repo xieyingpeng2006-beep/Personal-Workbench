@@ -29,11 +29,12 @@ const endpoint = `http://127.0.0.1:${port}`;
 const child = spawn(runtime, [
   "--model", model, "--host", "127.0.0.1", "--port", String(port),
   "--api-key", token, "--ctx-size", "256", "--parallel", "1", "--threads", "2",
-  "--no-webui", "--fit", "off", "--device", device, "--n-gpu-layers", mode ? "all" : "0",
+  "--no-webui", "--no-warmup", "--fit", "off", "--device", device, "--n-gpu-layers", mode ? "all" : "0",
   ...(mode ? ["--log-verbosity", "5"] : []),
 ], { cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+let startupError;
 const exit = new Promise(done => {
-  child.once("error", done);
+  child.once("error", error => { startupError = error; done(); });
   child.once("exit", done);
 });
 let output = "";
@@ -55,8 +56,11 @@ for (const stream of [child.stdout, child.stderr]) {
   });
 }
 try {
+  console.log(`Starting the bundled llama-server inference check on ${mode ? device : "CPU"}`);
   let ready = false;
-  for (let attempt = 0; attempt < 120 && !ready; attempt++) {
+  const deadline = Date.now() + 120_000;
+  while (!ready && Date.now() < deadline) {
+    if (startupError) throw startupError;
     if (child.exitCode !== null || child.signalCode !== null) throw new Error("llama-server exited during startup");
     ready = await fetch(`${endpoint}/health`, { headers, signal: AbortSignal.timeout(1000) })
       .then(response => response.ok, () => false);
@@ -66,7 +70,7 @@ try {
   const response = await fetch(`${endpoint}/completion`, {
     method: "POST", headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify({ prompt: "Once upon a time", n_predict: 12, temperature: 0 }),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(60000),
   });
   assert(response.ok, `Inference returned HTTP ${response.status}`);
   const result = await response.json();

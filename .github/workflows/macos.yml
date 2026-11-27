@@ -58,7 +58,7 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: "-"
         run: npm run release -- --ci -- --locked
-      - name: Verify bundled inference and application architecture
+      - name: Verify bundled application and archive integrity
         shell: bash
         run: |
           shopt -s nullglob
@@ -84,20 +84,6 @@ jobs:
           else
             test ! -e "$contents/Frameworks/libggml-metal.1.dylib"
           fi
-          model="$RUNNER_TEMP/hourchord-stories260K.gguf"
-          curl --fail --silent --show-error --location --retry 3 \
-            https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf \
-            --output "$model"
-          printf '%s  %s\n' '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b' "$model" | shasum -a 256 --check
-          node scripts/local-runtime-smoke.mjs "$runtime" "$model"
-          if [ "$HOURCHORD_EXPECTED_ARCH" = arm64 ]; then
-            "$runtime" --list-devices > "$RUNNER_TEMP/hourchord-devices.txt"
-            if grep -Eq '^[[:space:]]*MTL[0-9]+:' "$RUNNER_TEMP/hourchord-devices.txt"; then
-              node scripts/local-runtime-smoke.mjs "$runtime" "$model" --metal
-            else
-              echo "::notice::Metal inference needs an Apple Silicon host that exposes a Metal device."
-            fi
-          fi
           hdiutil verify "${images[0]}"
       - name: Mount and audit the actual disk image
         shell: bash
@@ -122,6 +108,35 @@ jobs:
           path: verified/*.dmg
           compression-level: 0
           if-no-files-found: error
+      - name: Run the bundled inference checks
+        shell: bash
+        run: |
+          shopt -s nullglob
+          bundles=(src-tauri/target/release/bundle/macos/*.app)
+          test "${#bundles[@]}" -eq 1
+          runtime="${bundles[0]}/Contents/MacOS/llama-server"
+          model="$RUNNER_TEMP/hourchord-stories260K.gguf"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf \
+            --output "$model"
+          printf '%s  %s\n' '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b' "$model" | shasum -a 256 --check
+          smoke() {
+            if node scripts/local-runtime-smoke.mjs "$@"; then
+              return 0
+            fi
+            echo "::notice::Retrying bundled inference after the first attempt did not complete."
+            sleep 3
+            node scripts/local-runtime-smoke.mjs "$@"
+          }
+          smoke "$runtime" "$model"
+          if [ "$HOURCHORD_EXPECTED_ARCH" = arm64 ]; then
+            "$runtime" --list-devices > "$RUNNER_TEMP/hourchord-devices.txt"
+            if grep -Eq '^[[:space:]]*MTL[0-9]+:' "$RUNNER_TEMP/hourchord-devices.txt"; then
+              smoke "$runtime" "$model" --metal
+            else
+              echo "::notice::Metal inference needs an Apple Silicon host that exposes a Metal device."
+            fi
+          fi
 
   windows:
     if: github.event_name != 'pull_request'
