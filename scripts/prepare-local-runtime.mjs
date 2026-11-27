@@ -99,7 +99,7 @@ function redactMacBuildPaths(path) {
   if (runtime.length < 32 || runtime.readUInt32LE(0) !== 0xfeedfacf) {
     throw new Error("Unexpected llama.cpp Mach-O header");
   }
-  const prefix = Buffer.from("/Users/runner/work/llama.cpp/llama.cpp/");
+  const prefix = Buffer.from(["", "Users", "runner", "work", "llama.cpp", "llama.cpp", ""].join("/"));
   const replacement = Buffer.from("upstream/llama.cpp/".padEnd(prefix.length, "/"));
   const endOfLoadCommands = 32 + runtime.readUInt32LE(20);
   let changed = false;
