@@ -14,7 +14,7 @@ npm run release
 
 产物位于 `src-tauri/target/release/bundle/macos` 和 `src-tauri/target/release/bundle/dmg`。GitHub Actions 中的 **macOS desktop** 工作流分别运行两种架构的测试、打包和归档完整性检查，并用小型 GGUF 检查随包 llama-server 的 CPU 推理。Apple Silicon 运行器暴露 Metal 时也检查 GPU 层确实加载。构建应在与目标一致的原生架构上运行。
 
-使用上述 npm 入口打包。Intel 的入口会排除只随 Apple Silicon 上游归档提供的 Metal 动态库。推理程序和动态库分别放在应用包的 `Contents/MacOS` 与 `Contents/Frameworks`，由 Tauri 进行嵌套代码签名。测试工作流使用临时签名并检查完整签名，开发者证书签名和公证用于对外分发。
+使用上述 npm 入口打包。Apple Silicon 的入口会加入该架构专有的 Metal 动态库。推理程序和动态库分别放在应用包的 `Contents/MacOS` 与 `Contents/Frameworks`，由 Tauri 进行嵌套代码签名。测试工作流使用临时签名并检查完整签名，开发者证书签名和公证用于对外分发。
 
 本地 Agent 随包携带带校验和的 llama.cpp b12675。Apple Silicon 的自动模式尝试 Metal，启动失败时切换 CPU。Intel 包使用 CPU。模型另行下载或导入，默认在用户的应用数据目录中保存。运行 Rust 测试前执行一次 `npm run local-runtime`，以准备 Tauri 资源。
 

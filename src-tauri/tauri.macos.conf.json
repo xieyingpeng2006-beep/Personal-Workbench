@@ -28,7 +28,6 @@
         "local-runtime/macos/libggml-base.1.dylib",
         "local-runtime/macos/libggml-blas.1.dylib",
         "local-runtime/macos/libggml-cpu.1.dylib",
-        "local-runtime/macos/libggml-metal.1.dylib",
         "local-runtime/macos/libggml-rpc.1.dylib"
       ]
     }
