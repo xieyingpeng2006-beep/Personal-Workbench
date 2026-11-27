@@ -30,14 +30,29 @@ const child = spawn(runtime, [
   "--model", model, "--host", "127.0.0.1", "--port", String(port),
   "--api-key", token, "--ctx-size", "256", "--parallel", "1", "--threads", "2",
   "--no-webui", "--fit", "off", "--device", device, "--n-gpu-layers", mode ? "all" : "0",
+  ...(mode ? ["--log-verbosity", "5"] : []),
 ], { cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 const exit = new Promise(done => {
   child.once("error", done);
   child.once("exit", done);
 });
 let output = "";
+let offloaded = false;
+const metalAssignment = mode && new RegExp(
+  `(?:load_tensors|resolve_fused_ops):[^\n]*layer\\s+\\d+\\s+(?:is\\s+)?assigned to device ${device}\\b`,
+  "i",
+);
 for (const stream of [child.stdout, child.stderr]) {
-  stream.on("data", data => { output = (output + data).slice(-12000); });
+  let previous = "";
+  stream.on("data", data => {
+    const chunk = data.toString();
+    const evidence = previous + chunk;
+    if (metalAssignment && !offloaded) {
+      offloaded = /offloaded [1-9]\d*\/\d+ layers to GPU/i.test(evidence) || metalAssignment.test(evidence);
+    }
+    previous = evidence.slice(-512);
+    output = (output + chunk).slice(-12000);
+  });
 }
 try {
   let ready = false;
@@ -58,7 +73,7 @@ try {
   assert.equal(typeof result.content, "string");
   assert(result.content.trim().length > 0, "Expected generated text from the actual inference runtime");
   if (mode) {
-    assert(/offloaded [1-9]\d*\/\d+ layers to GPU/i.test(output), "The Metal smoke run must offload model layers");
+    assert(offloaded, "The Metal smoke run must assign model layers to the GPU");
   }
   console.log(`Native llama-server inference passed on ${mode ? device : "CPU"}`);
 } catch (error) {
