@@ -28,12 +28,12 @@ beforeEach(() => {
 });
 afterEach(async () => { cleanup(); (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
 
-it("keeps all four playlist tabs in the sidebar and routes QQ details without autoplay", async () => {
+it("shows the combined and individual playlist tabs and opens QQ details without autoplay", async () => {
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
   const { player } = await import("../src/lib/player"); const audio = player.audio, play = vi.spyOn(player, "setQueue");
   render(<MusicPlayer open onClose={() => {}} />); await act(async () => {});
   await act(async () => { fireEvent.click(screen.getByRole("button", { name:"我的歌单", exact:true })); });
-  expect(screen.getAllByRole("tab").map(t => t.getAttribute("aria-label"))).toEqual(["本地歌单","网易云歌单","酷狗歌单","QQ音乐歌单"]);
+  expect(screen.getAllByRole("tab").map(t => t.getAttribute("aria-label"))).toEqual(["综合歌单","网易云音乐歌单","酷狗音乐歌单","QQ音乐歌单","本地歌单"]);
   await act(async () => { fireEvent.click(screen.getByRole("tab", {name:"QQ音乐歌单"})); });
   fireEvent.click(await screen.findByText("QQ测试歌单"));
   await screen.findByRole("button", {name:"播放 QQ测试曲"});
@@ -51,7 +51,7 @@ it("routes QQ search, badge, queue and official login independently", async () =
   fireEvent.click(screen.getByRole("button",{name:"QQ音乐",exact:true}));
   fireEvent.change(screen.getByPlaceholderText("搜索QQ音乐歌曲…"),{target:{value:"测试"}});
   await act(async () => { fireEvent.click(screen.getByRole("button",{name:"搜",exact:true})); });
-  expect(document.querySelector('.music-platform-badge[data-platform="qqmusic"]')?.textContent).toBe("QQ 音乐");
+  expect(document.querySelector('.music-platform-badge[data-platform="qqmusic"]')?.textContent).toBe("QQ音乐");
   fireEvent.click(screen.getByRole("button",{name:"添加 QQ测试曲 到在线播放队列"}));
   expect(player.queueFor("qqmusic")).toHaveLength(1); expect(player.queueFor("netease")[0].id).toBe("existing");
   fireEvent.click(screen.getByRole("button",{name:"账号",exact:true}));
@@ -65,7 +65,7 @@ it("loads personal Kugou playlists in the drawer without substituting public rec
   const { player } = await import("../src/lib/player"); const play = vi.spyOn(player,"setQueue");
   render(<MusicPlayer open onClose={()=>{}} />); await act(async()=>{});
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"我的歌单",exact:true}));});
-  await act(async()=>{fireEvent.click(screen.getByRole("tab",{name:"酷狗歌单"}));});
+  await act(async()=>{fireEvent.click(screen.getByRole("tab",{name:"酷狗音乐歌单"}));});
   fireEvent.click(await screen.findByText("酷狗个人歌单"));
   await screen.findByRole("button",{name:"播放 QQ测试曲"});
   expect(invoke).toHaveBeenCalledWith("kugou_my_playlists",expect.objectContaining({requestId:expect.any(String)}));

@@ -63,8 +63,52 @@ describe("Agent stream ownership", () => {
     const [id] = requestIds();
     emit("agent-done", complete(id)); emit("agent-done", complete(id));
     expect(cb.done).toHaveBeenCalledOnce(); expect(current()).toBe(true);
+    emit("agent-error", { requestId: id, error: "late terminal event" });
+    expect(current()).toBe(true);
+    expect(cb.error).not.toHaveBeenCalled();
     stream.cancel(); expect(current()).toBe(false);
     resolve(); await flush(); expect(cb.error).not.toHaveBeenCalled(); stream.dispose();
+  });
+
+  it("interrupts provider output and waits for the native request to release before continuing", async () => {
+    let release!: () => void;
+    vi.mocked(invoke).mockImplementation(name => name === "chat_stream" ? new Promise<void>(resolve => { release = resolve; }) : Promise.resolve());
+    const stream = new AgentStream();
+    const cb = callbacks();
+    stream.start([], [], cb); await flush();
+    const [id] = requestIds();
+    const restarted = vi.fn();
+    const interrupted = stream.interruptStreaming().then(restarted);
+    expect(invoke).toHaveBeenCalledWith("cancel_request", { requestId: id });
+    emit("agent-done", complete(id));
+    emit("agent-delta", { requestId: id, delta: "stale" });
+    await flush();
+    expect(cb.done).not.toHaveBeenCalled();
+    expect(cb.delta).not.toHaveBeenCalled();
+    expect(restarted).not.toHaveBeenCalled();
+    release(); await interrupted;
+    expect(restarted).toHaveBeenCalledWith(true);
+    stream.dispose();
+  });
+
+  it("waits for a stopped local request before an immediate retry, including cancelled waiting turns", async () => {
+    let release!: () => void;
+    const local = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    vi.mocked(invoke).mockImplementation(name => name === "local_chat_stream" ? local() : Promise.resolve());
+    const stream = new AgentStream();
+    const options = { model: "qwen3.5-2b-local", effort: "none" as const };
+    stream.start([], [], callbacks(), options, undefined, 4096);
+    await flush();
+    stream.cancel();
+    stream.start([], [], callbacks(), options, undefined, 4096);
+    stream.cancel();
+    stream.start([], [], callbacks(), options, undefined, 4096);
+    await flush();
+    expect(local).toHaveBeenCalledTimes(1);
+    release();
+    await flush(); await flush();
+    expect(local).toHaveBeenCalledTimes(2);
+    stream.dispose();
   });
 
   it("suppresses late promise rejection after cancellation and deduplicates error event/rejection", async () => {

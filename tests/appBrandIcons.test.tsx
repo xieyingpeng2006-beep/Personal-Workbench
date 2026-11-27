@@ -8,7 +8,7 @@ import { readAppIcon, validAppIcon } from "../src/lib/appIconUpload";
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const data = "data:image/png;base64,aGVsbG8=";
 
-it("uses a generic bundled music icon for the existing NetEase sidebar application", () => {
+it("uses the bundled official NetEase mark for the existing sidebar application", () => {
   const netease = DEFAULT_APPS.find(app => app.name === "网易云音乐")!;
   expect(netease.target).toBe("https://music.163.com");
   const view = render(<AppBrandIcon app={netease} />);
@@ -26,6 +26,7 @@ it("prefers uploaded artwork, recovers to the brand after removal, and falls bac
 });
 it("recognises added common apps and rejects remote or active custom icon sources", () => {
   expect(applicationIcon({ id:"custom", name:"ChatGPT", target:"https://chatgpt.com", category:"AI" })).toBe("chatgpt");
+  expect(applicationIcon({ id:"custom", name:"ChatGPT", target:"https://different.example.com", category:"AI" })).toBe("ai");
   expect(applicationIcon({ id:"custom", name:"constructor", target:"x", category:"工具" })).toBe("gear");
   for (const value of ["https://example.com/icon.png", "data:image/svg+xml,<svg/>", data.repeat(10000)]) expect(validAppIcon(value)).toBe(false);
   expect(validAppIcon(data)).toBe(true);
@@ -37,6 +38,20 @@ it("uses cached official artwork only for its original target and preserves uplo
   expect(view.container.querySelector("img")).toBeNull();
   const uploaded="data:image/png;base64,dXBsb2Fk";
   view.rerender(<AppBrandIcon app={{...app,iconData:uploaded}}/>);expect(view.container.querySelector("img")?.src).toBe(uploaded);
+});
+
+it("adds a contrasting backing to transparent monochrome icons without recoloring the source", () => {
+  const pixels = new Uint8ClampedArray(16 * 16 * 4);
+  for (let offset = 0; offset < pixels.length / 2; offset += 4) pixels[offset + 3] = 255;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: vi.fn(), getImageData: () => ({ data: pixels }),
+  } as unknown as CanvasRenderingContext2D);
+  const entry = { ...DEFAULT_APPS[0], autoIconData: data, autoIconTarget: DEFAULT_APPS[0].target };
+  const view = render(<AppBrandIcon app={entry} />);
+  const icon = view.container.querySelector("img")!;
+  fireEvent.load(icon);
+  expect(icon.style.backgroundColor).toBe("rgb(246, 248, 250)");
+  expect(icon.src).toBe(data);
 });
 function decoder() {
   const img = document.createElement("img");

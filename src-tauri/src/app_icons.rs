@@ -1,11 +1,15 @@
-//! Obtain artwork from the supplied website or executable, never from a name search.
+//! Obtain artwork from an installed app shortcut, an executable, or the selected website.
 use base64::Engine;
 use reqwest::Url;
 use std::{
+    collections::{HashMap, HashSet},
     io::Cursor,
     net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex},
     time::Duration,
 };
+
+const SITE_TIMEOUT: Duration = Duration::from_secs(12);
 
 fn png(data: &[u8]) -> Result<String, String> {
     if data.len() > 2 * 1024 * 1024 {
@@ -24,11 +28,14 @@ fn png(data: &[u8]) -> Result<String, String> {
     let mut reader = reader;
     reader.limits(limits);
     let image = reader.decode().map_err(|_| "无法解码应用图标")?;
-    let image = image.thumbnail(96, 96);
+    let image = image.thumbnail(96, 96).to_rgba8();
+    if image.pixels().all(|pixel| pixel[3] == 0) {
+        return Err("应用图标没有可显示内容".into());
+    }
     let mut square = image::RgbaImage::new(96, 96);
     image::imageops::overlay(
         &mut square,
-        &image.to_rgba8(),
+        &image,
         i64::from((96 - image.width()) / 2),
         i64::from((96 - image.height()) / 2),
     );
@@ -123,20 +130,155 @@ fn valid_url(url: &Url) -> bool {
         && url.password().is_none()
         && url.host_str().is_some()
 }
-async fn fetch(mut url: Url, limit: usize) -> Result<(Url, Vec<u8>), String> {
+
+async fn read_response(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+    if !response.status().is_success()
+        || response.content_length().is_some_and(|n| n > limit as u64)
+    {
+        return Err("图标响应无效或过大".into());
+    }
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "图标响应读取失败")? {
+        if data.len() + chunk.len() > limit {
+            return Err("图标响应过大".into());
+        }
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data)
+}
+
+fn synthetic_dns(address: IpAddr) -> bool {
+    matches!(address, IpAddr::V4(ip) if matches!(ip.octets(), [198, 18..=19, _, _]))
+}
+
+fn permits_public_dns_fallback(host: &str, addresses: &[SocketAddr]) -> bool {
+    let host = host.trim_end_matches('.');
+    host.contains('.')
+        && host.parse::<IpAddr>().is_err()
+        && ![
+            ".local",
+            ".localhost",
+            ".internal",
+            ".lan",
+            ".home.arpa",
+            ".onion",
+            ".test",
+            ".invalid",
+            ".example",
+        ]
+        .iter()
+        .any(|suffix| host.ends_with(suffix))
+        && !addresses.is_empty()
+        && addresses.iter().all(|address| synthetic_dns(address.ip()))
+}
+
+async fn public_dns_records(client: &reqwest::Client, host: &str, kind: u16) -> Vec<IpAddr> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        #[serde(rename = "type")]
+        kind: u16,
+        data: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Response {
+        #[serde(rename = "Status")]
+        status: u16,
+        #[serde(default, rename = "Answer")]
+        answers: Vec<Answer>,
+    }
+    let kind_query = kind.to_string();
+    let Ok(response) = client
+        .get("https://dns.google/resolve")
+        // No URL path/query content goes to DNS. Disable EDNS client subnet forwarding.
+        .query(&[
+            ("name", host),
+            ("type", &kind_query),
+            ("edns_client_subnet", "0.0.0.0/0"),
+        ])
+        .send()
+        .await
+    else {
+        return vec![];
+    };
+    let Ok(bytes) = read_response(response, 16 * 1024).await else {
+        return vec![];
+    };
+    let Ok(response) = serde_json::from_slice::<Response>(&bytes) else {
+        return vec![];
+    };
+    if response.status != 0 {
+        return vec![];
+    }
+    response
+        .answers
+        .into_iter()
+        .filter(|record| record.kind == kind)
+        .filter_map(|record| record.data.parse().ok())
+        .collect()
+}
+
+async fn icon_addresses(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+    let mut addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|_| "图标域名无法解析")?
+        .collect();
+    if permits_public_dns_fallback(host, &addresses) {
+        // Some VPNs return only Fake-IP (198.18/15). Never dial those addresses.
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(3))
+            .build()
+            .map_err(|_| "备用 DNS 无法启动")?;
+        let (ipv4, ipv6) = tokio::join!(
+            public_dns_records(&client, host, 1),
+            public_dns_records(&client, host, 28)
+        );
+        addresses = ipv4
+            .into_iter()
+            .chain(ipv6)
+            .map(|ip| SocketAddr::new(ip, port))
+            .collect();
+    }
+    if addresses.is_empty() || addresses.iter().any(|a| !public(a.ip())) {
+        return Err("图标网址须为公网地址".into());
+    }
+    Ok(addresses)
+}
+
+type AddressCache = Arc<tokio::sync::OnceCell<Vec<SocketAddr>>>;
+
+#[derive(Default)]
+struct IconResolver(Mutex<HashMap<(String, u16), AddressCache>>);
+
+impl IconResolver {
+    async fn addresses(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+        let cache = self
+            .0
+            .lock()
+            .map_err(|_| "图标解析状态不可用")?
+            .entry((host.to_owned(), port))
+            .or_default()
+            .clone();
+        cache
+            .get_or_try_init(|| icon_addresses(host, port))
+            .await
+            .cloned()
+    }
+}
+
+async fn fetch(
+    resolver: &IconResolver,
+    mut url: Url,
+    limit: usize,
+) -> Result<(Url, Vec<u8>), String> {
     for _ in 0..4 {
         if !valid_url(&url) {
             return Err("不支持的图标网址".into());
         }
         let host = url.host_str().ok_or("缺少域名")?;
         let port = url.port_or_known_default().ok_or("无效端口")?;
-        let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
-            .await
-            .map_err(|_| "图标域名无法解析")?
-            .collect();
-        if addresses.is_empty() || addresses.iter().any(|a| !public(a.ip())) {
-            return Err("图标网址须为公网地址".into());
-        }
+        let addresses = resolver.addresses(host, port).await?;
         // Pin the checked DNS result; also validate each redirect destination.
         let client = reqwest::Client::builder()
             .no_proxy()
@@ -147,7 +289,7 @@ async fn fetch(mut url: Url, limit: usize) -> Result<(Url, Vec<u8>), String> {
             .user_agent("Mozilla/5.0 PersonalWorkbench IconPreview")
             .build()
             .map_err(|e| e.to_string())?;
-        let mut response = client
+        let response = client
             .get(url.clone())
             .send()
             .await
@@ -161,31 +303,45 @@ async fn fetch(mut url: Url, limit: usize) -> Result<(Url, Vec<u8>), String> {
             url = url.join(location).map_err(|_| "图标重定向无效")?;
             continue;
         }
-        if !response.status().is_success()
-            || response.content_length().is_some_and(|n| n > limit as u64)
-        {
-            return Err("图标响应无效或过大".into());
-        }
-        let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| "图标响应读取失败")? {
-            if data.len() + chunk.len() > limit {
-                return Err("图标响应过大".into());
-            }
-            data.extend_from_slice(&chunk);
-        }
-        return Ok((url, data));
+        return Ok((url, read_response(response, limit).await?));
     }
     Err("图标重定向次数过多".into())
 }
 
-fn links(html: &[u8], base: &Url) -> Vec<Url> {
+#[derive(Default)]
+struct SiteIcons {
+    candidates: Vec<(u16, Url)>,
+    manifest: Option<Url>,
+}
+
+fn icon_quality(url: &Url, sizes: &str, mime: &str) -> u16 {
+    if mime.eq_ignore_ascii_case("image/svg+xml")
+        || url.path().to_ascii_lowercase().ends_with(".svg")
+        || sizes
+            .split_ascii_whitespace()
+            .any(|part| part.eq_ignore_ascii_case("any"))
+    {
+        return 120;
+    }
+    sizes
+        .split_ascii_whitespace()
+        .filter_map(|size| {
+            let (width, height) = size.split_once(['x', 'X'])?;
+            Some(width.parse::<u16>().ok()?.min(height.parse().ok()?))
+        })
+        .max()
+        .unwrap_or(48)
+        .min(96)
+}
+
+fn links(html: &[u8], base: &Url) -> SiteIcons {
     use html5ever::tokenizer::{
         states::RawKind, BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer,
     };
     use std::cell::RefCell;
     struct Icons {
         base: RefCell<Url>,
-        urls: RefCell<Vec<Url>>,
+        icons: RefCell<SiteIcons>,
         has_base: std::cell::Cell<bool>,
     }
     impl TokenSink for Icons {
@@ -217,15 +373,30 @@ fn links(html: &[u8], base: &Url) -> Vec<Url> {
                         }
                     }
                 }
-                if tag.name.as_ref() == "link"
-                    && self.urls.borrow().len() < 6
-                    && attr("rel").split_whitespace().any(|s| {
-                        s.eq_ignore_ascii_case("icon") || s.eq_ignore_ascii_case("apple-touch-icon")
-                    })
-                {
+                if tag.name.as_ref() == "link" && !attr("href").trim().is_empty() {
                     if let Ok(url) = self.base.borrow().join(attr("href")) {
-                        if valid_url(&url) && !self.urls.borrow().contains(&url) {
-                            self.urls.borrow_mut().push(url);
+                        if valid_url(&url) {
+                            let mut icons = self.icons.borrow_mut();
+                            let has_rel = |value: &str| {
+                                attr("rel")
+                                    .split_whitespace()
+                                    .any(|rel| rel.eq_ignore_ascii_case(value))
+                            };
+                            if has_rel("manifest") && icons.manifest.is_none() {
+                                icons.manifest = Some(url);
+                            } else if icons.candidates.len() < 16 {
+                                let weight = if has_rel("icon") {
+                                    50
+                                } else if has_rel("apple-touch-icon") {
+                                    25
+                                } else {
+                                    return TokenSinkResult::Continue;
+                                };
+                                icons.candidates.push((
+                                    weight + icon_quality(&url, attr("sizes"), attr("type")),
+                                    url,
+                                ));
+                            }
                         }
                     }
                 }
@@ -236,7 +407,7 @@ fn links(html: &[u8], base: &Url) -> Vec<Url> {
     let tokenizer = Tokenizer::new(
         Icons {
             base: RefCell::new(base.clone()),
-            urls: RefCell::new(Vec::new()),
+            icons: RefCell::new(SiteIcons::default()),
             has_base: std::cell::Cell::new(false),
         },
         Default::default(),
@@ -245,8 +416,100 @@ fn links(html: &[u8], base: &Url) -> Vec<Url> {
     input.push_back(String::from_utf8_lossy(html).as_ref().into());
     let _ = tokenizer.feed(&input);
     tokenizer.end();
-    tokenizer.sink.urls.into_inner()
+    tokenizer.sink.icons.into_inner()
 }
+
+fn manifest_icons(data: &[u8], base: &Url) -> Vec<(u16, Url)> {
+    #[derive(serde::Deserialize)]
+    struct Icon {
+        src: String,
+        #[serde(default)]
+        sizes: String,
+        #[serde(default, rename = "type")]
+        mime: String,
+        #[serde(default = "default_purpose")]
+        purpose: String,
+    }
+    fn default_purpose() -> String {
+        "any".into()
+    }
+    let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(data) else {
+        return vec![];
+    };
+    manifest
+        .get("icons")
+        .and_then(|value| value.as_array())
+        .into_iter()
+        .flatten()
+        .take(16)
+        .filter_map(|value| {
+            let icon: Icon = serde_json::from_value(value.clone()).ok()?;
+            if icon.src.trim().is_empty()
+                || !icon
+                    .purpose
+                    .split_ascii_whitespace()
+                    .any(|value| value == "any" || value == "maskable")
+            {
+                return None;
+            }
+            let url = base.join(&icon.src).ok().filter(valid_url)?;
+            let weight = if icon
+                .purpose
+                .split_ascii_whitespace()
+                .any(|value| value == "any")
+            {
+                40
+            } else {
+                15
+            };
+            Some((weight + icon_quality(&url, &icon.sizes, &icon.mime), url))
+        })
+        .collect()
+}
+
+fn site_host(url: &Url) -> &str {
+    let host = url.host_str().unwrap_or("");
+    host.strip_prefix("www.").unwrap_or(host)
+}
+
+fn verified_site_icon(url: &Url) -> Option<Url> {
+    if url.port().is_some() {
+        return None;
+    }
+    // These exact hosts sometimes gate their homepages. Use icons declared by
+    // their own public HTML before trying a guessed /favicon.ico URL.
+    let source = match site_host(url) {
+        "chat.deepseek.com" => "https://fe-static.deepseek.com/chat/favicon.svg",
+        "y.qq.com" => "https://y.qq.com/favicon.ico?max_age=2592000",
+        _ => return None,
+    };
+    Url::parse(source).ok()
+}
+
+async fn first_site_icon(
+    resolver: &IconResolver,
+    mut candidates: Vec<(u16, Url)>,
+) -> Option<String> {
+    use futures_util::StreamExt;
+    // Prefer the best declared image. Reverse first so a later equivalent declaration wins.
+    candidates.reverse();
+    candidates.sort_by_key(|(quality, _)| std::cmp::Reverse(*quality));
+    let mut seen = HashSet::new();
+    let candidates = candidates
+        .into_iter()
+        .filter_map(move |(_, url)| seen.insert(url.clone()).then_some(url))
+        .take(10);
+    futures_util::stream::iter(candidates)
+        .map(|url| async move {
+            let (_, data) = fetch(resolver, url, 2 * 1024 * 1024).await.ok()?;
+            png(&data).ok()
+        })
+        .buffered(3)
+        .filter_map(std::future::ready)
+        .next()
+        .await
+}
+
 async fn website(mut url: Url) -> Result<Option<String>, String> {
     if !valid_url(&url) {
         return Ok(None);
@@ -255,28 +518,52 @@ async fn website(mut url: Url) -> Result<Option<String>, String> {
     url.set_path("/");
     url.set_query(None);
     url.set_fragment(None);
-    let mut candidates = Vec::new();
-    if let Ok((final_url, html)) = fetch(url.clone(), 256 * 1024).await {
-        candidates = links(&html, &final_url);
-        url = final_url;
+    let resolver = IconResolver::default();
+    let mut icons = SiteIcons::default();
+    if let Ok((final_url, html)) = fetch(&resolver, url.clone(), 768 * 1024).await {
+        // Do not use the branding of an unrelated login/redirect page.
+        if site_host(&url) == site_host(&final_url) {
+            icons = links(&html, &final_url);
+            url = final_url;
+        }
+    }
+    // A declared SVG or a desktop-sized primary icon should not wait for a
+    // separate manifest/CDN fetch. Keep the manifest for lower-quality or unavailable icons.
+    let rich_primary = icons
+        .candidates
+        .iter()
+        .filter(|(quality, _)| *quality >= 146)
+        .cloned()
+        .collect();
+    if let Some(icon) = first_site_icon(&resolver, rich_primary).await {
+        return Ok(Some(icon));
+    }
+    icons.candidates.retain(|(quality, _)| *quality < 146);
+    if let Some(manifest) = icons.manifest {
+        if let Ok((base, data)) = fetch(&resolver, manifest, 128 * 1024).await {
+            icons.candidates.extend(manifest_icons(&data, &base));
+        }
+    }
+    if let Some(icon) = verified_site_icon(&url) {
+        if !icons
+            .candidates
+            .iter()
+            .any(|(_, candidate)| *candidate == icon)
+        {
+            icons.candidates.push((90, icon));
+        }
     }
     if let Ok(favicon) = url.join("/favicon.ico") {
-        if !candidates.contains(&favicon) {
-            candidates.push(favicon);
-        }
+        icons.candidates.push((0, favicon));
     }
-    for candidate in candidates {
-        if let Ok((_, data)) = fetch(candidate, 2 * 1024 * 1024).await {
-            if let Ok(icon) = png(&data) {
-                return Ok(Some(icon));
-            }
-        }
-    }
-    Ok(None)
+    Ok(first_site_icon(&resolver, icons.candidates).await)
 }
 
 #[tauri::command]
-pub async fn application_icon(target: String) -> Result<Option<String>, String> {
+pub async fn application_icon(
+    target: String,
+    local_name: Option<String>,
+) -> Result<Option<String>, String> {
     static TASKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
     let _permit = TASKS.try_acquire().map_err(|_| "图标识别繁忙")?;
     if target.len() > 4096 {
@@ -285,103 +572,177 @@ pub async fn application_icon(target: String) -> Result<Option<String>, String> 
     let target = normalise_target(&target);
     if let Ok(url) = Url::parse(target) {
         if matches!(url.scheme(), "http" | "https") {
-            return tokio::time::timeout(Duration::from_secs(6), website(url))
+            #[cfg(windows)]
+            if let Some(name) = local_name {
+                let icon = tauri::async_runtime::spawn_blocking(move || {
+                    crate::launcher::find_app_shortcut(&name)
+                        .and_then(|path| local(&path).ok().flatten())
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+                if icon.is_some() {
+                    return Ok(icon);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(name) = local_name {
+                let target_url = url.clone();
+                let icon = tauri::async_runtime::spawn_blocking(move || {
+                    crate::macos_apps::installed(&name, &target_url)
+                        .and_then(|path| local(&path).ok().flatten())
+                }).await.map_err(|e| e.to_string())?;
+                if icon.is_some() {
+                    return Ok(icon);
+                }
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let _ = local_name;
+            return tokio::time::timeout(SITE_TIMEOUT, website(url))
                 .await
                 .map_err(|_| "获取图标超时".to_string())?;
         }
     }
     let path = std::path::PathBuf::from(target);
-    if !path.is_absolute() || target.starts_with("\\\\") || !path.is_file() {
-        return Ok(None);
-    }
     tauri::async_runtime::spawn_blocking(move || local(&path))
         .await
         .map_err(|e| e.to_string())?
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn local(path: &std::path::Path) -> Result<Option<String>, String> {
+    crate::macos_apps::icon(path).as_deref().map(png).transpose()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn local(_: &std::path::Path) -> Result<Option<String>, String> {
     Ok(None)
 }
 
 #[cfg(windows)]
 fn local(path: &std::path::Path) -> Result<Option<String>, String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::{
-        core::PCWSTR,
-        Win32::{
-            Graphics::Gdi::*,
-            Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES,
-            System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
-            UI::{Shell::*, WindowsAndMessaging::*},
-        },
+    use crate::launcher::{local_app_file, read_app_shortcut};
+    let Some(path) = local_app_file(path) else {
+        return Ok(None);
     };
-    let mut path = path.to_path_buf();
     if path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
     {
-        let link = lnk::ShellLink::open(&path, lnk::encoding::WINDOWS_1252)
-            .map_err(|_| "无法读取快捷方式图标")?;
-        let Some(target) = link.link_target() else {
+        let Some(link) = read_app_shortcut(&path) else {
             return Ok(None);
         };
-        path = target.into();
+        if let Some((resource, index)) = link.icon {
+            if let Ok(Some(icon)) = local_resource(&resource, index) {
+                return Ok(Some(icon));
+            }
+        }
+        if let Some(packaged) = link.packaged {
+            return packaged_icon(&packaged);
+        }
+        return match link.target {
+            Some(target) => local_resource(&target, 0),
+            None => Ok(None),
+        };
     }
-    if path.to_string_lossy().starts_with("\\\\")
-        || !path.is_file()
-        || !path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    local_resource(&path, 0)
+}
+
+#[cfg(windows)]
+fn packaged_icon(application: &crate::launcher::PackagedApp) -> Result<Option<String>, String> {
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES,
+            UI::{Shell::*, WindowsAndMessaging::DestroyIcon},
+        },
+    };
+    let _com = crate::launcher::ShellApartment::new();
+    let mut info = SHFILEINFOW::default();
+    let size = std::mem::size_of::<SHFILEINFOW>() as u32;
+    let flags = SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON;
+    let extracted = unsafe {
+        SHGetFileInfoW(
+            PCWSTR(application.0.cast()),
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            Some(&mut info),
+            size,
+            flags,
+        )
+    };
+    if extracted == 0 || info.hIcon.is_invalid() {
+        if !info.hIcon.is_invalid() {
+            let _ = unsafe { DestroyIcon(info.hIcon) };
+        }
+        return Ok(None);
+    }
+    rendered_icon(info.hIcon).map(Some)
+}
+
+#[cfg(windows)]
+fn local_resource(path: &std::path::Path, index: i32) -> Result<Option<String>, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{
+        core::PCWSTR,
+        Win32::UI::{Shell::*, WindowsAndMessaging::*},
+    };
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    if !["exe", "dll", "ico", "icl", "cpl", "mun"]
+        .iter()
+        .any(|ext| extension.eq_ignore_ascii_case(ext))
     {
         return Ok(None);
     }
-    let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
-    let path = dunce::simplified(&path);
-    if path.to_string_lossy().starts_with("\\\\") {
-        return Ok(None);
+    if extension.eq_ignore_ascii_case("ico") && index == 0 {
+        use std::io::Read;
+        if let Ok(file) = std::fs::File::open(path) {
+            let mut data = Vec::new();
+            if file
+                .take(2 * 1024 * 1024 + 1)
+                .read_to_end(&mut data)
+                .is_ok()
+            {
+                if let Ok(icon) = png(&data) {
+                    return Ok(Some(icon));
+                }
+            }
+        }
     }
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     // All native handles are released even when drawing/encoding fails.
     unsafe {
-        struct Apartment(bool);
-        impl Drop for Apartment {
-            fn drop(&mut self) {
-                if self.0 {
-                    unsafe {
-                        CoUninitialize();
-                    }
+        let mut icon = HICON::default();
+        // Request the resource at the display size before falling back to the 32 px
+        // extractor. A category or generic Shell icon must not look like a match.
+        let result = SHDefExtractIconW(PCWSTR(wide.as_ptr()), index, 0, Some(&mut icon), None, 96);
+        if !icon.is_invalid() {
+            if result.0 == 0 {
+                if let Ok(png) = rendered_icon(icon) {
+                    return Ok(Some(png));
                 }
+            } else {
+                let _ = DestroyIcon(icon);
             }
         }
-        let _apartment = Apartment(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
-        let mut info = SHFILEINFOW::default();
-        // Prefer the executable's own resource. Some Shell icon handlers report
-        // success but supply an unusable HICON (observed with WorkBuddy.exe).
-        let extracted = ExtractIconExW(PCWSTR(wide.as_ptr()), 0, Some(&mut info.hIcon), None, 1);
-        if extracted == 0 || extracted == u32::MAX || info.hIcon.is_invalid() {
-            if !info.hIcon.is_invalid() {
-                let _ = DestroyIcon(info.hIcon);
+        icon = HICON::default();
+        let count = ExtractIconExW(PCWSTR(wide.as_ptr()), index, Some(&mut icon), None, 1);
+        if count != 1 || icon.is_invalid() {
+            if !icon.is_invalid() {
+                let _ = DestroyIcon(icon);
             }
-            info = SHFILEINFOW::default();
-            if SHGetFileInfoW(
-                PCWSTR(wide.as_ptr()),
-                FILE_FLAGS_AND_ATTRIBUTES(0),
-                Some(&mut info),
-                std::mem::size_of::<SHFILEINFOW>() as u32,
-                SHGFI_ICON | SHGFI_LARGEICON,
-            ) == 0
-                || info.hIcon.is_invalid()
-            {
-                if !info.hIcon.is_invalid() {
-                    let _ = DestroyIcon(info.hIcon);
-                }
-                return Ok(None);
-            }
+            return Ok(None);
         }
+        rendered_icon(icon).map(Some)
+    }
+}
+
+#[cfg(windows)]
+fn rendered_icon(icon: windows::Win32::UI::WindowsAndMessaging::HICON) -> Result<String, String> {
+    use windows::Win32::{Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+    // Own the extracted HICON (and release all GDI resources on errors).
+    unsafe {
         let dc = CreateCompatibleDC(None);
         if dc.is_invalid() {
-            let _ = DestroyIcon(info.hIcon);
+            let _ = DestroyIcon(icon);
             return Err("无法读取程序图标".into());
         }
         let bitmap_info = BITMAPINFO {
@@ -403,17 +764,29 @@ fn local(path: &std::path::Path) -> Result<Option<String>, String> {
                     .map_err(|e| e.to_string())?;
             let old = SelectObject(dc, HGDIOBJ(bitmap.0));
             std::ptr::write_bytes(bits, 0, 96 * 96 * 4);
-            let draw = DrawIconEx(dc, 0, 0, info.hIcon, 96, 96, 0, None, DI_NORMAL);
+            let draw = DrawIconEx(dc, 0, 0, icon, 96, 96, 0, None, DI_NORMAL);
             let mut rgba = std::slice::from_raw_parts(bits as *const u8, 96 * 96 * 4).to_vec();
+            let needs_mask = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
+            if needs_mask && draw.is_ok() {
+                std::ptr::write_bytes(bits, 0, 96 * 96 * 4);
+                if DrawIconEx(dc, 0, 0, icon, 96, 96, 0, None, DI_MASK).is_ok() {
+                    let mask = std::slice::from_raw_parts(bits as *const u8, 96 * 96 * 4);
+                    for (pixel, mask) in rgba
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(mask.as_chunks::<4>().0)
+                    {
+                        pixel[3] = if mask[0] == 0 { 255 } else { 0 };
+                    }
+                }
+            }
             let _ = SelectObject(dc, old);
             let _ = DeleteObject(HGDIOBJ(bitmap.0));
             draw.map_err(|e| e.to_string())?;
-            let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
             for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
-                if opaque {
-                    pixel[3] = 255;
-                } else if pixel[3] > 0 {
+                if pixel[3] > 0 {
                     let alpha = u32::from(pixel[3]);
                     for channel in &mut pixel[..3] {
                         *channel = (u32::from(*channel) * 255 / alpha).min(255) as u8;
@@ -425,10 +798,10 @@ fn local(path: &std::path::Path) -> Result<Option<String>, String> {
             image
                 .write_to(&mut output, image::ImageFormat::Png)
                 .map_err(|e| e.to_string())?;
-            png(output.get_ref()).map(Some)
+            png(output.get_ref())
         })();
         let _ = DeleteDC(dc);
-        let _ = DestroyIcon(info.hIcon);
+        let _ = DestroyIcon(icon);
         result
     }
 }
@@ -451,6 +824,12 @@ mod tests {
             assert!(!public(address.parse().unwrap()));
         }
         assert!(public("8.8.8.8".parse().unwrap()));
+        let fake = ["198.18.0.51:443".parse().unwrap()];
+        assert!(permits_public_dns_fallback("www.workbuddy.cn", &fake));
+        assert!(!permits_public_dns_fallback("printer.local", &fake));
+        assert!(!permits_public_dns_fallback("198.18.0.51", &fake));
+        let mixed = [fake[0], "192.168.1.2:443".parse().unwrap()];
+        assert!(!permits_public_dns_fallback("example.com", &mixed));
         assert!(!valid_url(
             &Url::parse("https://user:password@example.com").unwrap()
         ));
@@ -458,10 +837,13 @@ mod tests {
     #[test]
     fn finds_declared_icons_and_normalises_png() {
         let urls=links(br#"<!doctype html><html><head><link rel="shortcut icon" href="/brand.png"><link rel="apple-touch-icon" href="https://cdn.example.com/apple.png"></head>"#,&Url::parse("https://example.com").unwrap());
-        assert_eq!(urls.len(), 2);
-        assert_eq!(urls[0].as_str(), "https://example.com/brand.png");
+        assert_eq!(urls.candidates.len(), 2);
+        assert_eq!(
+            urls.candidates[0].1.as_str(),
+            "https://example.com/brand.png"
+        );
         let mut data = Cursor::new(Vec::new());
-        image::RgbaImage::new(20, 10)
+        image::RgbaImage::from_pixel(20, 10, image::Rgba([50, 100, 150, 255]))
             .write_to(&mut data, image::ImageFormat::Png)
             .unwrap();
         assert!(png(data.get_ref())
@@ -470,9 +852,26 @@ mod tests {
         assert!(png(b"not an icon").is_err());
         let urls=links(br#"<base href="https://cdn.example.com/assets/"><script>const fake='<link rel=icon href=bad.png>';</script><LINK REL=icon HREF=brand.png>"#,&Url::parse("https://example.com").unwrap());
         assert_eq!(
-            urls,
+            urls.candidates
+                .into_iter()
+                .map(|(_, url)| url)
+                .collect::<Vec<_>>(),
             vec![Url::parse("https://cdn.example.com/assets/brand.png").unwrap()]
         );
+    }
+
+    #[test]
+    fn ranks_usable_site_artwork_and_resolves_manifest_icons_relative_to_manifest() {
+        let base = Url::parse("https://example.com/app/start").unwrap();
+        let icons = links(br#"<link rel="icon" sizes="16x16" href="tiny.png"><link rel="icon" sizes="any" href="wide.svg"><link rel="manifest" href="/assets/app.webmanifest">"#, &base);
+        assert!(icons.candidates[1].0 > icons.candidates[0].0);
+        let manifest = manifest_icons(br#"{"icons":[{"src":"./brand.png","sizes":"192x192"},{"src":"mono.png","purpose":"monochrome"}]}"#, &icons.manifest.unwrap());
+        assert_eq!(manifest.len(), 1);
+        assert_eq!(
+            manifest[0].1.as_str(),
+            "https://example.com/assets/brand.png"
+        );
+        assert!(manifest[0].0 > icons.candidates[0].0);
     }
     #[test]
     fn renders_declared_svg_icons_to_bounded_pixels_without_external_resources() {
@@ -521,7 +920,7 @@ mod tests {
     fn supplied_executable_icon_smoke() {
         let path = std::env::var("WB_ICON_EXE_SAMPLE").expect("executable path");
         for target in [path.clone(), format!("\"{path}\"")] {
-            let icon = tauri::async_runtime::block_on(application_icon(target))
+            let icon = tauri::async_runtime::block_on(application_icon(target, None))
                 .unwrap()
                 .unwrap();
             let bytes = base64::engine::general_purpose::STANDARD
@@ -532,28 +931,52 @@ mod tests {
             assert!(image.pixels().any(|p| p.0[3] > 0));
         }
     }
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "read the supplied Windows shortcut metadata and icon without launching it"]
+    fn supplied_shortcut_icon_smoke() {
+        let name = std::env::var("WB_ICON_SHORTCUT_NAME").unwrap();
+        let path = crate::launcher::find_app_shortcut(&name).expect("matching installed shortcut");
+        let shortcut = crate::launcher::read_app_shortcut(&path).unwrap();
+        let expected = if let Some((resource, index)) = shortcut.icon {
+            local_resource(&resource, index).unwrap().unwrap()
+        } else {
+            packaged_icon(&shortcut.packaged.expect("Windows Apps folder shortcut"))
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(local(&path).unwrap().unwrap(), expected);
+        let launched_icon = tauri::async_runtime::block_on(application_icon(
+            "https://example.invalid/".into(),
+            Some(name),
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(launched_icon, expected);
+        if let Ok(path) = std::env::var("WB_ICON_OUTPUT") {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(expected.strip_prefix("data:image/png;base64,").unwrap())
+                .unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+    }
     #[test]
     #[ignore = "explicit public-network icon smoke"]
     fn official_website_icon_smoke() {
         let url = Url::parse(&std::env::var("WB_ICON_SITE_SAMPLE").expect("site URL")).unwrap();
-        tauri::async_runtime::block_on(async {
-            let favicon = url.join("/favicon.ico").unwrap();
-            match fetch(favicon, 2 * 1024 * 1024).await {
-                Ok((_, data)) => println!(
-                    "icon diagnostic: bytes={}, decode={:?}",
-                    data.len(),
-                    png(&data).map(|s| s.len())
-                ),
-                Err(error) => println!("icon diagnostic: {error}"),
-            }
-        });
-        assert!(tauri::async_runtime::block_on(async {
-            tokio::time::timeout(Duration::from_secs(6), website(url))
+        let icon = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(SITE_TIMEOUT, website(url))
                 .await
                 .unwrap()
                 .unwrap()
                 .unwrap()
-                .starts_with("data:image/png;base64,")
-        }));
+        });
+        assert!(icon.starts_with("data:image/png;base64,"));
+        if let Ok(path) = std::env::var("WB_ICON_OUTPUT") {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(icon.strip_prefix("data:image/png;base64,").unwrap())
+                .unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
     }
 }

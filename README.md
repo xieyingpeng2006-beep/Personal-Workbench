@@ -1,12 +1,18 @@
 # 时弦 Hourchord
 
-时弦（原「个人工作台」）是一款面向 Windows 的本地优先桌面应用，把日程、待办、记账、Markdown 任务计划和音乐放在同一个工作台里。Agent 可以协助查询和操作这些模块，也可以处理选定工作区中的文件。
+时弦（原「个人工作台」）是一款支持 Windows 和 macOS 的本地优先桌面应用，把日程、待办、记账、Markdown 任务计划和音乐放在同一个工作台里。Agent 可以协助查询和操作这些模块，也可以处理选定工作区中的文件。
 
 ## 下载与安装
 
-**[下载 Windows x64 安装包](https://github.com/xieyingpeng2006-beep/Personal-Workbench/releases/latest)** · [历史版本与校验文件](https://github.com/xieyingpeng2006-beep/Personal-Workbench/releases)
+从 [GitHub Releases](https://github.com/xieyingpeng2006-beep/Personal-Workbench/releases/latest) 或 [Gitee 发行版](https://gitee.com/xie-ying-peng/personal-workbench/releases) 下载安装包，并用随包的 SHA-256 文件核对。
 
-此版本为 Windows x64，需要 Microsoft Edge WebView2 运行时。升级前可在设置中导出业务 JSON 备份。安装包未做代码签名，可在 Release 中核对 SHA-256。安装包包含本地推理运行时，模型权重由用户按需下载或导入。
+| 平台 | 安装包 |
+| --- | --- |
+| Windows x64 | `Hourchord_0.1.2_x64-setup.exe`，需要 Microsoft Edge WebView2 |
+| macOS 14+ · Apple Silicon | `Hourchord_0.1.2_macos_arm64.dmg`，适用于 M 系列芯片 |
+| macOS 14+ · Intel | `Hourchord_0.1.2_macos_x86_64.dmg`，适用于 Intel 芯片 |
+
+Windows 安装包未使用 Authenticode 签名。macOS 安装包内的应用采用临时签名，尚未进行 Apple 公证。升级前可在设置中导出业务 JSON 备份。安装包包含本地推理运行时，模型权重按需下载或导入。
 
 ## 可以做什么
 
@@ -31,15 +37,15 @@
 
 ## 源码与构建
 
-公开源码采用 Tauri 2、React、TypeScript、Rust 和 SQLite。安装 Node.js、Rust、Windows C++ 构建工具和 WebView2 后，可在源码根目录运行下列命令。
+公开源码采用 Tauri 2、React、TypeScript、Rust 和 SQLite。安装 Node.js 24 和 Rust。Windows 需要 C++ 构建工具和 WebView2。macOS 需要 Xcode 命令行工具，请使用与芯片架构一致的 Node.js 和 Rust。
 
     npm ci
     npm run tauri dev
     npm test
     npm run build
-    npm run release -- --bundles nsis -- --locked
+    npm run release -- --ci -- --locked
 
-v0.1.1 安装包使用另行冻结的构建快照。当前公开源码和 GitHub 自动生成的源码归档与该安装包的构建输入存在版本差异。
+macOS 的构建与平台验收细节见 [macOS 适配说明](docs/MACOS.md)。
 
 ## 许可与署名
 

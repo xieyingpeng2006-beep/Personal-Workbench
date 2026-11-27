@@ -4,7 +4,6 @@ import { usePlayerValue } from "../../hooks/usePlayerValue";
 import { TrackArtwork } from "./TrackArtwork";
 import { requestAddToPlaylist } from "../../lib/music/playlists";
 import { Icon } from "../../lib/icons";
-import { neteaseArtworkUrl } from "../../lib/music/artwork";
 
 function duration(ms: number) {
   if (!Number.isFinite(ms) || ms <= 0) return "—";
@@ -35,7 +34,7 @@ const OnlineSongRow = memo(function OnlineSongRow({ song, index, selected, disab
         aria-current={selected ? "true" : undefined} onDoubleClick={() => play(index)} onContextMenu={event => requestAddToPlaylist(event, song)}>
         <td className="online-number">{String(index + 1).padStart(2, "0")}</td>
         <td><button disabled={disabled} className="online-song-title" onClick={() => play(index)} aria-label={`播放 ${song.name}`}>
-          <TrackArtwork song={{ ...song, pic: neteaseArtworkUrl(song.pic) }} /><span><strong title={song.name}>{song.name}</strong>{song.fee === 1 && <i className="mp-fee">VIP</i>}</span>
+          <TrackArtwork song={song} /><span><strong title={song.name}>{song.name}</strong>{song.fee === 1 && <i className="mp-fee">VIP</i>}</span>
         </button></td>
         <td title={song.artist}>{song.artist || "未知歌手"}</td><td title={song.album}>{song.album || "未知专辑"}</td>
         <td className="online-duration">{duration(song.durationMs)}</td>

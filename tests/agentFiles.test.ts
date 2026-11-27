@@ -27,6 +27,22 @@ it("extracts Office paragraphs and ignores embedded payloads and relationships",
   const file = await processAttachment(new File([zip], "report.docx"));
   expect(file.text).toContain("原文资料"); expect(file.text).not.toContain("not content");
 });
+it("distinguishes an empty Office document from one with extracted text", async () => {
+  const zip = zipSync({ "word/document.xml": strToU8("<document><p/></document>") });
+  const file = await processAttachment(new File([zip], "blank.docx"));
+  expect(file.text).toBeUndefined();
+  expect(file.note).toContain("未提取到可读正文");
+});
+it("bounds repeated spreadsheet shared strings at the attachment excerpt limit", async () => {
+  const zip = zipSync({
+    "xl/sharedStrings.xml": strToU8("<sst><si><t>" + "x".repeat(40000) + "</t></si></sst>"),
+    "xl/worksheets/sheet1.xml": strToU8('<worksheet><row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>0</v></c></row></worksheet>'),
+  });
+  const file = await processAttachment(new File([zip], "large.xlsx"));
+  expect(file.text).toHaveLength(60000);
+  expect(file.text).toContain("B1: ");
+  expect(file.note).toContain("截取");
+});
 it.each(["pptx", "docx", "xlsx"])("generates an editable %s package and extracts its real text", async format => {
   const content = format === "pptx" ? JSON.stringify([{ title: "测试演示", body: "第一点\n第二点" }]) : format === "xlsx" ? JSON.stringify([["项目", "数量"], ["验证", 12]]) : "# 测试文档\n正文内容";
   const artifact = parseArtifact({ name: "成果", format, title: "测试", content });

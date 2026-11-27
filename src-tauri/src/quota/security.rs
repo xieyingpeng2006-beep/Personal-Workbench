@@ -317,7 +317,20 @@ mod dpapi {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod dpapi {
+    use crate::quota::error::AppError;
+
+    pub fn protect(plain: &[u8]) -> Result<Vec<u8>, AppError> {
+        crate::macos_keychain::protect(plain, true).map_err(|error| AppError::new("KEYCHAIN", error))
+    }
+
+    pub fn unprotect(cipher: &[u8]) -> Result<Vec<u8>, AppError> {
+        crate::macos_keychain::protect(cipher, false).map_err(|error| AppError::new("KEYCHAIN", error))
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod dpapi {
     use crate::quota::error::AppError;
 
@@ -354,7 +367,7 @@ mod tests {
     fn dpapi_file_roundtrip_does_not_store_plaintext() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("secrets.dat");
-        let plaintext = "local-dpapi-roundtrip-fixture-001";
+        let plaintext = "sk-unit-test-key-not-for-network";
         let mut vault = Vault::open(&path).expect("open");
         vault.set(ProviderId::Deepseek, plaintext).expect("set");
 

@@ -746,7 +746,7 @@ async fn stream(
     .await;
     let refused = completion.finish_reason.as_deref() == Some("content_filter");
     let context = (!refused && completion.finish_reason.as_deref() != Some("length")).then(|| native.context(&route)).flatten();
-    let usage = (protocol.is_default() || completion.usage_received).then(|| serde_json::json!({ "token_in": completion.usage.0, "token_out": completion.usage.1 }));
+    let usage = completion.usage_received.then(|| serde_json::json!({ "token_in": completion.usage.0, "token_out": completion.usage.1 }));
     window.emit("agent-done", serde_json::json!({ "requestId": request_id, "content": if refused { String::new() } else { completion.content }, "reasoning_content": if refused { String::new() } else { completion.reasoning }, "finish_reason": completion.finish_reason, "model": options.model, "effort": options.effort, "usage_warning": usage_warning, "tool_calls": if refused || research.is_some() { vec![] } else { completion.tools.into_values().collect::<Vec<_>>() }, "protocol_context": context, "server_tool_calls": if refused { serde_json::Value::Null } else { completion.server_tool_calls }, "annotations": if refused { serde_json::Value::Null } else { completion.annotations }, "title": if refused { None } else { completion.title }, "usage": usage }))
         .map_err(|e| format!("发送完成事件失败: {e}"))
 }

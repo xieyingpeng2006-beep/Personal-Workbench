@@ -1,3 +1,4 @@
+import { useLocale } from "../../lib/locale";
 import { memo, useMemo, useState } from "react";
 import { AppState, Txn, TxnKind, TxnInput, AccountInput, todayStr, monthStr, money, EXP_CATS, INC_CATS } from "../../lib/types";
 import { budgetUsage, transactionAccounts } from "../../lib/finance";
@@ -24,6 +25,7 @@ export function FinanceView(props: {
   createRecord: (k: "txn", obj: TxnInput) => Promise<string>; removeRecord: (k: "txn", id: string) => void;
   createAccount: (a: AccountInput) => Promise<void>; updateAccount: (id: string, patch: object) => void; removeAccount: (id: string) => void;
 }) {
+  const { t: ui } = useLocale();
   const { state, qType, setQType, txnCat, setTxnCat, createRecord, removeRecord, createAccount, updateAccount, removeAccount } = props;
   const [amt, setAmt] = useState("");
   const [chosenCategory, setCat] = useState("");
@@ -77,13 +79,13 @@ export function FinanceView(props: {
   return (
     <>
       <div className="card">
-        <div className="card-h"><h2><Icon name="wallet" size={20} />快速记账</h2></div>
+        <div className="card-h"><h2><Icon name="wallet" size={20} />{ui("快速记账", "Quick transaction")}</h2></div>
         <div className="quick-form">
           <div className="seg">
-            <button className={qType === "支出" ? "on expense" : ""} onClick={() => { setQType("支出"); setCat(EXP_CATS[0]); }}>支出</button>
-            <button className={qType === "收入" ? "on income" : ""} onClick={() => { setQType("收入"); setCat(INC_CATS[0]); }}>收入</button>
+            <button className={qType === "支出" ? "on expense" : ""} onClick={() => { setQType("支出"); setCat(EXP_CATS[0]); }}>{ui("支出", "Expense")}</button>
+            <button className={qType === "收入" ? "on income" : ""} onClick={() => { setQType("收入"); setCat(INC_CATS[0]); }}>{ui("收入", "Income")}</button>
           </div>
-          <input className="input amount" type="number" inputMode="decimal" placeholder="金额 ¥" value={amt} onChange={(e) => setAmt(e.target.value)} />
+          <input className="input amount" type="number" inputMode="decimal" placeholder={ui("金额 ¥", "Amount ¥")} value={amt} onChange={(e) => setAmt(e.target.value)} />
           <select className="select" style={{ width: 120 }} value={cat} onChange={(e) => setCat(e.target.value)}>
             {cats.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
@@ -91,15 +93,15 @@ export function FinanceView(props: {
             {accountNames.map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
           <input className="input" type="date" style={{ width: 150 }} value={date} onChange={(e) => setDate(e.target.value)} />
-          <input className="input" placeholder="备注（可选）" style={{ flex: 1, minWidth: 120 }} value={note} onChange={(e) => setNote(e.target.value)} />
-          <button className="btn btn-primary" disabled={saving} onClick={submit}>记账</button>
+          <input className="input" placeholder={ui("备注（可选）", "Note (optional)")} style={{ flex: 1, minWidth: 120 }} value={note} onChange={(e) => setNote(e.target.value)} />
+          <button className="btn btn-primary" disabled={saving} onClick={submit}>{ui("记账", "Save transaction")}</button>
         </div>
       </div>
 
       <div className="card">
         <div className="card-h">
-          <h2><Icon name="wallet" size={20} />账户</h2>
-          <button className="btn btn-sm btn-ghost" onClick={() => setShowAddAcc((v) => !v)}><Icon name="plus" size={16} />账户</button>
+          <h2><Icon name="wallet" size={20} />{ui("账户", "Accounts")}</h2>
+          <button className="btn btn-sm btn-ghost" onClick={() => setShowAddAcc((v) => !v)}><Icon name="plus" size={16} />{ui("账户", "Accounts")}</button>
         </div>
         <div className="account-grid">
           {state.accounts.map((a) => (
@@ -114,7 +116,7 @@ export function FinanceView(props: {
                   const balance = Number(value);
                   if (!value.trim() || !Number.isFinite(balance)) { alert("请输入有效余额"); return; }
                   updateAccount(a.id, { balance });
-                }}>改余额</button>
+                }}>{ui("改余额", "Edit balance")}</button>
                 <button className="icon-btn danger" onClick={() => { if (confirm("删除账户「" + a.name + "」？")) removeAccount(a.id); }}><Icon name="trash" size={16} /></button>
               </div>
             </div>
@@ -122,11 +124,11 @@ export function FinanceView(props: {
         </div>
         {showAddAcc && (
           <div className="quick-form" style={{ marginTop: 12 }}>
-            <input className="input" style={{ width: 130 }} placeholder="账户名" value={newAccName} onChange={(e) => setNewAccName(e.target.value)} />
+            <input className="input" style={{ width: 130 }} placeholder={ui("账户名", "Account name")} value={newAccName} onChange={(e) => setNewAccName(e.target.value)} />
             <select className="select" style={{ width: 110 }} value={newAccType} onChange={(e) => setNewAccType(e.target.value)}>
               {["现金", "借记卡", "信用卡", "电子钱包", "投资"].map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
-            <input className="input" style={{ width: 120 }} type="number" placeholder="初始余额" value={newAccBal} onChange={(e) => setNewAccBal(e.target.value)} />
+            <input className="input" style={{ width: 120 }} type="number" placeholder={ui("初始余额", "Opening balance")} value={newAccBal} onChange={(e) => setNewAccBal(e.target.value)} />
             <button className="btn btn-primary" onClick={async () => {
               const name = newAccName.trim();
               if (!name) { alert("请输入账户名"); return; }
@@ -135,41 +137,41 @@ export function FinanceView(props: {
               try { await createAccount({ name, type: newAccType, balance, archived: false });
               setNewAccName(""); setNewAccBal(""); setShowAddAcc(false);
               } catch { /* Keep inputs on failure. */ }
-            }}>添加</button>
+            }}>{ui("添加", "Add")}</button>
           </div>
         )}
       </div>
 
       <div className="card">
-        <div className="card-h"><h2><Icon name="wallet" size={20} />本月概览</h2></div>
+        <div className="card-h"><h2><Icon name="wallet" size={20} />{ui("本月概览", "Monthly overview")}</h2></div>
         <div className="stat-grid">
-          <div className="stat"><div className="stat-label">本月收入</div><div className="stat-value income">{money(inc)}</div></div>
-          <div className="stat"><div className="stat-label">本月支出</div><div className="stat-value expense">{money(exp)}</div></div>
-          <div className="stat"><div className="stat-label">本月结余</div><div className="stat-value">{money(inc - exp)}</div></div>
+          <div className="stat"><div className="stat-label">{ui("本月收入", "Monthly income")}</div><div className="stat-value income">{money(inc)}</div></div>
+          <div className="stat"><div className="stat-label">{ui("本月支出", "Monthly expenses")}</div><div className="stat-value expense">{money(exp)}</div></div>
+          <div className="stat"><div className="stat-label">{ui("本月结余", "Monthly balance")}</div><div className="stat-value">{money(inc - exp)}</div></div>
         </div>
       </div>
 
       <div className="section-grid">
         <div className="card">
-          <div className="card-h"><h2><Icon name="wallet" size={20} />分类占比</h2></div>
-          {catKeys.length === 0 ? <Empty icon="wallet" text="本月还没有支出记录" /> : <FinanceDonut cats={catKeys} catMap={catMap} total={exp} />}
+          <div className="card-h"><h2><Icon name="wallet" size={20} />{ui("分类占比", "Spending by category")}</h2></div>
+          {catKeys.length === 0 ? <Empty icon="wallet" text={ui("本月还没有支出记录", "No expenses this month")} /> : <FinanceDonut cats={catKeys} catMap={catMap} total={exp} />}
         </div>
         <div className="card">
-          <div className="card-h"><h2><Icon name="wallet" size={20} />月度预算</h2></div>
+          <div className="card-h"><h2><Icon name="wallet" size={20} />{ui("月度预算", "Monthly budget")}</h2></div>
           <div className={"stat-value" + (pct >= 80 ? " expense" : "")} style={{ fontSize: 26 }}>{money(exp)} <span style={{ fontSize: 13, color: "var(--text-2)" }}>/ {money(budget)}</span></div>
-          <div style={{ fontSize: 13, color: "var(--text-2)", marginTop: 6 }}>已使用 {pct}%{usage.label && ` · ${usage.label}`}</div>
+          <div style={{ fontSize: 13, color: "var(--text-2)", marginTop: 6 }}>{ui("已使用", "Used")} {pct}%{usage.label && ` · ${usage.label}`}</div>
           <div className="budget-bar"><i className={usage.label === "已超支" ? "over" : ""} style={{ width: usage.width + "%" }} /></div>
         </div>
       </div>
 
       <div className="card">
         <div className="card-h">
-          <h2><Icon name="wallet" size={20} />流水明细</h2>
+          <h2><Icon name="wallet" size={20} />{ui("流水明细", "Transactions")}</h2>
           <select className="select" style={{ width: 130, minHeight: 36, fontSize: 13 }} value={txnCat} onChange={(e) => setTxnCat(e.target.value)}>
             {["全部", ...EXP_CATS, ...INC_CATS].map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
-        {list.length === 0 ? <Empty icon="wallet" text="本月还没有流水" /> : (
+        {list.length === 0 ? <Empty icon="wallet" text={ui("本月还没有流水", "No transactions this month")} /> : (
           <div className="list">
             <TransactionRows list={list} removeRecord={removeRecord} />
           </div>

@@ -93,6 +93,7 @@ pub struct Playlist {
     name: String,
     track_count: i64,
     artwork: Option<Song>,
+    combined: bool,
 }
 #[derive(Serialize)]
 pub struct Item {
@@ -133,7 +134,7 @@ pub struct Preview {
 async fn list(pool: &SqlitePool) -> Result<Vec<Playlist>, String> {
     // Retired QQ rows may contain invalid legacy snapshots. Keep them on disk,
     // but only re-enable readable QQ entries (the same filter is used by items).
-    let rows=sqlx::query("SELECT p.id,p.name,COUNT(t.id) AS track_count,(SELECT snapshot_json FROM playlist_tracks a WHERE a.playlist_id=p.id AND (a.source IN ('local','netease','kugou') OR (a.source='qqmusic' AND json_valid(a.snapshot_json))) ORDER BY a.position,a.id LIMIT 1) AS artwork FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id AND (t.source IN ('local','netease','kugou') OR (t.source='qqmusic' AND json_valid(t.snapshot_json))) GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)?;
+    let rows=sqlx::query("SELECT p.id,p.name,p.combined,COUNT(t.id) AS track_count,(SELECT snapshot_json FROM playlist_tracks a WHERE a.playlist_id=p.id AND (a.source IN ('local','netease','kugou') OR (a.source='qqmusic' AND json_valid(a.snapshot_json))) ORDER BY a.position,a.id LIMIT 1) AS artwork FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id AND (t.source IN ('local','netease','kugou') OR (t.source='qqmusic' AND json_valid(t.snapshot_json))) GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)?;
     rows.into_iter()
         .map(|row| {
             let snapshot: Option<String> = row.try_get("artwork").map_err(error)?;
@@ -150,6 +151,7 @@ async fn list(pool: &SqlitePool) -> Result<Vec<Playlist>, String> {
                 name: row.try_get("name").map_err(error)?,
                 track_count: row.try_get("track_count").map_err(error)?,
                 artwork,
+                combined: row.try_get("combined").map_err(error)?,
             })
         })
         .collect()
@@ -223,7 +225,7 @@ async fn items(pool: &SqlitePool, id: &str) -> Result<Vec<Item>, String> {
     }
     Ok(out)
 }
-async fn save(pool: &SqlitePool, id: Option<String>, title: String) -> Result<String, String> {
+async fn save(pool: &SqlitePool, id: Option<String>, title: String, combined: bool) -> Result<String, String> {
     let title = name(&title)?;
     let time = now();
     let mut tx = pool.begin().await.map_err(error)?;
@@ -242,11 +244,12 @@ async fn save(pool: &SqlitePool, id: Option<String>, title: String) -> Result<St
         id
     } else {
         let id = uuid::Uuid::new_v4().to_string();
-        sqlx::query("INSERT INTO playlists VALUES(?,?,?,?)")
+        sqlx::query("INSERT INTO playlists(id,name,created_at,updated_at,combined) VALUES(?,?,?,?,?)")
             .bind(&id)
             .bind(title)
             .bind(time)
             .bind(time)
+            .bind(combined)
             .execute(&mut *tx)
             .await
             .map_err(error)?;
@@ -261,6 +264,7 @@ async fn commit(
     title: Option<String>,
     entries: Vec<Entry>,
     mut skipped: usize,
+    combined: bool,
 ) -> Result<CommitResult, String> {
     if entries.len() > MAX_TRACKS {
         return Err("[invalid_response] 单次添加不能超过 10000 首".into());
@@ -301,11 +305,12 @@ async fn commit(
         id
     } else {
         let id = uuid::Uuid::new_v4().to_string();
-        sqlx::query("INSERT INTO playlists VALUES(?,?,?,?)")
+        sqlx::query("INSERT INTO playlists(id,name,created_at,updated_at,combined) VALUES(?,?,?,?,?)")
             .bind(&id)
             .bind(name(&title.unwrap_or_default())?)
             .bind(time)
             .bind(time)
+            .bind(combined)
             .execute(&mut *tx)
             .await
             .map_err(error)?;
@@ -389,8 +394,9 @@ pub async fn playlist_save(
     databases: tauri::State<'_, DbInstances>,
     id: Option<String>,
     name: String,
+    combined: Option<bool>,
 ) -> Result<String, String> {
-    save(&database_pool(&databases).await?, id, name).await
+    save(&database_pool(&databases).await?, id, name, combined.unwrap_or(false)).await
 }
 #[tauri::command]
 pub async fn playlist_delete(
@@ -418,12 +424,79 @@ pub async fn playlist_remove(
         .map_err(error)?;
     Ok(())
 }
+async fn move_items(pool: &SqlitePool, id: &str, item_ids: &[String], up: bool) -> Result<(), String> {
+    let selected: std::collections::HashSet<_> = item_ids.iter().map(String::as_str).collect();
+    let mut tx = pool.begin().await.map_err(error)?;
+    // Claim the write transaction before reading positions for the whole selection.
+    sqlx::query("UPDATE playlists SET updated_at=? WHERE id=?")
+        .bind(now())
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT id,position FROM playlist_tracks WHERE playlist_id=? AND json_valid(snapshot_json) ORDER BY position,id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(error)?;
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    let is_selected = |i: usize| selected.contains(rows[i].0.as_str());
+    if up {
+        for i in 1..order.len() {
+            if is_selected(order[i]) && !is_selected(order[i - 1]) { order.swap(i, i - 1); }
+        }
+    } else {
+        for i in (1..order.len()).rev() {
+            if is_selected(order[i - 1]) && !is_selected(order[i]) { order.swap(i - 1, i); }
+        }
+    }
+    for (position, index) in order.into_iter().enumerate() {
+        if position != index {
+            sqlx::query("UPDATE playlist_tracks SET position=? WHERE playlist_id=? AND id=?")
+                .bind(rows[position].1)
+                .bind(id)
+                .bind(&rows[index].0)
+                .execute(&mut *tx)
+                .await
+                .map_err(error)?;
+        }
+    }
+    tx.commit().await.map_err(error)?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn playlist_move(
+    databases: tauri::State<'_, DbInstances>,
+    id: String,
+    item_ids: Vec<String>,
+    up: bool,
+) -> Result<(), String> {
+    move_items(&database_pool(&databases).await?, &id, &item_ids, up).await
+}
+#[tauri::command]
+pub async fn playlist_remove_many(
+    databases: tauri::State<'_, DbInstances>,
+    id: String,
+    item_ids: Vec<String>,
+) -> Result<u64, String> {
+    let encoded = serde_json::to_string(&item_ids).map_err(error)?;
+    let result = sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id=? AND id IN (SELECT value FROM json_each(?))")
+        .bind(id)
+        .bind(encoded)
+        .execute(&database_pool(&databases).await?)
+        .await
+        .map_err(error)?;
+    Ok(result.rows_affected())
+}
 #[tauri::command]
 pub async fn playlist_add(
     databases: tauri::State<'_, DbInstances>,
     id: Option<String>,
     name: Option<String>,
     songs: Vec<Song>,
+    combined: Option<bool>,
 ) -> Result<CommitResult, String> {
     commit(
         &database_pool(&databases).await?,
@@ -434,6 +507,7 @@ pub async fn playlist_add(
             .map(|song| Entry { song, path: None })
             .collect(),
         0,
+        combined.unwrap_or(false),
     )
     .await
 }
@@ -546,6 +620,7 @@ pub async fn playlist_commit_import(
         name,
         draft.entries,
         draft.skipped,
+        false,
     )
     .await
 }

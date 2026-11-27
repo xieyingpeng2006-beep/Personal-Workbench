@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
 import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
-import { deleteAgentSessions, initDb, loadAgentSessions, saveAgentSession } from "../src/lib/db";
+import { deleteAgentSessions, initDb, loadAgentSession, loadAgentSessions, saveAgentSession } from "../src/lib/db";
 import { importDeepSeekSessions, type AgentSession } from "../src/lib/agentConversation";
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 vi.mock("@tauri-apps/api/core", () => ({ invoke:vi.fn() }));
@@ -58,6 +58,11 @@ it("reads pin metadata from real SQLite while retaining malformed legacy records
   expect(values.find(s=>s.id==="one")?.pinned).toBe(1);
   expect(values.find(s=>s.id==="two")?.pinned).toBe(0);
   expect(values.find(s=>s.id==="broken")?.title).toBe("保留记录");
+});
+it("rejects a mismatched payload ID before it can overwrite another session", async () => {
+  sqlite.exec("UPDATE agent_session SET payload=json_set(payload,'$.id','two') WHERE id='one'");
+  await expect(loadAgentSession("one")).rejects.toThrow("损坏");
+  expect((await loadAgentSession("two")).title).toBe("two");
 });
 it("deletes batches atomically and preserves every row when a delete fails", async () => {
   sqlite.exec("CREATE TRIGGER prevent_delete BEFORE DELETE ON agent_session WHEN OLD.id='two' BEGIN SELECT RAISE(ABORT,'blocked'); END");

@@ -21,7 +21,7 @@ try {
     await page.getByRole('button',{name:'模型与思考强度'}).click();await page.getByRole('button',{name:'选择模型',exact:true}).click();
     await page.getByLabel('搜索模型',{exact:true}).fill('跨服务商');
     await page.getByRole('button',{name:'跨服务商模型',exact:true}).waitFor();
-    assert.equal(await page.getByLabel('API 服务商').inputValue(),'deepseek');await shot('global-search');
+    assert.equal(await page.getByLabel('模型来源').inputValue(),'deepseek');await shot('global-search');
     await page.getByRole('button',{name:'跨服务商模型',exact:true}).click();
     assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('wb_agent_options_v1'))).provider,'kimi');
     await page.keyboard.press('Escape');

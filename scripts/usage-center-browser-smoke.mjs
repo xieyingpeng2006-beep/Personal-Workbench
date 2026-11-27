@@ -606,7 +606,7 @@ try {
     const pickerButton = page.getByRole("button", { name: "模型与思考强度", exact: true });
     await pickerButton.click();
     await page.getByRole("button", { name: "选择模型", exact: true }).click();
-    const providerPicker = page.getByLabel("API 服务商", { exact: true });
+    const providerPicker = page.getByLabel("模型来源", { exact: true });
     for (const [name, provider, model] of [["ChatGPT", "openai", "GPT-5.4 Mini"], ["Grok", "xai", "Grok 4.7"], ["Gemini", "gemini", "Gemini 3.8 Flash"]]) {
       const option = providerPicker.getByRole("option", { name, exact: true });
       assert.equal(await option.count(), 1);

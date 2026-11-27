@@ -212,6 +212,11 @@ fn readable(path: &Path) -> Result<(), String> {
         || name.contains("cookie")
         || name.contains("backup")
         || name.contains("备份")
+        || ["-wal", "-shm", "-journal"].iter().any(|suffix| {
+            name.strip_suffix(suffix).is_some_and(|base| {
+                ["db", "sqlite", "sqlite3"].contains(&base.rsplit('.').next().unwrap_or(""))
+            })
+        })
         || ["key", "pem", "pfx", "p12", "db", "sqlite", "sqlite3", "bak"]
             .contains(&extension.as_str())
     {
@@ -384,37 +389,39 @@ fn artifact_bytes(name: &str, data: &str) -> Result<Vec<u8>, String> {
     if data.len() > (32usize * 1024 * 1024).div_ceil(3) * 4 {
         return Err("文件超过保存上限".into());
     }
-    base64::engine::general_purpose::STANDARD
+    let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
-        .map_err(error)
+        .map_err(error)?;
+    if bytes.len() > 32 * 1024 * 1024 {
+        return Err("文件超过保存上限".into());
+    }
+    Ok(bytes)
 }
 fn create_output(root: &Path, name: &str, bytes: &[u8]) -> Result<String, String> {
-    // No overwrite: an existing name gets a new version, including symlink targets.
-    let candidate = root.join(name);
-    let path = if candidate.exists() {
-        root.join(format!(
-            "{}-{}{}",
-            Path::new(name).file_stem().unwrap().to_string_lossy(),
-            uuid::Uuid::new_v4(),
-            Path::new(name)
-                .extension()
-                .map(|e| format!(".{}", e.to_string_lossy()))
-                .unwrap_or_default()
-        ))
-    } else {
-        candidate
-    };
-    let mut file = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&path)
-        .map_err(error)?;
-    if let Err(e) = file.write_all(bytes).and_then(|_| file.sync_all()) {
-        drop(file);
-        let _ = fs::remove_file(&path);
-        return Err(error(e));
+    // tempfile uses native Windows move APIs. A verbatim root also supports long paths.
+    let root = root.canonicalize().map_err(error)?;
+    let mut file = tempfile::NamedTempFile::new_in(&root).map_err(error)?;
+    file.write_all(bytes).and_then(|_| file.as_file().sync_all()).map_err(error)?;
+    let mut path = root.join(name);
+    if let Err(failure) = file.persist_noclobber(&path) {
+        if failure.error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(error(failure.error));
+        }
+        let name = Path::new(name);
+        let extension = name.extension().map(|ext| format!(".{}", ext.to_string_lossy())).unwrap_or_default();
+        let suffix = format!("-{}{extension}", uuid::Uuid::new_v4());
+        // Keep the new component within the Windows 255 UTF-16 unit limit.
+        let stem = name.file_stem().unwrap_or_default().to_string_lossy();
+        let version = format!("{stem}{suffix}");
+        path = if version.encode_utf16().count() <= 255 {
+            root.join(version)
+        } else {
+            // Validated input is at most 240 units, leaving room for a short prefix.
+            root.join(format!("{}-{}", &uuid::Uuid::new_v4().simple().to_string()[..12], name.display()))
+        };
+        failure.file.persist_noclobber(&path).map_err(error)?;
     }
-    Ok(path.to_string_lossy().into())
+    Ok(dunce::simplified(&path).to_string_lossy().into_owned())
 }
 #[tauri::command]
 pub async fn agent_artifact_save(
@@ -508,5 +515,29 @@ mod tests {
         assert_eq!(artifact_bytes("音频.mp3", "AP8=").unwrap(), b"\0\xff");
         assert_eq!(artifact_bytes("README", "eA==").unwrap(), b"x");
         assert!(artifact_bytes("a.txt", "!").is_err());
+    }
+
+    #[test]
+    fn concurrent_exports_publish_complete_distinct_files() {
+        let root = tempfile::tempdir().unwrap();
+        let name = format!("{}.txt", "长".repeat(235));
+        let paths = std::thread::scope(|scope| {
+            (0..4u8).map(|i| {
+                let (dir, name) = (root.path(), &name);
+                scope.spawn(move || create_output(dir, name, &[i; 64]).unwrap())
+            }).collect::<Vec<_>>().into_iter().map(|job| job.join().unwrap()).collect::<Vec<_>>()
+        });
+        for (i, path) in paths.iter().enumerate() {
+            assert_eq!(fs::read(path).unwrap(), [i as u8; 64]);
+        }
+        assert_eq!(root.path().read_dir().unwrap().count(), paths.len());
+    }
+
+    #[test]
+    fn database_companion_files_share_the_database_read_policy() {
+        for name in ["data.db-wal", "DATA.SQLITE-SHM", "data.sqlite3-journal"] {
+            assert!(readable(Path::new(name)).is_err());
+        }
+        assert!(readable(Path::new("field-journal.txt")).is_ok());
     }
 }

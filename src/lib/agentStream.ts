@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { DEFAULT_AGENT_OPTIONS, type AgentOptions } from "./agentModels";
 import type { ResearchOptions } from "./agentResearch";
+import { readLocalCompute } from "./localAgent";
 
 export interface ToolCallRaw { id: string; function: { name: string; arguments: string } }
 export interface ToolDoneResp {
@@ -24,7 +25,7 @@ type Callbacks = {
   done: (result: ToolDoneResp, current: () => boolean) => Promise<void>;
   error: (error: unknown) => void;
 };
-type Active = { id: string; phase: "streaming" | "handling"; remote: boolean; callbacks: Callbacks };
+type Active = { id: string; phase: "streaming" | "handling"; remote: boolean; callbacks: Callbacks; request?: Promise<void> };
 
 /** Per-view event ownership prevents cross-talk between two Agent panels. */
 export class AgentStream {
@@ -32,6 +33,7 @@ export class AgentStream {
   private disposed = false;
   private unlisten: UnlistenFn[] = [];
   private ready: Promise<void>;
+  private localRelease: Promise<void> = Promise.resolve();
 
   constructor() {
     const subscribe = async <T,>(name: string, handler: (payload: T) => void) => {
@@ -56,7 +58,7 @@ export class AgentStream {
       }),
       subscribe<{ requestId: string; error: string; cancelled: boolean }>("agent-error", (event) => {
         const active = this.active;
-        if (active?.id === event.requestId) this.fail(active, event.error);
+        if (active?.id === event.requestId && active.phase === "streaming") this.fail(active, event.error);
       }),
     ]).then(() => {});
     // Start reports subscription failures; attaching a handler also covers idle views.
@@ -69,7 +71,7 @@ export class AgentStream {
     active.callbacks.error(error);
   }
 
-  start(messages: Record<string, unknown>[], tools: unknown[], callbacks: Callbacks, options: AgentOptions = DEFAULT_AGENT_OPTIONS, research?: ResearchOptions): void {
+  start(messages: Record<string, unknown>[], tools: unknown[], callbacks: Callbacks, options: AgentOptions = DEFAULT_AGENT_OPTIONS, research?: ResearchOptions, localContext?: number): void {
     if (this.disposed) return;
     this.cancel();
     const active: Active = { id: crypto.randomUUID(), phase: "streaming", remote: false, callbacks };
@@ -77,11 +79,28 @@ export class AgentStream {
     // UI preset distinguishes Default from explicit low; only real provider options cross IPC.
     const requestOptions = { ...(options.provider ? {provider:options.provider} : {}), model:options.model, effort:options.effort };
     // Subscribe first, then invoke: even a very fast backend cannot beat listeners.
-    void this.ready.then(async () => {
+    // A stopped local call, or a completed tool round, can still hold the native inference lock.
+    const ready = localContext ? Promise.all([this.ready, this.localRelease]) : this.ready;
+    active.request = ready.then(async () => {
       if (this.disposed || this.active !== active) return;
       active.remote = true;
-      await invoke("chat_stream", { requestId: active.id, messages, tools, options: requestOptions, ...(research ? { research } : {}) });
-    }).catch((error) => this.fail(active, error));
+      if (localContext) await invoke("local_chat_stream", { requestId: active.id, modelId: options.model, messages, tools, context: localContext, compute: readLocalCompute() });
+      else await invoke("chat_stream", { requestId: active.id, messages, tools, options: requestOptions, ...(research ? { research } : {}) });
+    }).catch((error) => { if (active.phase === "streaming") this.fail(active, error); });
+    if (localContext) this.localRelease = active.request;
+  }
+
+  async interruptStreaming(): Promise<boolean> {
+    const active = this.active;
+    if (!active || active.phase !== "streaming") return false;
+    this.active = null;
+    if (active.remote) {
+      try { await invoke("cancel_request", { requestId: active.id }); }
+      catch (error) { console.error("取消 Agent 请求失败", error); }
+    }
+    // Local inference holds a native lock until the interrupted command returns.
+    await active.request;
+    return true;
   }
 
   cancel(): void {

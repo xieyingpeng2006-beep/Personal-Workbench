@@ -67,10 +67,10 @@ it("does not fetch NetEase personal playlists from the Kugou drawer", async () =
   fireEvent.click(screen.getByRole("button", { name: "酷狗", exact: true }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "我的歌单", exact: true })); });
   expect(screen.getByRole("dialog", { name: "我的歌单" })).toBeTruthy();
-  await act(async () => { fireEvent.click(screen.getByRole("tab", {name:"酷狗歌单"})); });
+  await act(async () => { fireEvent.click(screen.getByRole("tab", {name:"酷狗音乐歌单"})); });
   expect(await screen.findByText("个人歌单样本")).toBeTruthy();
   expect(screen.queryByText(/个人账号歌单同步暂不可用/)).toBeNull();
-  expect(screen.getByRole("tab", {name:"网易云歌单"})).toBeTruthy();
+  expect(screen.getByRole("tab", {name:"网易云音乐歌单"})).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("kugou_my_playlists", expect.objectContaining({requestId:expect.any(String)}));
   expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "music_my_playlists")).toBe(false);
 });

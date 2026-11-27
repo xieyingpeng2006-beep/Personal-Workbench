@@ -216,7 +216,7 @@ it("opening a playlist only navigates, and leaving its detail ignores late track
   const { MusicPlayer } = await import("../src/components/MusicPlayer"), { player } = await import("../src/lib/player");
   const setQueue = vi.spyOn(player, "setQueue"); render(<MusicPlayer open onClose={vi.fn()} />); await act(async () => {});
   await act(async () => { fireEvent.click(screen.getByText("我的歌单")); });
-  await act(async () => { fireEvent.click(screen.getByRole("tab", {name:"网易云歌单"})); });
+  await act(async () => { fireEvent.click(screen.getByRole("tab", {name:"网易云音乐歌单"})); });
   fireEvent.click(await screen.findByText("远端歌单"));
   expect(screen.queryByLabelText("关闭抽屉")).toBeNull();
   expect(setQueue).not.toHaveBeenCalled();
@@ -268,12 +268,12 @@ it("opens an online playlist inside the fullscreen drawer and returns to its pla
   await act(async () => fireEvent.click(screen.getByRole("button", {name:"全屏",exact:true})));
   fireEvent.click(screen.getByRole("button",{name:"歌单",exact:true}));
   const drawer = within(screen.getByRole("dialog",{name:"我的歌单"}));
-  fireEvent.click(drawer.getByRole("tab",{name:"网易云歌单"}));
+  fireEvent.click(drawer.getByRole("tab",{name:"网易云音乐歌单"}));
   fireEvent.click(await drawer.findByText("全屏在线歌单"));
   expect(await drawer.findByRole("region",{name:"网易云歌单详情"})).toBeTruthy();
   expect(await drawer.findByRole("button",{name:"播放 测试歌曲"})).toBeTruthy();
   fireEvent.click(drawer.getByRole("button",{name:"← 返回我的歌单"}));
-  expect(drawer.getByRole("tab",{name:"网易云歌单"}).getAttribute("aria-selected")).toBe("true");
+  expect(drawer.getByRole("tab",{name:"网易云音乐歌单"}).getAttribute("aria-selected")).toBe("true");
   fireEvent.keyDown(window,{key:"Escape"});
   expect(screen.queryByRole("dialog",{name:"我的歌单"})).toBeNull();
   expect(document.querySelector(".mp-pure")).toBeTruthy();

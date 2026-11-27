@@ -2,7 +2,17 @@ import { MusicError } from "../errors";
 import { assertCurrent, musicInvoke } from "../context";
 import { libraryTrack, type LibraryTrack } from "../library";
 import type { MusicSourceAdapter } from "../types";
+import { isMacOS } from "../../platform";
 const sessionTracks = new Set<string>();
+
+function playbackArgs(trackId: string) {
+  if (!isMacOS()) return { trackId };
+  const audio = document.createElement("audio");
+  const oggCompatibility = ["vorbis", "opus"].some(
+    codec => audio.canPlayType(`audio/ogg; codecs="${codec}"`) !== "probably",
+  );
+  return { trackId, oggCompatibility };
+}
 export const local: MusicSourceAdapter = {
   id: "local",
   capabilities: { search: "unsupported", playback: "supported", lyrics: "supported", account: "unsupported", playlists: "unsupported" },
@@ -15,7 +25,7 @@ export const local: MusicSourceAdapter = {
       return { requestedRef: track.ref, resolvedTrack: track, url: track.sessionUrl };
     }
     sessionTracks.delete(track.ref.libraryTrackId);
-    const result = await musicInvoke<{ url: string; track: LibraryTrack }>(ctx, "library_resolve_playback", { trackId: track.ref.libraryTrackId });
+    const result = await musicInvoke<{ url: string; track: LibraryTrack }>(ctx, "library_resolve_playback", playbackArgs(track.ref.libraryTrackId));
     return { requestedRef: track.ref, resolvedTrack: libraryTrack(result.track), url: result.url };
   },
   async lyrics(ref, ctx) {

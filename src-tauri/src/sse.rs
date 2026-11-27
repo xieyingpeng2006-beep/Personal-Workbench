@@ -2,19 +2,31 @@
 #[derive(Default)]
 pub struct Decoder {
     buffer: Vec<u8>,
-    data: Vec<String>,
+    data: Option<String>,
     size: usize,
 }
 impl Decoder {
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<String>, String> {
-        self.buffer.extend_from_slice(bytes);
-        let mut events = Vec::new();
-        while let Some(end) = self.buffer.iter().position(|byte| *byte == b'\n') {
-            let line = self.buffer.drain(..=end).collect::<Vec<_>>();
-            self.line(&line[..line.len() - 1], &mut events)?;
+        self.size = self.size.saturating_add(bytes.len());
+        if self.size > 32 * 1024 * 1024 {
+            return Err("流式响应超出大小上限".into());
         }
-        if self.buffer.len() + self.size > 1024 * 1024 {
-            return Err("流式事件过大".into());
+        let mut events = Vec::new();
+        for part in bytes.split_inclusive(|byte| *byte == b'\n') {
+            let line = part.strip_suffix(b"\n");
+            let fragment = line.unwrap_or(part);
+            if self.buffer.len() + fragment.len() > 1024 * 1024 {
+                return Err("流式事件过大".into());
+            }
+            if self.buffer.is_empty() && line.is_some() {
+                self.line(fragment, &mut events)?;
+            } else {
+                self.buffer.extend_from_slice(fragment);
+                if line.is_some() {
+                    let complete = std::mem::take(&mut self.buffer);
+                    self.line(&complete, &mut events)?;
+                }
+            }
         }
         Ok(events)
     }
@@ -23,18 +35,20 @@ impl Decoder {
             .map_err(|_| "流式响应包含无效 UTF-8")?
             .trim_end_matches('\r');
         if line.is_empty() {
-            if !self.data.is_empty() {
-                events.push(self.data.join("\n"));
-                self.data.clear();
-                self.size = 0;
+            if let Some(data) = self.data.take() {
+                events.push(data);
             }
         } else if let Some(value) = line.strip_prefix("data:") {
             let value = value.strip_prefix(' ').unwrap_or(value);
-            self.size += value.len();
-            if self.size > 1024 * 1024 {
+            let separator = self.data.is_some();
+            let data = self.data.get_or_insert_with(String::new);
+            if data.len() + usize::from(separator) + value.len() > 1024 * 1024 {
                 return Err("流式事件过大".into());
             }
-            self.data.push(value.to_string());
+            if separator {
+                data.push('\n');
+            }
+            data.push_str(value);
         }
         Ok(())
     }
@@ -70,7 +84,7 @@ impl Completion {
             return Ok(None);
         }
         if event.trim() == "[DONE]" {
-            self.done = true;
+            crate::custom_protocol::finish_tools(self)?;
             return Ok(None);
         }
         let json: serde_json::Value =
@@ -110,7 +124,7 @@ impl Completion {
             for call in calls {
                 let index = call["index"]
                     .as_i64()
-                    .filter(|index| *index >= 0)
+                    .filter(|index| (0..128).contains(index))
                     .ok_or("工具调用缺少有效索引")?;
                 let entry = self.tools.entry(index).or_insert_with(|| serde_json::json!({ "id": "", "type": "function", "function": { "name": "", "arguments": "" } }));
                 if let Some(id) = call["id"].as_str() {
@@ -126,14 +140,21 @@ impl Completion {
                 }
                 for field in ["name", "arguments"] {
                     if let Some(part) = call["function"][field].as_str() {
-                        let old = entry["function"][field].as_str().unwrap_or("");
-                        entry["function"][field] = format!("{old}{part}").into();
+                        if let serde_json::Value::String(value) = &mut entry["function"][field] {
+                            if value.len() + part.len() > 1024 * 1024 {
+                                return Err("工具调用超出大小上限".into());
+                            }
+                            value.push_str(part);
+                        }
                     }
                 }
             }
         }
         let content = delta["content"].as_str().filter(|text| !text.is_empty());
         if let Some(text) = content {
+            if self.content.len() + text.len() > 8 * 1024 * 1024 {
+                return Err("接口流式响应过大".into());
+            }
             self.content.push_str(text);
         }
         Ok(content.map(str::to_string))
@@ -201,6 +222,22 @@ mod tests {
             .accept(r#"{"error":{"message":"failed"}}"#)
             .is_err());
     }
+    #[test]
+    fn completion_validates_tool_batches_and_discards_truncated_calls() {
+        let call = |index: usize, args: &str| serde_json::json!({"index":index, "id":"a",
+            "function":{"name":"query_todo", "arguments":args}});
+        for calls in [vec![call(0, "[]")], vec![call(0, "{}"), call(1, "{}")]] {
+            let mut reply = Completion::default();
+            reply.accept(&serde_json::json!({"choices":[{"delta":{"tool_calls":calls}}]}).to_string()).unwrap();
+            assert!(reply.accept("[DONE]").is_err());
+            assert!(!reply.done);
+        }
+        let mut reply = Completion::default();
+        reply.accept(&serde_json::json!({"choices":[{"finish_reason":"length","delta":{"tool_calls":[call(0, "{")]}}]}).to_string()).unwrap();
+        reply.accept("[DONE]").unwrap();
+        assert!(reply.tools.is_empty());
+    }
+
     #[test]
     fn assembles_tool_fragments_and_requires_done_marker() {
         let mut completion = Completion {

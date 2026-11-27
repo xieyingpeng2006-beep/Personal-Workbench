@@ -19,7 +19,7 @@ try {
       await page.screenshot({path});
     };
     await page.goto(process.env.WB_UI_URL || 'http://127.0.0.1:1420');
-    await page.locator('.agent-drawer').getByRole('button',{name:'自定义版 · API',exact:true}).click();
+    await page.locator('.agent-drawer').getByRole('button',{name:'工作台对话',exact:true}).click();
     await page.waitForFunction(()=>{const b=document.querySelector('.agent-drawer .agent-head-tools button');return b && !b.disabled;});
     assert.equal(await page.locator('.agent-drawer [role=alert]').count(),0,'Startup must wait for SQLite without a stale read error');
     // The independently draggable desktop pet can cover controls; exclude it from this fixture.
@@ -27,9 +27,7 @@ try {
     await page.getByRole('navigation', { name: '主入口' }).getByRole('button', { name: 'Agent', exact: true }).click();
     await page.waitForFunction(() => window.__web.some(e=>e.command==='agent_web_show'));
     assert.equal(await page.evaluate(()=>window.__requests.length),0);
-    await page.getByRole('button',{name:'自定义版 · API',exact:true}).click();
-    await page.getByLabel('会话工具',{exact:true}).click();
-    await page.getByRole('button',{name:'本地助手',exact:true}).click();
+    await page.getByRole('button',{name:'工作台对话',exact:true}).click();
     await page.locator('.agent-welcome').waitFor();
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-welcome.png');
     await page.getByRole('textbox').fill('今天安排');
@@ -37,8 +35,9 @@ try {
     await page.locator('.chat-bubble.assistant').waitFor();
     assert.equal(await page.evaluate(()=>window.__requests.length),0);
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-local.png');
-    await page.getByRole('button',{name:'自定义版 · API',exact:true}).click();
     await page.getByRole('button',{name:'模型与思考强度',exact:true}).click();
+    await page.getByLabel('模型来源',{exact:true}).selectOption('deepseek');
+    await page.getByRole('button',{name:'DeepSeek V4.1 Flash',exact:true}).click();
     await page.getByRole('dialog',{name:'模型与思考设置'}).waitFor();
     assert.equal(await page.getByRole('button',{name:'刷新',exact:true}).count(),0);
     assert.equal(await page.locator('.agent-power-captions,.agent-power-note,.agent-picker-footer').count(),0);
@@ -182,7 +181,7 @@ try {
     await page.getByText('自定义 Chat 已保留上下文。',{exact:true}).waitFor();
     await page.getByRole('textbox').fill('切换后保留草稿');
     await page.getByRole('button',{name:'官网版',exact:true}).click();
-    await page.getByRole('button',{name:'自定义版 · API',exact:true}).click();
+    await page.getByRole('button',{name:'工作台对话',exact:true}).click();
     await page.getByText('自定义 Chat 已保留上下文。',{exact:true}).waitFor();
     assert.equal(await page.getByRole('textbox').inputValue(),'切换后保留草稿');
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-api-chat.png');
@@ -303,7 +302,7 @@ try {
     await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-audio-settings.png'});
     await page.getByTitle('Agent 抽屉',{exact:true}).click();
     const drawer=page.locator('.agent-drawer'); assert.equal(await drawer.getByRole('button',{name:'Work',exact:true}).count(),0);
-    await drawer.getByRole('button',{name:'自定义版 · API',exact:true}).click();
+    await drawer.getByRole('button',{name:'工作台对话',exact:true}).click();
     await drawer.getByText('自定义 Chat 已保留上下文。',{exact:true}).waitFor();
     await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-drawer.png');
     await drawer.getByRole('button',{name:'模型与思考强度'}).click();
@@ -372,10 +371,10 @@ try {
       await page.screenshot({path:output+'/'+(dark?'dark':'light')+'-'+width+'-'+provider+'-settings.png'});
       await page.getByRole('navigation',{name:'主入口'}).getByRole('button',{name:'Agent',exact:true}).click();
       await page.locator('.agent-panel-head').getByRole('button',{name:'Chat',exact:true}).click();
-      await page.getByRole('button',{name:'自定义版 · API',exact:true}).click();
+      await page.getByRole('button',{name:'工作台对话',exact:true}).click();
       await page.getByRole('button',{name:'模型与思考强度',exact:true}).click();
       await page.getByRole('button',{name:'选择模型',exact:true}).click();
-      await page.getByLabel('API 服务商',{exact:true}).selectOption(provider);
+      await page.getByLabel('模型来源',{exact:true}).selectOption(provider);
       await capture(output+'/'+(dark?'dark':'light')+'-'+width+'-'+provider+'-models.png');
       await page.locator('.agent-model-entry').filter({hasText:model}).getByRole('button').first().click();
       const providerSlider=page.getByRole('slider',{name:'思考强度'});

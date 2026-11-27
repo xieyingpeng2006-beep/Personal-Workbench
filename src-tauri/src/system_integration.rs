@@ -9,7 +9,10 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, WindowEvent,
 };
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
+#[cfg(not(target_os = "macos"))]
+use tauri_plugin_global_shortcut::GlobalShortcutExt;
+#[cfg(any(not(target_os = "macos"), test))]
+use tauri_plugin_global_shortcut::{Code, Shortcut, ShortcutState};
 
 const MAIN: &str = "main";
 const CONTROL_EVENT: &str = "system-player-control";
@@ -186,6 +189,11 @@ fn show_window(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn reopen(app: &AppHandle) {
+    report(show_window(app));
+}
+
 fn toggle_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_window(MAIN) {
         if window.is_visible()? && !window.is_minimized()? {
@@ -236,12 +244,14 @@ fn quit(app: &AppHandle) {
     app.exit(0);
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 const MEDIA_KEYS: [Code; 3] = [
     Code::MediaPlayPause,
     Code::MediaTrackNext,
     Code::MediaTrackPrevious,
 ];
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn shortcut_action(shortcut: &Shortcut, state: ShortcutState) -> Option<PlayerAction> {
     if state != ShortcutState::Pressed {
         return None;
@@ -256,6 +266,7 @@ fn shortcut_action(shortcut: &Shortcut, state: ShortcutState) -> Option<PlayerAc
         .find_map(|(code, action)| (*shortcut == Shortcut::new(None, *code)).then_some(action))
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn setup_shortcuts(app: &tauri::App) {
     #[cfg(windows)]
     match crate::system_media::Controls::new(app) {
@@ -302,6 +313,7 @@ pub fn setup_shortcuts(app: &tauri::App) {
     }
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn register_media_keys(mut register: impl FnMut(Shortcut) -> Result<(), String>) -> Vec<String> {
     let mut errors = Vec::new();
     for code in MEDIA_KEYS {
@@ -326,6 +338,7 @@ pub fn shutdown(app: &AppHandle) {
     app.state::<SystemIntegration>()
         .exiting
         .store(true, Ordering::SeqCst);
+    #[cfg(not(target_os = "macos"))]
     if let Some(shortcuts) =
         app.try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
     {
@@ -352,9 +365,9 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&window, &separator, &play, &previous, &next, &exit])?;
     let mut builder = TrayIconBuilder::with_id("workbench-system")
-        .tooltip("个人工作台")
+        .tooltip(&app.package_info().name)
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| {
             if let Some(action) = menu_action(event.id().as_ref()) {
                 route_player(app, action);
@@ -367,7 +380,7 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
             }
         })
         .on_tray_icon_event(|tray, event| {
-            if matches!(
+            if !cfg!(target_os = "macos") && matches!(
                 event,
                 TrayIconEvent::Click {
                     button: MouseButton::Left,

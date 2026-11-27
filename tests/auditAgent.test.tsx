@@ -25,6 +25,18 @@ async function setup() {
   await waitFor(() => expect(hook.result.current.state.todo[0]?.id).toBe(original.id));
   return hook;
 }
+it("requires an exact choice before changing same-title todos", async () => {
+  const duplicate = { ...original, id: "another-id" };
+  vi.mocked(db.loadAllFromDb).mockResolvedValue({ ...state, todo: [original, duplicate] });
+  const hook = await setup();
+  for (const name of ["complete_todo", "delete_todo"]) {
+    await act(async () => { await expect(hook.result.current.runAgentAction(name, { 标题: original.标题 })).rejects.toThrow("2 条待办"); });
+  }
+  expect(db.commitStateChange).not.toHaveBeenCalled();
+  await act(async () => { await hook.result.current.runAgentAction("complete_todo", { 标题: original.标题, id: duplicate.id }); });
+  expect(hook.result.current.state.todo).toEqual([original, { ...duplicate, 状态: "已完成" }]);
+});
+
 it("A10: atomic Agent delete/undo preserves identity, attachment and child links", async () => {
   const hook = await setup();
   let result!: Awaited<ReturnType<typeof hook.result.current.runAgentAction>>;

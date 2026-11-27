@@ -1,15 +1,23 @@
 import { loadAgentSessions, loadAgentSession, loadImportMetadata, saveAgentSession, deleteAgentSessions, saveImportedDeepSeekSessions } from "./db";
 import { DEEPSEEK_IMPORT_BATCH } from "./deepseekChatArchive";
 import type { ChatAttachment } from "./agentAttachments";
+import type { LocalPlaybackChoice } from "./agentDesktop";
 import type { AgentMode, WorkArtifact, WorkStep } from "./agentWork";
 import type { WebReference } from "./agentResearch";
 import type { SessionReference } from "./agentSessionReferences";
 export type ModelMessage = Record<string, unknown>;
 export interface MessageQuote {
   id: string; sessionId: string; title: string; mode: AgentMode; role: ChatMessage["role"]; text: string;
+  excerpt?: { messageIndex: number } & ({ start: number; length: number } | { renderedText: string });
 }
 export type MessageQuoteSource = Omit<MessageQuote, "text">;
-export interface ChatMessage { role: "user" | "assistant"; content: string; attachments?: ChatAttachment[]; img?: string; sources?: WebReference[]; references?: SessionReference[]; quotes?: MessageQuoteSource[] }
+export interface ChatMessage {
+  role: "user" | "assistant"; content: string; id?: string; sentAt?: number; durationMs?: number;
+  attachments?: ChatAttachment[]; img?: string; sources?: WebReference[]; references?: SessionReference[];
+  quotes?: MessageQuoteSource[]; webSearch?: boolean; musicChoices?: LocalPlaybackChoice[]; musicRequest?: string;
+}
+export type FollowUpMode = "steer" | "queue";
+export interface AgentFollowUp { id: string; text: string; mode: FollowUpMode }
 export interface Workspace { id: string; path: string }
 export interface AgentSession {
   id: string; mode: AgentMode; title: string; updated: number;
@@ -20,6 +28,10 @@ export interface AgentSession {
   pinned?: boolean;
   titleLocked?: boolean;
   lastUsage?: { input: number; output: number; model: string };
+  followUps?: AgentFollowUp[];
+  editedFrom?: string;
+  replacedTurns?: { at: number; messages: ChatMessage[] }[];
+  continuation?: { sourceId: string; summary: string; messages?: MessageQuote[] };
 }
 export type AgentSessionSummary = Pick<AgentSession, "id" | "mode" | "title" | "updated" | "pinned" | "surface" | "origin">;
 export function newSession(mode: AgentMode, surface?: AgentSession["surface"]): AgentSession {
@@ -27,13 +39,13 @@ export function newSession(mode: AgentMode, surface?: AgentSession["surface"]): 
 }
 export function isBlankSession(session: AgentSession): boolean {
   return !session.chat.length && !session.history.length && !session.plan.length && !session.artifacts.length
-    && !session.workspace && !session.pinned && !session.titleLocked && session.title === "新会话";
+    && !session.followUps?.length && !session.workspace && !session.continuation && !session.pinned && !session.titleLocked && session.title === "新会话";
 }
 /** Resolve interrupted tool batches without erasing earlier turns or repeating writes. */
-export function settleInterrupted(history: ModelMessage[]): ModelMessage[] {
+export function settleInterrupted(history: ModelMessage[], missingResult = "此调用已中断，结果未知。不要自动重复写入；先查询状态或向用户说明。"): ModelMessage[] {
   const result: ModelMessage[] = [];
   let missing: string[] = [];
-  const flush = () => { for (const id of missing) result.push({ role: "tool", tool_call_id: id, content: "此调用已中断，结果未知。不要自动重复写入；先查询状态或向用户说明。" }); missing = []; };
+  const flush = () => { for (const id of missing) result.push({ role: "tool", tool_call_id: id, content: missingResult }); missing = []; };
   for (const message of history) {
     if (message.role !== "tool") flush();
     result.push(message);
@@ -92,17 +104,19 @@ export function importDeepSeekSessions(sessions: AgentSession[]) {
     return changed.length;
   });
 }
-export function persistSession(session: AgentSession): Promise<void> {
+export function persistSession(session: AgentSession, retainOnFailure = true): Promise<void> {
   const copy = structuredClone(session);
   if (JSON.stringify(copy).length > 28 * 1024 * 1024) return Promise.reject(Error("会话超过 28 MB，请新建会话；当前内容仍在本页"));
-  unsaved.set(copy.id, copy);
+  if (retainOnFailure) unsaved.set(copy.id, copy);
+  const pending = unsaved.get(copy.id);
   const task = queue.catch(() => {}).then(async () => {
     if (deleted.has(copy.id)) { unsaved.delete(copy.id); throw Error("会话已删除，请新建会话"); }
     Object.assign(copy, metadata.get(copy.id));
     await saveAgentSession(copy);
+    if (unsaved.get(copy.id) === pending) unsaved.delete(copy.id);
   });
   queue = task;
-  return task.then(() => { if (unsaved.get(copy.id) === copy) unsaved.delete(copy.id); });
+  return task;
 }
 export function editSession(id: string, patch: { title?: string; pinned?: boolean }): Promise<AgentSession> {
   const task = queue.catch(() => {}).then(async () => {

@@ -1,3 +1,5 @@
+mod ooxml;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -38,16 +40,6 @@ struct Change {
     after: serde_json::Value,
 }
 
-#[derive(Deserialize)]
-struct ExcelReply {
-    ok: bool,
-    #[serde(default)]
-    changes: Vec<Change>,
-    #[serde(default)]
-    sheets: Vec<String>,
-    error: Option<String>,
-}
-
 #[derive(Serialize)]
 pub struct ExcelPreview {
     token: String,
@@ -77,15 +69,15 @@ struct Plan {
 #[derive(Default)]
 pub struct ExcelPreviews(Mutex<HashMap<String, Plan>>);
 
-fn workbook_kind(path: &Path) -> Result<(&'static str, i32), String> {
+fn workbook_kind(path: &Path) -> Result<(&'static str, bool), String> {
     match path
         .extension()
         .and_then(|ext| ext.to_str())
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("xlsx") => Ok((".xlsx", 51)),
-        Some("xlsm") => Ok((".xlsm", 52)),
+        Some("xlsx") => Ok((".xlsx", false)),
+        Some("xlsm") => Ok((".xlsm", true)),
         _ => Err("请指定工作区里已有的 .xlsx 或 .xlsm 文件".into()),
     }
 }
@@ -130,9 +122,10 @@ fn validate_edits(edits: &mut [CellEdit]) -> Result<(), String> {
             CellContent::Text(value)
                 if value.is_empty()
                     || value.encode_utf16().count() > 2000
-                    || value
-                        .chars()
-                        .any(|char| char.is_control() && !matches!(char, '\n' | '\r' | '\t')) =>
+                    || value.chars().any(|char| {
+                        (char.is_control() && !matches!(char, '\n' | '\r' | '\t'))
+                            || matches!(char, '\u{fffe}' | '\u{ffff}')
+                    }) =>
             {
                 return Err("请输入 1 至 2000 字以内的文本。清空单元格请使用 empty".into());
             }
@@ -176,28 +169,64 @@ fn fingerprint(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-fn stage(
-    bytes: &[u8],
-    suffix: &str,
-    directory: Option<&Path>,
-) -> Result<tempfile::TempPath, String> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(".workbench-excel-").suffix(suffix);
-    let opened = match directory {
-        Some(parent) => builder.tempfile_in(parent),
-        None => builder.tempfile(),
-    };
-    let mut file = opened.map_err(|error| format!("无法创建 Excel 临时副本：{error}"))?;
-    file.write_all(bytes)
-        .and_then(|_| file.as_file().sync_all())
+fn stage(bytes: &[u8], suffix: &str, original: &Path) -> Result<tempfile::TempPath, String> {
+    let directory = original.parent().ok_or("工作簿缺少父目录")?;
+    let mut file = tempfile::Builder::new()
+        .prefix(".workbench-excel-")
+        .suffix(suffix)
+        .tempfile_in(directory)
+        .map_err(|error| format!("无法创建 Excel 临时副本：{error}"))?;
+    file.write_all(bytes).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    fs::set_permissions(
+        file.path(),
+        fs::metadata(original)
+            .map_err(|error| error.to_string())?
+            .permissions(),
+    )
+    .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    copy_macos_attributes(original, file.path())?;
+    file.as_file()
+        .sync_all()
         .map_err(|error| error.to_string())?;
     Ok(file.into_temp_path())
 }
 
+#[cfg(target_os = "macos")]
+fn copy_macos_attributes(original: &Path, staged: &Path) -> Result<(), String> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let encode =
+        |path: &Path| CString::new(path.as_os_str().as_bytes()).map_err(|error| error.to_string());
+    let original = encode(original)?;
+    let staged = encode(staged)?;
+    // Preserve Finder tags, quarantine and ACLs when the original inode is replaced.
+    let result = unsafe {
+        libc::copyfile(
+            original.as_ptr(),
+            staged.as_ptr(),
+            std::ptr::null_mut(),
+            libc::COPYFILE_ACL | libc::COPYFILE_XATTR,
+        )
+    };
+    if result != 0 {
+        return Err(format!(
+            "无法保留工作簿的文件属性：{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
 fn write_backup(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut backup = OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut backup = options
         .open(path)
         .map_err(|error| format!("无法创建备份：{error}"))?;
     if let Err(error) = backup.write_all(bytes).and_then(|_| backup.sync_all()) {
@@ -254,97 +283,19 @@ fn replace_original(original: &Path, staged: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn replace_original(_: &Path, _: &Path) -> Result<(), String> {
-    Err("编辑已有工作簿需要 Windows 上的 Microsoft Excel 桌面版".into())
+fn replace_original(original: &Path, staged: &Path) -> Result<(), String> {
+    fs::rename(staged, original).map_err(|error| format!("无法原子替换原文件：{error}"))
 }
 
-#[cfg(windows)]
-fn run_excel(
-    path: &Path,
-    format: i32,
-    edits: &[CellEdit],
-    save: bool,
-) -> Result<ExcelReply, String> {
-    use base64::Engine;
-    use std::process::Stdio;
-    use tokio::io::AsyncWriteExt;
-
-    // Load the fixed embedded script on the first stdin line, then send JSON.
-    // This avoids Windows' command-line length limit and never embeds user data in PowerShell.
-    let bootstrap = "[Console]::InputEncoding=[Text.UTF8Encoding]::new($false); \
-        $code=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine())); \
-        & ([ScriptBlock]::Create($code))";
-    let command: Vec<u8> = bootstrap
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    let encoded = base64::engine::general_purpose::STANDARD.encode(command);
-    let script =
-        base64::engine::general_purpose::STANDARD.encode(include_bytes!("agent_excel.ps1"));
-    let ps = PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到 Windows 系统目录")?)
-        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let data = serde_json::to_vec(
-        &serde_json::json!({ "path": path, "format": format, "save": save, "edits": edits }),
-    )
-    .map_err(|error| error.to_string())?;
-    let output = tauri::async_runtime::block_on(async {
-        let mut child = tokio::process::Command::new(ps)
-            .args([
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-STA",
-                "-EncodedCommand",
-                &encoded,
-            ])
-            .creation_flags(0x0800_0000)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| format!("无法启动 Excel 编辑组件：{error}"))?;
-        tokio::time::timeout(Duration::from_secs(55), async move {
-            let mut input = child.stdin.take().ok_or("Excel 编辑组件的输入不可用")?;
-            input
-                .write_all(script.as_bytes())
-                .await
-                .map_err(|error| error.to_string())?;
-            input
-                .write_all(b"\n")
-                .await
-                .map_err(|error| error.to_string())?;
-            input
-                .write_all(&data)
-                .await
-                .map_err(|error| error.to_string())?;
-            drop(input);
-            child
-                .wait_with_output()
-                .await
-                .map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|_| "Excel 未在时限内完成。本次没有提交修改。")?
-    })?;
-    if !output.status.success() {
-        return Err("Excel 编辑组件未正常完成，请检查 Excel 桌面版是否可用".into());
+#[cfg(unix)]
+fn verify_unchanged_path(file: &File, path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let opened = file.metadata().map_err(|error| error.to_string())?;
+    let named = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+    if opened.dev() != named.dev() || opened.ino() != named.ino() {
+        return Err("工作簿路径在保存时发生变化，请重新预览".into());
     }
-    let reply: ExcelReply =
-        serde_json::from_slice(&output.stdout).map_err(|_| "Excel 编辑组件未返回可验证的结果")?;
-    if !reply.ok {
-        let detail: String = reply.error.unwrap_or_default().chars().take(420).collect();
-        return Err(format!("Excel 无法处理此工作簿：{detail}"));
-    }
-    if reply.changes.len() != edits.len() {
-        return Err("Excel 未确认全部指定单元格".into());
-    }
-    Ok(reply)
-}
-
-#[cfg(not(windows))]
-fn run_excel(_: &Path, _: i32, _: &[CellEdit], _: bool) -> Result<ExcelReply, String> {
-    Err("编辑已有工作簿需要 Windows 上的 Microsoft Excel 桌面版".into())
+    Ok(())
 }
 
 fn commit_plan(plan: &Plan, path: &Path) -> Result<ExcelSaved, String> {
@@ -359,16 +310,14 @@ fn commit_plan(plan: &Plan, path: &Path) -> Result<ExcelSaved, String> {
     {
         return Err("原工作簿是只读文件，无法替换".into());
     }
-    let (suffix, format) = workbook_kind(path)?;
+    let (suffix, macro_enabled) = workbook_kind(path)?;
     let (_, original) = read_workbook(path)?;
     if fingerprint(&original) != plan.fingerprint {
         return Err("工作簿在预览后已变化，请重新预览".into());
     }
-    let staged = stage(&original, suffix, path.parent())?;
-    drop(original);
-    run_excel(&staged, format, &plan.edits, true)?;
-    let saved = run_excel(&staged, format, &plan.edits, false)?;
-    for change in &saved.changes {
+    let edited = ooxml::rewrite(&original, macro_enabled, &plan.edits)?;
+    let saved = ooxml::preview(&edited, macro_enabled, &plan.edits)?;
+    for change in &saved {
         let before = &change.before;
         let expected = &change.after;
         if before["kind"] != expected["kind"]
@@ -384,18 +333,17 @@ fn commit_plan(plan: &Plan, path: &Path) -> Result<ExcelSaved, String> {
             ));
         }
     }
-    // Force the saved copy to disk before publishing it.
-    OpenOptions::new()
-        .write(true)
-        .open(&staged)
-        .and_then(|file| file.sync_all())
-        .map_err(|error| format!("无法核验 Excel 保存的副本：{error}"))?;
+    let staged = stage(&edited, suffix, path)?;
+    drop(edited);
+    drop(original);
     check_excel_lock(path)?;
     let (_locked, current) = read_workbook(path)?;
     if fingerprint(&current) != plan.fingerprint {
         return Err("编辑期间原文件被修改，请重新预览".into());
     }
     write_backup(&plan.backup, &current)?;
+    #[cfg(unix)]
+    verify_unchanged_path(&_locked, path)?;
     if let Err(error) = replace_original(path, &staged) {
         // Some Windows replacement failures may leave the original path absent.
         if matches!(path.try_exists(), Ok(false)) {
@@ -419,10 +367,9 @@ pub async fn agent_excel_inspect(
     workbook_kind(Path::new(&path))?;
     tauri::async_runtime::spawn_blocking(move || {
         crate::agent_workspace::preview_existing(&window, &workspace_id, &path, |target| {
-            let (suffix, format) = workbook_kind(target)?;
+            let (_, macro_enabled) = workbook_kind(target)?;
             let (_, bytes) = read_workbook(target)?;
-            let snapshot = stage(&bytes, suffix, None)?;
-            Ok(run_excel(&snapshot, format, &[], false)?.sheets)
+            ooxml::inspect(&bytes, macro_enabled)
         })
     })
     .await
@@ -442,10 +389,9 @@ pub async fn agent_excel_preview(
         let token = uuid::Uuid::new_v4().simple().to_string();
         let (canonical, fingerprint, backup, changes) =
             crate::agent_workspace::preview_existing(&window, &workspace_id, &path, |target| {
-                let (suffix, format) = workbook_kind(target)?;
+                let (suffix, macro_enabled) = workbook_kind(target)?;
                 let (_, bytes) = read_workbook(target)?;
-                let snapshot = stage(&bytes, suffix, None)?;
-                let changes = run_excel(&snapshot, format, &edits, false)?.changes;
+                let changes = ooxml::preview(&bytes, macro_enabled, &edits)?;
                 let name: String = target
                     .file_stem()
                     .and_then(|value| value.to_str())
@@ -591,12 +537,11 @@ mod tests {
         assert_eq!(fs::read(backup).unwrap(), b"first");
     }
 
-    #[cfg(windows)]
     #[test]
-    #[ignore = "requires local desktop Excel and isolated WORKBENCH_EXCEL_FIXTURES"]
-    fn native_excel_previews_and_commits_both_formats() {
+    #[ignore = "requires isolated WORKBENCH_EXCEL_FIXTURES"]
+    fn real_workbook_fixtures_preview_and_commit_both_formats() {
         let fixtures = PathBuf::from(std::env::var_os("WORKBENCH_EXCEL_FIXTURES").unwrap());
-        for (suffix, format) in [("xlsx", 51), ("xlsm", 52)] {
+        for (suffix, macro_enabled) in [("xlsx", false), ("xlsm", true)] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(format!("核对.{suffix}"));
             let backup = dir.path().join(format!("backup.{suffix}"));
@@ -608,12 +553,11 @@ mod tests {
                 edit("D2", CellContent::Empty),
                 edit("E2", CellContent::Boolean(true)),
             ];
-            assert!(run_excel(&path, format, &[], false)
+            assert!(ooxml::inspect(&original, macro_enabled)
                 .unwrap()
-                .sheets
                 .iter()
                 .any(|name| name == "Data"));
-            let preview = run_excel(&path, format, &edits, false).unwrap().changes;
+            let preview = ooxml::preview(&original, macro_enabled, &edits).unwrap();
             assert_eq!(preview[1].before["value"].as_f64(), Some(10.0));
             assert_eq!(fs::read(&path).unwrap(), original);
             let plan = Plan {
@@ -629,9 +573,12 @@ mod tests {
             let saved = commit_plan(&plan, &path).unwrap();
             assert_eq!(saved.edited, 4);
             assert_eq!(fs::read(&backup).unwrap(), original);
-            let preserved = run_excel(&path, format, &[edit("C2", CellContent::Empty)], false)
-                .unwrap()
-                .changes;
+            let preserved = ooxml::preview(
+                &fs::read(&path).unwrap(),
+                macro_enabled,
+                &[edit("C2", CellContent::Empty)],
+            )
+            .unwrap();
             assert_eq!(
                 preserved[0].before,
                 serde_json::json!({"kind":"formula","value":"=B2*2"})

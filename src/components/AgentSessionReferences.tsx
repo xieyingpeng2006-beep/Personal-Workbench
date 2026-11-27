@@ -1,3 +1,4 @@
+import { useLocale } from "../lib/locale";
 import { useEffect, useId, useState, type KeyboardEvent, type RefObject } from "react";
 import { sessionMention, sessionReference, MAX_SESSION_REFERENCES, type Mention, type SessionReference } from "../lib/agentSessionReferences";
 import type { AgentSessionSummary } from "../lib/agentConversation";
@@ -9,8 +10,9 @@ const sourceLabel = (session: SessionReference) => session.origin === "deepseek-
 export function SessionReferenceChips({ references, remove, disabled = false }: {
   references: readonly SessionReference[]; remove?: (id: string) => void; disabled?: boolean;
 }) {
+  const { t: ui } = useLocale();
   if (!references.length) return null;
-  return <ul className="agent-session-references" aria-label={remove ? "待发送的会话引用" : "已引用的会话"}>
+  return <ul className="agent-session-references" aria-label={remove ? ui("待发送的会话引用", "Chat references to send") : ui("已引用的会话", "Referenced chats")}>
     {references.map(reference => <li key={reference.id} title={reference.title}>
       <span>{sourceLabel(reference)}</span><strong>{reference.title}</strong>
       {remove && <button type="button" disabled={disabled} aria-label={`移除引用 ${reference.title}`} onClick={() => remove(reference.id)}>

@@ -23,7 +23,6 @@ impl CursorProgram {
 }
 
 pub(crate) fn find() -> Option<CursorProgram> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
     #[cfg(windows)]
     {
         let standard = std::env::var_os("LOCALAPPDATA")
@@ -32,13 +31,12 @@ pub(crate) fn find() -> Option<CursorProgram> {
             .map(|path| path.join("cursor-agent"));
         standard
             .into_iter()
-            .chain(std::env::split_paths(&path).filter(|dir| dir.is_absolute()))
+            .chain(crate::quota::cli::executable_dirs())
             .find_map(windows_program)
     }
     #[cfg(not(windows))]
     {
-        std::env::split_paths(&path)
-            .filter(|dir| dir.is_absolute())
+        crate::quota::cli::executable_dirs().into_iter()
             .map(|dir| dir.join("cursor-agent"))
             .find(|file| file.is_file())
             .map(|executable| CursorProgram {

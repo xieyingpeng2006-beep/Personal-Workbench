@@ -2,12 +2,12 @@ import { NETEASE_UNAVAILABLE_MESSAGE, playbackErrorMessage } from "./music/error
 import { mediaDeadline, mediaMetadata } from "./music/mediaRecovery";
 /* 音乐播放引擎（Word APP5 需求3）：全局单例，切页/关闭面板不断播 */
 import { RequestScope, RequestCancelled } from "./requests";
-import { fromSong, toSong, trackKey } from "./music/bridge";
+import { fromSong, sourceId, toSong, trackKey } from "./music/bridge";
 import { musicContext, musicInvoke } from "./music/context";
 import { musicService } from "./music/service";
 import type { Song, SourceId, Track } from "./music/types";
 import { replacePlayerOwner, releasePlayerOwner } from "./playerOwner";
-import { saveQueueSession, takeQueueSession } from "./playerSession";
+import { saveQueueSession, takeQueueSession, type QueueSource } from "./playerSession";
 export type { Song } from "./music/types";
 
 type Listener = () => void;
@@ -15,12 +15,12 @@ const songKey = (song: Song) => trackKey(fromSong(song));
 
 export class PlayerEngine {
   audio = new Audio();
-  private queues: Record<SourceId, Song[]> = { netease: [], kugou: [], qqmusic: [], local: [] };
-  private indexes: Record<SourceId, number> = { netease: -1, kugou: -1, qqmusic: -1, local: -1 };
-  private playbackSource: SourceId = "netease";
-  get queue() { return this.queues[this.playbackSource]; }
+  private queues: Record<QueueSource, Song[]> = { netease: [], kugou: [], qqmusic: [], local: [], mixed: [] };
+  private indexes: Record<QueueSource, number> = { netease: -1, kugou: -1, qqmusic: -1, local: -1, mixed: -1 };
+  private activeQueue: QueueSource = "netease";
+  get queue() { return this.queues[this.activeQueue]; }
   set queue(songs: Song[]) {
-    if (!songs.length) { this.queues[this.playbackSource] = []; return; }
+    if (!songs.length) { this.queues[this.activeQueue] = []; return; }
     const groups = new Map<SourceId, Song[]>();
     for (const song of songs) {
       const source = fromSong(song).ref.source;
@@ -28,13 +28,14 @@ export class PlayerEngine {
       group.push(song); groups.set(source, group);
     }
     for (const [source, group] of groups) this.queues[source] = group;
-    this.playbackSource = fromSong(songs[0]).ref.source;
+    this.activeQueue = fromSong(songs[0]).ref.source;
   }
-  get index() { return this.indexes[this.playbackSource]; }
-  set index(index: number) { this.indexes[this.playbackSource] = index; }
-  get queueSource() { return this.playbackSource; }
-  queueFor(source: SourceId) { return this.queues[source]; }
-  playingIndexFor(source: SourceId) { return source === this.playbackSource ? this.index : -1; }
+  get index() { return this.indexes[this.activeQueue]; }
+  set index(index: number) { this.indexes[this.activeQueue] = index; }
+  get queueSource(): SourceId { return this.activeQueue === "mixed" ? sourceId(this.song?.source ?? this.queue[0]?.source ?? "local") : this.activeQueue; }
+  get mixedQueue() { return this.activeQueue === "mixed"; }
+  queueFor(source: QueueSource) { return this.queues[source]; }
+  playingIndexFor(source: QueueSource) { return source === this.activeQueue ? this.index : -1; }
   playing = false;
   cur = 0;
   get lyricTime() {
@@ -86,7 +87,7 @@ export class PlayerEngine {
     const session = takeQueueSession();
     if (session) {
       this.queues = session.queues; this.indexes = session.indexes;
-      this.playbackSource = session.source;
+      this.activeQueue = session.source;
     }
     this.unsubscribeAccount = musicService.onAccountChanged(source => this.invalidateUrls(source));
     this.audio.volume = this.volume;
@@ -94,7 +95,7 @@ export class PlayerEngine {
   static create() { return replacePlayerOwner(() => new PlayerEngine()); }
 
   prepareReplacement() {
-    if (!this.disposed) saveQueueSession({ queues: this.queues, indexes: this.indexes, source: this.playbackSource });
+    if (!this.disposed) saveQueueSession({ queues: this.queues, indexes: this.indexes, source: this.activeQueue });
   }
 
   private syncPlaying() { this.playing = !this.disposed && !this.audio.paused && !this.audio.ended; }
@@ -382,6 +383,7 @@ export class PlayerEngine {
     if (this.disposed || !Object.keys(ids).length) return;
     const remap = (song: Song): Song => song.source === "local" && ids[song.id] ? { ...song, id: ids[song.id] } : song;
     this.queues.local = this.queues.local.map(remap);
+    this.queues.mixed = this.queues.mixed.map(remap);
     const oldKey = this.activeSong ? songKey(this.activeSong) : null;
     if (this.activeSong) this.activeSong = remap(this.activeSong);
     const nextKey = this.activeSong ? songKey(this.activeSong) : null;
@@ -404,6 +406,7 @@ export class PlayerEngine {
     const changed = previous?.name !== song.name || previous?.artist !== song.artist || previous?.album !== song.album;
     this.localMetadata.set(song.id, { name: song.name, artist: song.artist, album: song.album });
     this.queues.local = this.queues.local.map(item => item.id === song.id ? this.withLocalMetadata(item) : item);
+    this.queues.mixed = this.queues.mixed.map(item => item.id === song.id ? this.withLocalMetadata(item) : item);
     if (this.resolvedSong) this.resolvedSong = { ...this.resolvedSong, song: this.withLocalMetadata(this.resolvedSong.song) };
     if (this.activeSong?.source === "local" && this.activeSong.id === song.id && !this.activeSong.localUrl) {
       this.activeSong = this.withLocalMetadata(this.activeSong);
@@ -425,7 +428,9 @@ export class PlayerEngine {
       const url = await musicInvoke<string | null>(musicContext(this.coverRequests, requestId), "library_resolve_cover", { trackId: song.id, refreshMissing: true });
       if (current()) {
         this.coverUrl = url ?? "";
-        this.queues.local = this.queues.local.map(item => item.id === song.id ? { ...item, pic: this.coverUrl } : item);
+        const updateCover = (item: Song) => item.source === "local" && item.id === song.id ? { ...item, pic: this.coverUrl } : item;
+        this.queues.local = this.queues.local.map(updateCover);
+        this.queues.mixed = this.queues.mixed.map(updateCover);
         if (this.resolvedSong) this.resolvedSong = { ...this.resolvedSong, song: { ...this.resolvedSong.song, pic: this.coverUrl } };
         this.emit();
       }
@@ -507,44 +512,109 @@ export class PlayerEngine {
     const index = q.slice(0, i).filter(song => fromSong(song).ref.source === source).length;
     return this.playAt(index, false, source);
   }
+  /** Playlist playback follows the saved order, including songs from different sources. */
+  playPlaylist(songs: Song[], index: number, combined = false) {
+    if (this.disposed || !songs[index]) return Promise.resolve();
+    if (!combined && songs.every(song => song.source === songs[index].source)) return this.setQueue(songs, index);
+    this.queues.mixed = [...songs];
+    this.indexes.mixed = -1;
+    return this.playAt(index, false, "mixed");
+  }
+
+  addToCombinedQueue(songs: Song[]) {
+    if (this.disposed) return;
+    const seen = new Set(this.queues.mixed.map(songKey));
+    this.queues.mixed = [...this.queues.mixed, ...songs.filter(song => {
+      const key = songKey(song);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })];
+    this.emit();
+  }
+
+  queueTrack(song: Song, position: "next" | "end" | number, useCurrentQueue = false): number {
+    if (this.disposed) throw Error("播放器已关闭。");
+    const source = fromSong(song).ref.source;
+    const useActive = useCurrentQueue && (this.queue.length > 0 || this.mixedQueue || this.activeQueue === source);
+    const previousQueue = useActive ? this.activeQueue : source;
+    const targetQueue = useActive && previousQueue !== source ? "mixed" : previousQueue;
+    const queue = this.queues[previousQueue].slice();
+    const current = this.indexes[previousQueue];
+    let index: number;
+    if (typeof position === "number") {
+      if (!Number.isSafeInteger(position) || position < 0 || position > queue.length) {
+        throw Error("当前队列可插入的位置为第 1 至第 " + (queue.length + 1) + " 首。");
+      }
+      index = position;
+    } else {
+      // Move one existing upcoming entry when the user asks to reprioritize that song.
+      const existing = queue.findIndex((entry, i) => i > current && entry.id === song.id && entry.source === song.source);
+      if (existing >= 0) queue.splice(existing, 1);
+      index = position === "next" ? current + 1 : queue.length;
+    }
+    queue.splice(index, 0, song);
+    const idle = !this.song && !this.playing && !this.loading;
+    this.queues[targetQueue] = queue;
+    this.indexes[targetQueue] = current >= index ? current + 1 : current;
+    if (useActive || idle) this.activeQueue = targetQueue;
+    this.emit();
+    return index;
+  }
   addToQueue(s: Song) {
     if (this.disposed) return;
     const source = fromSong(s).ref.source;
     this.queues[source] = [...this.queues[source], s]; this.emit();
   }
-  playAt(i: number, restart = false, source: SourceId = this.playbackSource): Promise<void> {
+  playAt(i: number, restart = false, source: QueueSource = this.activeQueue): Promise<void> {
     if (this.disposed || i < 0 || i >= this.queues[source].length) return Promise.resolve();
-    const switched = this.playbackSource !== source;
-    this.playbackSource = source;
+    const switched = this.activeQueue !== source;
+    this.activeQueue = source;
     if (this.index !== i) { this.index = i; this.emit(); }
     else if (switched) this.emit();
     return this.playSong(this.queue[i], restart);
   }
-  removeFromQueue(i: number, source: SourceId = this.playbackSource) {
+  removeFromQueue(i: number, source: QueueSource = this.activeQueue) {
     const queue = this.queues[source];
     if (this.disposed || i < 0 || i >= queue.length) return;
     const song = queue[this.indexes[source]];
     this.queues[source] = queue.filter((_, index) => index !== i);
-    this.indexes[source] = song ? this.queues[source].indexOf(song) : -1;
+    const current = this.indexes[source];
+    this.indexes[source] = !song || i === current ? -1 : i < current ? current - 1 : current;
     this.emit();
-    if (source === this.playbackSource && song && this.index < 0) {
+    if (source === this.activeQueue && song && this.index < 0) {
       if (this.queue.length) void this.playAt(Math.min(i, this.queue.length - 1));
       else this.clearQueue(source);
     }
   }
-  clearQueue(source: SourceId = this.playbackSource) {
+  clearQueue(source: QueueSource = this.activeQueue) {
     if (this.disposed) return;
     this.queues[source] = []; this.indexes[source] = -1;
-    if (source === this.playbackSource) {
+    if (source === this.activeQueue) {
       this.cancelPending(); this.activeSong = null; this.resolvedSong = null;
       this.cur = 0; this.dur = 0; this.lyrics = ""; this.error = "";
     }
     this.emit();
   }
-  removeLocalTrack(id: string) {
-    for (let index = this.queues.local.length - 1; index >= 0; index--) {
-      if (this.queues.local[index].id === id) this.removeFromQueue(index, "local");
+  removeLocalTrack(id: string) { this.removeLocalTracks([id]); }
+  removeLocalTracks(ids: string[]) {
+    if (this.disposed) return;
+    const removed = new Set(ids);
+    const keep = (song: Song) => song.source !== "local" || !removed.has(song.id);
+    const current = this.song;
+    let fallback = 0;
+    for (const source of ["local", "mixed"] as const) {
+      const queue = this.queues[source];
+      const index = this.indexes[source];
+      const before = index < 0 ? 0 : queue.slice(0, index).filter(keep).length;
+      this.queues[source] = queue.filter(keep);
+      this.indexes[source] = index >= 0 && queue[index] && keep(queue[index]) ? before : -1;
+      if (source === this.activeQueue) fallback = before;
     }
+    if (current && !keep(current)) {
+      if (this.queue.length) void this.playAt(Math.min(fallback, this.queue.length - 1));
+      else this.clearQueue();
+    } else this.emit();
   }
   next() { if (this.queue.length) this.playAt((this.index + 1) % this.queue.length, true); }
   prev() { if (this.queue.length) this.playAt((this.index - 1 + this.queue.length) % this.queue.length, true); }

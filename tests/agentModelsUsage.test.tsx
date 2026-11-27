@@ -209,7 +209,7 @@ it("keeps old model settings if saving fails and never executes truncated tool c
   expect(toast).toHaveBeenCalledWith(expect.stringContaining("保留原设置"));
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "测试" } }); await act(async () => { fireEvent.click(screen.getByRole("button", { name: "发送", exact: true })); });
   await act(async () => { await stream.done!({ requestId: "x", content: "", finish_reason: "length", tool_calls: [{ id: "cut", function: { name: "create_todo", arguments: "{" } }], usage: { token_in: 1, token_out: 2 } }, () => true); });
-  expect(action).not.toHaveBeenCalled(); expect(screen.getByText(/已达到单次输出上限/)).toBeTruthy();
+  expect(action).not.toHaveBeenCalled(); expect(await screen.findByText(/已达到单次输出上限/)).toBeTruthy();
   await waitFor(() => expect((screen.getByRole("button", { name: "发送", exact: true }) as HTMLButtonElement).disabled).toBe(false));
 });
 it("manual lightning at Max leaves effort unchanged; default and model switches clear it", () => {

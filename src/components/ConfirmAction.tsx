@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useAnchoredBubble } from "../hooks/useAnchoredBubble";
+import { useLocale } from "../lib/locale";
 import "../styles/confirmAction.css";
 
 interface ConfirmActionProps {
@@ -15,6 +16,7 @@ interface ConfirmActionProps {
 }
 
 export function ConfirmAction({ children, title, description, confirmLabel, className, label, disabled, onConfirm }: ConfirmActionProps) {
+  const { t } = useLocale();
   const [open, setOpen] = useState(false);
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -38,7 +40,7 @@ export function ConfirmAction({ children, title, description, confirmLabel, clas
         <strong id={`${id}-title`}>{title}</strong>
         <div className="confirm-action-description" id={`${id}-description`}>{description}</div>
         <div className="confirm-action-buttons">
-          <button type="button" ref={cancel} className="btn btn-soft btn-sm" onClick={close}>取消</button>
+          <button type="button" ref={cancel} className="btn btn-soft btn-sm" onClick={close}>{t("取消", "Cancel")}</button>
           <button type="button" className="btn btn-primary btn-sm" disabled={disabled} onClick={() => {
             close();
             onConfirm();

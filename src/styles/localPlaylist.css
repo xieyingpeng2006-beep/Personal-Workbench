@@ -18,3 +18,27 @@
 .local-playlist-page tr.is-unavailable .online-song-title small { display:block; color:var(--text-2); margin-top:4px; }
 .local-playlist-page .artist-notice { padding:10px 24px; }
 @media(max-height:740px) { .local-playlist-primary { margin-top:16px; } .local-playlist-page .playlist-cover { width:112px; } }
+
+.local-playlist-page .music-source-tag { margin-inline-start:8px; vertical-align:middle; }
+
+.combined-playlist-page .online-song-list th:nth-child(2) { width:27%; }
+.combined-playlist-page .online-song-list th:nth-child(3) { width:16%; }
+.combined-playlist-page .online-song-list th:nth-child(4) { width:94px; }
+.combined-playlist-page .online-song-list th:nth-child(5) { width:auto; }
+.combined-playlist-page .online-song-list th:nth-child(6) { width:62px; }
+.combined-playlist-page .online-song-list th:nth-child(7) { width:90px; }
+.playlist-can-move .online-song-list th:last-child { width:142px; }
+.playlist-can-move .online-actions { gap:4px; }
+.playlist-can-move .online-actions button { flex:0 0 27px; width:27px; height:28px; }
+.combined-playlist-page .music-source-tag { margin-inline-start:0; }
+.music-batch-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding-inline:16px; margin-block:8px; }
+.music-batch-toggle,.music-library-title-group { display:inline-flex; align-items:center; gap:8px; min-width:0; }
+.music-batch-toggle { white-space:nowrap; }
+.music-library-title-group .mp-library-title { flex:1; min-width:0; }
+.playlist-picker-sources [aria-pressed="true"] { background:var(--wb-island-selected); }
+.playlist-picker-search,.playlist-save-fields { display:flex; gap:8px; margin-bottom:8px; }
+.playlist-picker-search input,.playlist-save-fields input { flex:1; min-width:0; }
+.playlist-picker-search button { flex:none; }
+.playlist-save-fields { margin-top:8px; }
+.playlist-save-fields select { flex:0 0 128px; }
+.music-queue-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:6px; }

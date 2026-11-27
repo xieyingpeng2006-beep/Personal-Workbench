@@ -1,3 +1,4 @@
+import { useLocale } from "../lib/locale";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AppState, ScheduleEvent, TodoItem, Txn, Priority, TodoStatus, TxnKind, todayStr, RecordInput, AttachmentMeta, EXP_CATS, INC_CATS, type ScheduleDraft } from "../lib/types";
@@ -9,6 +10,7 @@ export function Modal(props: {
   onSave: (type: "schedule" | "todo" | "txn", id: string | undefined, obj: RecordInput) => Promise<void>;
   onClose: () => void;
 }) {
+  const { t: ui } = useLocale();
   const { type, id, parentId, scheduleDraft, state, onSave, onClose } = props;
   const existing = id ? (state[type] as { id: string }[]).find((x) => x.id === id) : undefined;
 
@@ -101,24 +103,24 @@ export function Modal(props: {
   return createPortal(
     <div className="modal-mask show record-modal-mask" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div className="modal record-modal" ref={dialog} role="dialog" aria-modal="true" aria-labelledby={headingId}>
-        <header className="record-modal-header"><h3 id={headingId}>{id ? "编辑" : "新建"}{titleMap[type]}</h3><button className="icon-btn" aria-label="关闭编辑窗口" disabled={saving} onClick={close}><Icon name="close" size={18}/></button></header>
+        <header className="record-modal-header"><h3 id={headingId}>{id ? ui("编辑", "Edit") : ui("新建", "New")}{titleMap[type]}</h3><button className="icon-btn" aria-label={ui("关闭编辑窗口", "Close editor")} disabled={saving} onClick={close}><Icon name="close" size={18}/></button></header>
         <div className="record-modal-body">
         {type === "schedule" && (
           <>
-            <div className="field"><label>标题</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例如：项目评审会" /></div>
+            <div className="field"><label>{ui("标题", "Title")}</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ui("例如：项目评审会", "Example: Project review")} /></div>
             <div className="field-row">
-              <div className="field"><label>日期</label><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
-              <div className="field"><label>全天</label><label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44 }}><input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} style={{ width: 18, height: 18 }} /> 全天事件</label></div>
-              <div className="field"><label>提醒</label><label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44 }}><input type="checkbox" checked={remind} onChange={(e) => setRemind(e.target.checked)} style={{ width: 18, height: 18 }} /> 开始时提醒我</label></div>
+              <div className="field"><label>{ui("日期", "Date")}</label><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
+              <div className="field"><label>{ui("全天", "All day")}</label><label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44 }}><input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} style={{ width: 18, height: 18 }} /> {ui("全天事件", "All-day event")}</label></div>
+              <div className="field"><label>{ui("提醒", "Reminder")}</label><label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44 }}><input type="checkbox" checked={remind} onChange={(e) => setRemind(e.target.checked)} style={{ width: 18, height: 18 }} /> {ui("开始时提醒我", "Remind me at the start")}</label></div>
             </div>
             <div className="field-row">
-              <div className="field"><label>开始时间</label><input className="input" type="time" value={start} onChange={(e) => setStart(e.target.value)} /></div>
-              <div className="field"><label>结束时间</label><input className="input" type="time" value={end} onChange={(e) => setEnd(e.target.value)} /></div>
+              <div className="field"><label>{ui("开始时间", "Start time")}</label><input className="input" type="time" value={start} onChange={(e) => setStart(e.target.value)} /></div>
+              <div className="field"><label>{ui("结束时间", "End time")}</label><input className="input" type="time" value={end} onChange={(e) => setEnd(e.target.value)} /></div>
             </div>
-            <div className="field"><label>地点</label><input className="input" value={loc} onChange={(e) => setLoc(e.target.value)} placeholder="可选" /></div>
-            <div className="field"><label>备注</label><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} placeholder="可选" /></div>
+            <div className="field"><label>{ui("地点", "Location")}</label><input className="input" value={loc} onChange={(e) => setLoc(e.target.value)} placeholder={ui("可选", "Optional")} /></div>
+            <div className="field"><label>{ui("备注", "Notes")}</label><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} placeholder={ui("可选", "Optional")} /></div>
             <div className="field">
-              <label>附件（照片/文件，最多 4 个，单个 ≤2MB）</label>
+              <label>{ui("附件（照片/文件，最多 4 个，单个 ≤2MB）", "Attachments (up to 4 photos or files, 2 MB each)")}</label>
               <div className="att-strip">
                 {atts.map((a, i) => (
                   <div className="att-thumb" key={i} title={a.name}>
@@ -126,7 +128,7 @@ export function Modal(props: {
                     <button className="att-del" onClick={() => setAtts((x) => x.filter((_, j) => j !== i))}><Icon name="close" size={11} /></button>
                   </div>
                 ))}
-                {atts.length < 4 && <button className="att-add" onClick={() => attInputRef.current?.click()}><Icon name="plus" size={15} />添加</button>}
+                {atts.length < 4 && <button className="att-add" onClick={() => attInputRef.current?.click()}><Icon name="plus" size={15} />{ui("添加", "Add")}</button>}
               </div>
               <input ref={attInputRef} type="file" multiple accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.xlsx" style={{ display: "none" }} onChange={(e) => { addAttachments(e.target.files); e.target.value = ""; }} />
             </div>
@@ -134,15 +136,15 @@ export function Modal(props: {
         )}
         {type === "todo" && (
           <>
-            <div className="field"><label>标题</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例如：写本周周报" /></div>
+            <div className="field"><label>{ui("标题", "Title")}</label><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ui("例如：写本周周报", "Example: Write the weekly report")} /></div>
             <div className="field-row">
-              <div className="field"><label>优先级</label><select className="select" value={prio} onChange={(e) => setPrio(e.target.value as Priority)}>{["P0", "P1", "P2", "P3"].map((p) => <option key={p} value={p}>{p}</option>)}</select></div>
-              <div className="field"><label>截止日期</label><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
+              <div className="field"><label>{ui("优先级", "Priority")}</label><select className="select" value={prio} onChange={(e) => setPrio(e.target.value as Priority)}>{["P0", "P1", "P2", "P3"].map((p) => <option key={p} value={p}>{p}</option>)}</select></div>
+              <div className="field"><label>{ui("截止日期", "Due date")}</label><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
             </div>
-            <div className="field"><label>状态</label><select className="select" value={status} onChange={(e) => setStatus(e.target.value as TodoStatus)}>{["待办", "进行中", "已完成", "已取消"].map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
-            <div className="field"><label>备注</label><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} placeholder="可选" /></div>
+            <div className="field"><label>{ui("状态", "Status")}</label><select className="select" value={status} onChange={(e) => setStatus(e.target.value as TodoStatus)}>{["待办", "进行中", "已完成", "已取消"].map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
+            <div className="field"><label>{ui("备注", "Notes")}</label><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} placeholder={ui("可选", "Optional")} /></div>
             <div className="field">
-              <label>附件（照片/文件，最多 4 个，单个 ≤2MB）</label>
+              <label>{ui("附件（照片/文件，最多 4 个，单个 ≤2MB）", "Attachments (up to 4 photos or files, 2 MB each)")}</label>
               <div className="att-strip">
                 {atts.map((a, i) => (
                   <div className="att-thumb" key={i} title={a.name}>
@@ -150,7 +152,7 @@ export function Modal(props: {
                     <button className="att-del" onClick={() => setAtts((x) => x.filter((_, j) => j !== i))}><Icon name="close" size={11} /></button>
                   </div>
                 ))}
-                {atts.length < 4 && <button className="att-add" onClick={() => attInputRef.current?.click()}><Icon name="plus" size={15} />添加</button>}
+                {atts.length < 4 && <button className="att-add" onClick={() => attInputRef.current?.click()}><Icon name="plus" size={15} />{ui("添加", "Add")}</button>}
               </div>
               <input ref={attInputRef} type="file" multiple accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.xlsx" style={{ display: "none" }} onChange={(e) => { addAttachments(e.target.files); e.target.value = ""; }} />
             </div>
@@ -159,23 +161,23 @@ export function Modal(props: {
         {type === "txn" && (
           <>
             <div className="seg" style={{ marginBottom: 14 }}>
-              <button className={kind === "支出" ? "on expense" : ""} onClick={() => { setKind("支出"); setCat(EXP_CATS[0]); }}>支出</button>
-              <button className={kind === "收入" ? "on income" : ""} onClick={() => { setKind("收入"); setCat(INC_CATS[0]); }}>收入</button>
+              <button className={kind === "支出" ? "on expense" : ""} onClick={() => { setKind("支出"); setCat(EXP_CATS[0]); }}>{ui("支出", "Expense")}</button>
+              <button className={kind === "收入" ? "on income" : ""} onClick={() => { setKind("收入"); setCat(INC_CATS[0]); }}>{ui("收入", "Income")}</button>
             </div>
-            <div className="field"><label>金额（¥）</label><input className="input" type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" /></div>
+            <div className="field"><label>{ui("金额（¥）", "Amount (¥)")}</label><input className="input" type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" /></div>
             <div className="field-row">
-              <div className="field"><label>分类</label><select aria-label="分类" className="select" value={cat} onChange={(e) => setCat(e.target.value)}>{categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
-              <div className="field"><label>账户</label><select aria-label="账户" className="select" value={acct} onChange={(e) => setAcct(e.target.value)}>{accounts.map((a) => <option key={a} value={a}>{a}</option>)}</select></div>
+              <div className="field"><label>{ui("分类", "Category")}</label><select aria-label={ui("分类", "Category")} className="select" value={cat} onChange={(e) => setCat(e.target.value)}>{categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
+              <div className="field"><label>{ui("账户", "Accounts")}</label><select aria-label={ui("账户", "Accounts")} className="select" value={acct} onChange={(e) => setAcct(e.target.value)}>{accounts.map((a) => <option key={a} value={a}>{a}</option>)}</select></div>
             </div>
-            <div className="field"><label>日期</label><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
-            <div className="field"><label>备注</label><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="可选" /></div>
+            <div className="field"><label>{ui("日期", "Date")}</label><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
+            <div className="field"><label>{ui("备注", "Notes")}</label><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={ui("可选", "Optional")} /></div>
           </>
         )}
         </div>
         <div className="modal-actions">
-          <button className="btn btn-soft" disabled={saving} onClick={close}>取消</button>
+          <button className="btn btn-soft" disabled={saving} onClick={close}>{ui("取消", "Cancel")}</button>
           {saveError && <span role="alert">{saveError}</span>}
-          <button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? "保存中…" : "保存"}</button>
+          <button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? ui("保存中…", "Saving…") : ui("保存", "Save")}</button>
         </div>
       </div>
     </div>, document.body

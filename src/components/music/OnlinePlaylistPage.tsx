@@ -26,13 +26,13 @@ export function OnlinePlaylistPage({ playlist, active, onBack, showToast, backLa
     return () => scope.cancel();
   }, [playlist.id, active, retry, source, playlist.trackCount]);
   const songs = detail?.songs ?? [];
+  const cover = neteaseArtworkUrl(detail?.coverImgUrl || playlist.coverImgUrl || songs.find(song => song.pic)?.pic || "");
   const play = (index: number) => { if (!loading && !error && detail && detail.complete !== false) void player.setQueue(songs, index); };
   return <section className="artist-page online-playlist-page" aria-label={source === "qqmusic" ? "QQ音乐歌单详情" : source === "kugou" ? "酷狗歌单详情" : "网易云歌单详情"} hidden={!active}>
     <div className="artist-navigation"><button onClick={onBack}>← 返回{backLabel}</button><span>{source === "qqmusic" ? "QQ音乐" : source === "kugou" ? "酷狗音乐" : "网易云音乐"} · 歌单</span></div>
     <div className="artist-page-content">
     <div className="artist-hero">
-      <div className="playlist-cover">{(detail?.coverImgUrl || playlist.coverImgUrl)
-        ? <img src={neteaseArtworkUrl(detail?.coverImgUrl || playlist.coverImgUrl || "")} alt="歌单封面" /> : <span>♪</span>}</div>
+      <div className="playlist-cover">{cover ? <img src={cover} alt="歌单封面" /> : <span>♪</span>}</div>
       <div className="artist-intro"><h1 ref={heading} tabIndex={-1}>{detail?.name ?? playlist.name}</h1>
         <div className="artist-stats"><span>作者：{detail?.creator ?? "正在读取…"}</span>
           <span>{detail?.playCount == null ? "播放量暂未提供" : `播放量 ${detail.playCount.toLocaleString("zh-CN")}`}</span>

@@ -1,5 +1,8 @@
 import type { ViewKey } from "./types";
 
+export const APP_NAME = "时弦 Hourchord";
+export const APP_ICON_PATH = "/hourchord.png";
+
 export const LS_KEY = "wb_tauri_workbench_v1";
 
 export function newId(): string {

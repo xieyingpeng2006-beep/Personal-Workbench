@@ -1,3 +1,4 @@
+import { useLocale } from "../../lib/locale";
 import { useMemo, useState } from "react";
 import { groupBy } from "../../lib/viewIndex";
 import { AppState, TodoItem, TodoStatus, todayStr } from "../../lib/types";
@@ -9,6 +10,7 @@ function Kanban(props: {
   todos: TodoItem[]; setTodoStatus: (id: string, s: TodoStatus) => void;
   openModal: OpenModal; today: string;
 }) {
+  const { t: ui } = useLocale();
   const { todos, setTodoStatus, openModal, today } = props;
   const [dragId, setDragId] = useState<string | null>(null);
   const byStatus = useMemo(() => {
@@ -31,7 +33,7 @@ function Kanban(props: {
             onDrop={() => { if (dragId) setTodoStatus(dragId, c.status); setDragId(null); }}>
             <div className="kanban-col-head">{c.label}<span className="kanban-col-cnt">{items.length}</span></div>
             <div className="kanban-col-body">
-              {items.length === 0 && <div className="kanban-empty">拖拽卡片到此列</div>}
+              {items.length === 0 && <div className="kanban-empty">{ui("拖拽卡片到此列", "Drop a card here")}</div>}
               {items.map((x) => {
                 const ov = x.状态 !== "已完成" && x.截止日期 && x.截止日期 < today;
                 return (
@@ -56,6 +58,7 @@ export function TodoView(props: {
   state: AppState; todoFilter: string; setTodoFilter: (f: string) => void;
   openModal: OpenModal; removeRecord: (k: "todo", id: string) => void; toggleTodo: (id: string) => void; setTodoStatus: (id: string, s: TodoStatus) => void; toggleFocus: (id: string) => void;
 }) {
+  const { t: ui } = useLocale();
   const { state, todoFilter, setTodoFilter, openModal, removeRecord, toggleTodo, setTodoStatus, toggleFocus } = props;
   const [mode, setMode] = useState<"list" | "kanban">("list");
   const today = todayStr();
@@ -72,13 +75,13 @@ export function TodoView(props: {
   return (
     <div className="card">
       <div className="card-h">
-        <h2><Icon name="check" size={20} />待办</h2>
+        <h2><Icon name="check" size={20} />{ui("待办", "Tasks")}</h2>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <div className="seg">
-            <button className={mode === "list" ? "on" : ""} onClick={() => setMode("list")}>清单</button>
-            <button className={mode === "kanban" ? "on" : ""} onClick={() => setMode("kanban")}>看板</button>
+            <button className={mode === "list" ? "on" : ""} onClick={() => setMode("list")}>{ui("清单", "List")}</button>
+            <button className={mode === "kanban" ? "on" : ""} onClick={() => setMode("kanban")}>{ui("看板", "Board")}</button>
           </div>
-          <button className="btn btn-sm btn-primary" onClick={() => openModal("todo")}><Icon name="plus" size={16} />新建</button>
+          <button className="btn btn-sm btn-primary" onClick={() => openModal("todo")}><Icon name="plus" size={16} />{ui("新建", "New")}</button>
         </div>
       </div>
       {mode === "list" ? (
@@ -89,7 +92,7 @@ export function TodoView(props: {
             ))}
           </div>
           <div className="list" style={{ marginTop: 14 }}>
-            {list.length === 0 ? <Empty icon="check" image="/whale/empty.png" text="今天还没有任务哦，要一起摸鱼吗？" /> : list.map((x) => {
+            {list.length === 0 ? <Empty icon="check" image="/whale/empty.png" text={ui("今天还没有任务哦，要一起摸鱼吗？", "No tasks yet")} /> : list.map((x) => {
               const done = x.状态 === "已完成";
               const ov = !done && x.截止日期 && x.截止日期 < today;
               const children = childrenByParent.get(x.id) ?? [];
@@ -101,11 +104,11 @@ export function TodoView(props: {
                     <div className="item-main">
                       <div className="item-title">{x.标题}</div>
                       <div className="item-sub">
-                        {ov ? <Tag cls="tag-overdue">逾期 {x.截止日期}</Tag> : x.截止日期 ? <Tag cls="tag-soft">{x.截止日期}</Tag> : null}
+                        {ov ? <Tag cls="tag-overdue">{ui("逾期", "Overdue")} {x.截止日期}</Tag> : x.截止日期 ? <Tag cls="tag-soft">{x.截止日期}</Tag> : null}
                         {prioTag(x.优先级)}
                         <Tag cls="tag-soft">{x.状态}</Tag>
-                        {children.length > 0 && <Tag cls="tag-soft">{children.length} 子任务</Tag>}
-                        {dayEvents > 0 && <Tag cls="tag-soft">当日 {dayEvents} 个日程</Tag>}
+                        {children.length > 0 && <Tag cls="tag-soft">{children.length} {ui("子任务", "Subtasks")}</Tag>}
+                        {dayEvents > 0 && <Tag cls="tag-soft">{ui("当日", "On this date")} {dayEvents} {ui("个日程", " events")}</Tag>}
                       </div>
                       {x.attachments && x.attachments.length > 0 && (
                         <div className="item-atts">
@@ -117,8 +120,8 @@ export function TodoView(props: {
                         </div>
                       )}
                     </div>
-                    <button className={"icon-btn focus-btn" + (x.focus ? " on" : "")} onClick={() => toggleFocus(x.id)} title="设为今日聚焦"><Icon name="star" size={18} /></button>
-                    <button className="icon-btn" onClick={() => openModal("todo", undefined, x.id)} title="添加子任务"><Icon name="plus" size={18} /></button>
+                    <button className={"icon-btn focus-btn" + (x.focus ? " on" : "")} onClick={() => toggleFocus(x.id)} title={ui("设为今日聚焦", "Add to today's focus")}><Icon name="star" size={18} /></button>
+                    <button className="icon-btn" onClick={() => openModal("todo", undefined, x.id)} title={ui("添加子任务", "Add subtask")}><Icon name="plus" size={18} /></button>
                     <button className="icon-btn" onClick={() => openModal("todo", x.id)}><Icon name="edit" size={20} /></button>
                     <button className="icon-btn danger" onClick={() => removeRecord("todo", x.id)}><Icon name="trash" size={20} /></button>
                   </div>

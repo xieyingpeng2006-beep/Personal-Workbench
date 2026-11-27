@@ -19,6 +19,8 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::io::AsyncReadExt;
 use tokio::sync::Mutex;
 pub const LABEL: &str = "deepseek-web-chat";
+#[cfg(target_os = "macos")]
+const WEB_DATA_STORE: [u8; 16] = *b"hourchord-chat01";
 const DOWNLOAD_LABEL: &str = "deepseek-web-download-";
 const ARCHIVE_LIMIT: u64 = 128 * 1024 * 1024;
 #[derive(Default)]
@@ -232,9 +234,10 @@ fn download_popup(
             });
         }
         accepted
-    })
-    .build();
-    let Ok(window) = popup else {
+    });
+    #[cfg(target_os = "macos")]
+    let popup = popup.data_store_identifier(WEB_DATA_STORE);
+    let Ok(window) = popup.build() else {
         return NewWindowResponse::Deny;
     };
     let idle = window.clone();
@@ -291,22 +294,24 @@ pub async fn agent_web_show(webview: Webview, owner: String, bounds: Bounds) -> 
     let child = if let Some(child) = app.get_webview(LABEL) {
         child
     } else {
-        let profile = app
-            .path()
-            .app_local_data_dir()
-            .map_err(|e| e.to_string())?
-            .join("deepseek-web-profile");
-        std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
         let opener = app.clone();
         let builder = WebviewBuilder::new(
             LABEL,
             WebviewUrl::External("https://chat.deepseek.com/".parse().expect("constant URL")),
         )
-        .data_directory(profile)
         .disable_drag_drop_handler()
         .on_navigation(web_navigation)
         .on_new_window(move |url, features| download_popup(&opener, url, features))
         .on_download(handle_download);
+        #[cfg(target_os = "macos")]
+        let builder = builder.data_store_identifier(WEB_DATA_STORE);
+        #[cfg(not(target_os = "macos"))]
+        let builder = {
+            let profile = app.path().app_local_data_dir().map_err(|e| e.to_string())?
+                .join("deepseek-web-profile");
+            std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
+            builder.data_directory(profile)
+        };
         // Async command runs off the UI thread; add_child dispatches creation to it.
         window
             .add_child(builder, position, size)

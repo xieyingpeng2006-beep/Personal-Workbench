@@ -13,8 +13,8 @@ function PdfPreview({ bytes }: { bytes: Uint8Array }) {
     let dispose = () => {};
     setRendered(false); setError("");
     void (async () => {
-      const pdf = await import("pdfjs-dist");
-      const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
+      const pdf = await import("pdfjs-dist/legacy/build/pdf.mjs");
+      const worker = await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url");
       if (!active) return;
       pdf.GlobalWorkerOptions.workerSrc = worker.default;
       const task = pdf.getDocument({ data: bytes.slice() });

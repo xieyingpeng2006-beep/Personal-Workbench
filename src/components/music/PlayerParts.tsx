@@ -1,11 +1,13 @@
 import { NETEASE_UNAVAILABLE_MESSAGE } from "../../lib/music/errors";
+import { SaveSongsDialog } from "./PlaylistContextMenu";
 import { TrackArtwork } from "./TrackArtwork";
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { player, parseLrc, fmtTime } from "../../lib/player";
 import { lyricTextParts } from "../../lib/music/lrc";
 import { usePlayerValue } from "../../hooks/usePlayerValue";
 import { Icon } from "../../lib/icons";
-import type { SourceId } from "../../lib/music/types";
+import { musicSourceLabels, type Song, type SourceId } from "../../lib/music/types";
+import { MusicSourceTag } from "./MusicPlatformIcon";
 import { CoverImage } from "./CoverImage";
 import { requestAddToPlaylist } from "../../lib/music/playlists";
 import { useCurrentLyric } from "../../hooks/useCurrentLyric";
@@ -289,7 +291,7 @@ export const MusicSong = memo(function MusicSong({ full, localLayout = false, vi
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const playing = usePlayerValue(() => player.playing);
   const p = { playing };
-  const sourceLabel = song?.source === "local" ? "本地" : song?.source === "qqmusic" ? "在线 · QQ音乐" : song?.source === "kugou" ? "在线 · 酷狗" : "在线 · 网易云";
+  const sourceLabel = song?.source === "local" ? musicSourceLabels.local : "在线 · " + (musicSourceLabels[song?.source as SourceId] ?? musicSourceLabels.netease);
   return <>
       {full ? (
         <div className="mp-full">
@@ -336,28 +338,47 @@ export const MusicError = memo(function MusicError() {
 });
 
 export const MusicQueue = memo(function MusicQueue({ open, onClose, source, embedded = false }: { open: boolean; onClose: () => void; source?: SourceId; embedded?: boolean }) {
-  const queue = usePlayerValue(() => source ? player.queueFor(source) : player.queue);
-  const index = usePlayerValue(() => source ? player.playingIndexFor(source) : player.index);
+  const [selectedView, setSelectedView] = useState<"source" | "combined">();
+  const [saving, setSaving] = useState<Song[] | null>(null);
+  const [notice, setNotice] = useState("");
+  const hasCombined = usePlayerValue(() => player.mixedQueue || player.queueFor("mixed").length > 0);
+  const useCombined = selectedView ? selectedView === "combined" : hasCombined;
+  const queueSource = useCombined ? "mixed" : source;
+  const queue = usePlayerValue(() => queueSource ? player.queueFor(queueSource) : player.queue);
+  const index = usePlayerValue(() => queueSource ? player.playingIndexFor(queueSource) : player.index);
   const selected = source ?? player.queueSource;
-  const label = selected === "local" ? "本地" : selected === "qqmusic" ? "在线 · QQ音乐" : selected === "kugou" ? "在线 · 酷狗" : "在线 · 网易云";
+  const label = useCombined ? "综合" : selected === "local" ? musicSourceLabels.local : "在线 · " + musicSourceLabels[selected];
   const p = { queue, index };
   return <>
       {open && (
         <div className={"mp-list" + (embedded ? " mp-list-embedded" : "")}>
+          <div className="mp-playlist-tabs mp-queue-tabs" role="tablist" aria-label="播放队列视图">
+            <button type="button" role="tab" aria-selected={useCombined} onClick={() => setSelectedView("combined")}>综合队列</button>
+            <button type="button" role="tab" aria-selected={!useCombined} onClick={() => setSelectedView("source")}>当前音源</button>
+          </div>
           <div className="mp-list-head"><span>{label} · 播放队列（{p.queue.length}）</span>
-            <button onClick={() => player.clearQueue(selected)} aria-label={`清空${label}队列`}>清空</button>
+            <div className="music-queue-actions"><button disabled={!p.queue.length} onClick={() => { setNotice(""); setSaving([...p.queue]); }}>保存为综合歌单</button>
+            <button onClick={() => player.clearQueue(queueSource)} aria-label={"清空" + label + "队列"}>清空</button></div>
             {!embedded && <button onClick={() => onClose()}><Icon name="close" size={14} /></button>}</div>
+          {notice && <p className="mp-lyric-empty" role="status">{notice}</p>}
           <div className="mp-list-body">
-            {p.queue.map((s, i) => (
-              <div key={i} className={"mp-list-item" + (i === p.index ? " on" : "")} onContextMenu={event=>requestAddToPlaylist(event,s)} onDoubleClick={() => player.playAt(i, false, selected)}>
-                <span className="mp-list-name" onClick={() => player.playAt(i, false, selected)}><TrackArtwork song={s} /><span>{s.name}</span></span>
-                <span className="mp-list-artist">{s.artist}</span>
-                <button aria-label={`从${label}队列移除${s.name}`} onClick={() => { player.removeFromQueue(i, selected); }}><Icon name="close" size={12} /></button>
-              </div>
-            ))}
+            {p.queue.map((song, i) => {
+              const play = () => player.playAt(i, false, queueSource);
+              return <div key={i} className={"mp-list-item" + (useCombined ? " mp-collection-row mp-collection-track" : "") + (i === p.index ? " on" : "")}
+                onContextMenu={event => requestAddToPlaylist(event, song)} onDoubleClick={play}>
+                {useCombined ? <button type="button" className="mp-collection-play" onClick={play}>
+                  <TrackArtwork song={song} /><span><strong title={song.name}>{song.name}</strong><small title={song.artist}>{song.artist}</small></span>
+                </button> : <span className="mp-list-name" onClick={play}><TrackArtwork song={song} /><span>{song.name}</span></span>}
+                {useCombined ? <MusicSourceTag source={song.source} /> : <span className="mp-list-artist">{song.artist}</span>}
+                <button aria-label={"从" + label + "队列移除" + song.name} onClick={() => player.removeFromQueue(i, queueSource)}><Icon name="close" size={12} /></button>
+              </div>;
+            })}
             {!p.queue.length && <div className="mp-lyric-empty">队列是空的，去搜索或加本地音乐吧</div>}
           </div>
         </div>
       )}
+    {saving && <SaveSongsDialog songs={saving} onlyCombined onClose={() => setSaving(null)} onSaved={result => {
+      setNotice("已保存 " + result.added + " 首" + (result.duplicates ? "，跳过重复 " + result.duplicates + " 首" : "") + (result.skipped ? "，跳过失效 " + result.skipped + " 首" : ""));
+    }} />}
   </>;
 });

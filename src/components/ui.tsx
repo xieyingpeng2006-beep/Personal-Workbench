@@ -1,3 +1,4 @@
+import { useLocale } from "../lib/locale";
 import { Icon } from "../lib/icons";
 import { budgetUsage } from "../lib/finance";
 import { Priority, TodoItem, money } from "../lib/types";
@@ -36,16 +37,17 @@ export function byPriority(a: TodoItem, b: TodoItem) {
 
 /* ---------- 财务摘要 ---------- */
 export function FinanceSummary({ income, expense, budget }: { income: number; expense: number; budget: number }) {
+  const { t: ui } = useLocale();
   const usage = budgetUsage(expense, budget);
   return (
     <>
       <div className="stat-grid" style={{ marginBottom: 14 }}>
-        <div className="stat"><div className="stat-label">本月收入</div><div className="stat-value income">{money(income)}</div></div>
-        <div className="stat"><div className="stat-label">本月支出</div><div className="stat-value expense">{money(expense)}</div></div>
-        <div className="stat"><div className="stat-label">本月结余</div><div className="stat-value">{money(income - expense)}</div></div>
+        <div className="stat"><div className="stat-label">{ui("本月收入", "Monthly income")}</div><div className="stat-value income">{money(income)}</div></div>
+        <div className="stat"><div className="stat-label">{ui("本月支出", "Monthly expenses")}</div><div className="stat-value expense">{money(expense)}</div></div>
+        <div className="stat"><div className="stat-label">{ui("本月结余", "Monthly balance")}</div><div className="stat-value">{money(income - expense)}</div></div>
       </div>
       <div style={{ fontSize: 13, color: "var(--text-2)", marginBottom: 6 }}>
-        预算 {money(budget)} · 已用 {usage.percent}%{usage.label && <Tag cls="tag-overdue">{usage.label}</Tag>}
+        {ui("预算", "Budget")} {money(budget)} {ui("· 已用", "· Used")} {usage.percent}%{usage.label && <Tag cls="tag-overdue">{usage.label}</Tag>}
       </div>
       <div className="budget-bar"><i className={usage.label === "已超支" ? "over" : ""} style={{ width: usage.width + "%" }} /></div>
     </>
@@ -55,6 +57,7 @@ export function FinanceSummary({ income, expense, budget }: { income: number; ex
 /* ---------- 环形图 ---------- */
 const DONUT_COLORS = ["#4F46E5", "#7C7FF7", "#10B981", "#F59E0B", "#EF4444", "#EC4899", "#06B6D4", "#8B5CF6", "#84CC16", "#F97316", "#64748B", "#14B8A6"];
 export function Donut({ cats, catMap, total }: { cats: string[]; catMap: Record<string, number>; total: number }) {
+  const { t: ui } = useLocale();
   const R = 42, C = Math.PI * 2, cx = 60, cy = 60;
   let angle = -Math.PI / 2;
   const segs: React.ReactNode[] = [];
@@ -72,7 +75,7 @@ export function Donut({ cats, catMap, total }: { cats: string[]; catMap: Record<
       <svg width="120" height="120" viewBox="0 0 120 120" style={{ flex: "none" }}>
         <circle cx="60" cy="60" r="42" fill="none" stroke="#ECECF0" strokeWidth="16" />
         {segs}
-        <text x="60" y="57" textAnchor="middle" fontSize="11" fill="#6E6E73">支出</text>
+        <text x="60" y="57" textAnchor="middle" fontSize="11" fill="#6E6E73">{ui("支出", "Expense")}</text>
         <text x="60" y="72" textAnchor="middle" fontSize="12" fontWeight="700" fill="#1C1C1E">{money(total)}</text>
       </svg>
       <div className="legend">

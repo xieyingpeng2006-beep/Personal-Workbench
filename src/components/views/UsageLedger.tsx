@@ -1,3 +1,4 @@
+import { useLocale } from "../../lib/locale";
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getUsageCenterReport } from "../../lib/db";
@@ -16,14 +17,15 @@ type Report = Awaited<ReturnType<typeof getUsageCenterReport>>;
 const rangeChoices = [7, 30, 90];
 
 function DailyTrend({ days }: { days: UsageDay[] }) {
+  const { t: ui } = useLocale();
   const [selected, setSelected] = useState(days.length - 1);
   const current = days[Math.min(selected, days.length - 1)];
   const max = Math.max(1, ...days.map(totalTokens));
   const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
   return <section className="uc-panel">
     <div className="uc-row">
-      <h2>每日 Token</h2>
-      <div className="uc-legend"><span>输入</span><span>输出</span></div>
+      <h2>{ui("每日 Token", "Daily tokens")}</h2>
+      <div className="uc-legend"><span>{ui("输入", "Input")}</span><span>{ui("输出", "Output")}</span></div>
     </div>
     <div className="uc-trend">
       <div className="uc-axis" aria-hidden="true"><span>{compact.format(max)}</span><span>{compact.format(max / 2)}</span><span>0</span></div>
@@ -37,14 +39,15 @@ function DailyTrend({ days }: { days: UsageDay[] }) {
       <div className="uc-trend-dates"><span>{days[0].day}</span><span>{days[days.length - 1].day}</span></div>
     </div>
     <label className="uc-chart-detail">
-      <input type="range" aria-label="查看某天用量" min={0} max={days.length - 1} value={Math.min(selected, days.length - 1)}
+      <input type="range" aria-label={ui("查看某天用量", "View usage for a day")} min={0} max={days.length - 1} value={Math.min(selected, days.length - 1)}
         disabled={days.length < 2} onChange={e => setSelected(Number(e.target.value))} />
-      <span>{current.day} · 输入 {usageNumber(current.token_in)} · 输出 {usageNumber(current.token_out)} · {usageNumber(current.calls)} 次</span>
+      <span>{current.day} {ui("· 输入", "· Input")} {usageNumber(current.token_in)} {ui("· 输出", "· Output")} {usageNumber(current.token_out)} · {usageNumber(current.calls)} {ui("次", "calls")}</span>
     </label>
   </section>;
 }
 
 export function UsageLedger({ active, initialProvider = "" }: { active: boolean; initialProvider?: string }) {
+  const { t: ui } = useLocale();
   const [modelLabel, setModelLabel] = useState(loadUsageModelLabels);
   useEffect(() => {
     const reload = () => setModelLabel(loadUsageModelLabels);
@@ -117,45 +120,45 @@ export function UsageLedger({ active, initialProvider = "" }: { active: boolean;
   };
   const models = catalog.filter(model => !filter.provider || usageIdentity(model).provider === filter.provider);
   return <>
-    <section className="uc-panel uc-filter" aria-label="用量筛选">
+    <section className="uc-panel uc-filter" aria-label={ui("用量筛选", "Usage filters")}>
       <div className="uc-row">
-        <div className="uc-pills" role="group" aria-label="日期范围">
+        <div className="uc-pills" role="group" aria-label={ui("日期范围", "Date range")}>
           {rangeChoices.map(days => <button className="uc-pill" key={days} aria-pressed={period === days}
-            onClick={() => { setPeriod(days); setQuery({ ...usageRange(days), model: "" }); }}>近 {days} 天</button>)}
-          <button className="uc-pill" aria-pressed={period === 0} onClick={() => setPeriod(0)}>自定义</button>
+            onClick={() => { setPeriod(days); setQuery({ ...usageRange(days), model: "" }); }}>{ui("近", "Last")} {days} {ui("天", "days")}</button>)}
+          <button className="uc-pill" aria-pressed={period === 0} onClick={() => setPeriod(0)}>{ui("自定义", "Custom")}</button>
         </div>
         <div className="uc-actions">
           <button className="btn btn-soft btn-sm" disabled={pending || !!rangeError} onClick={() => {
             setFailure(undefined);
             setVersion(v => v + 1);
-          }}><Icon name="refresh" size={16} />刷新用量</button>
-          <button className="btn btn-soft btn-sm" onClick={exportReport} disabled={changingFilter || !!rangeError || !report?.models.length}>导出模型汇总 CSV</button>
+          }}><Icon name="refresh" size={16} />{ui("刷新用量", "Refresh usage")}</button>
+          <button className="btn btn-soft btn-sm" onClick={exportReport} disabled={changingFilter || !!rangeError || !report?.models.length}>{ui("导出模型汇总 CSV", "Export model summary CSV")}</button>
         </div>
       </div>
       <div className="uc-fields">
         {period === 0 && <>
-          <label>起始日期<input type="date" value={filter.from} onChange={e => setQuery({ from: e.target.value, model: "" })} /></label>
-          <label>结束日期<input type="date" value={filter.to} onChange={e => setQuery({ to: e.target.value, model: "" })} /></label>
+          <label>{ui("起始日期", "Start date")}<input type="date" value={filter.from} onChange={e => setQuery({ from: e.target.value, model: "" })} /></label>
+          <label>{ui("结束日期", "End date")}<input type="date" value={filter.to} onChange={e => setQuery({ to: e.target.value, model: "" })} /></label>
         </>}
-        <label>服务商<select aria-label="服务商" value={filter.provider} onChange={e => setQuery({ provider: e.target.value, model: "" })}>
-          <option value="">全部服务商</option>
+        <label>{ui("服务商", "Provider")}<select aria-label={ui("服务商", "Provider")} value={filter.provider} onChange={e => setQuery({ provider: e.target.value, model: "" })}>
+          <option value="">{ui("全部服务商", "All providers")}</option>
           {AGENT_PROVIDERS.map(({ id }) => <option key={id} value={id}>{providerLabel(id)}</option>)}
         </select></label>
-        <label>模型<select aria-label="模型" value={filter.model} onChange={e => setQuery({ model: e.target.value })}>
-          <option value="">全部模型</option>
+        <label>{ui("模型", "Model")}<select aria-label={ui("模型", "Model")} value={filter.model} onChange={e => setQuery({ model: e.target.value })}>
+          <option value="">{ui("全部模型", "All models")}</option>
           {models.map(model => <option key={model} value={model}>{providerLabel(usageIdentity(model).provider)} · {modelLabel(model)}</option>)}
         </select></label>
-        {period !== 0 && <span className="uc-muted uc-date-summary">{filter.from} 至 {filter.to}</span>}
+        {period !== 0 && <span className="uc-muted uc-date-summary">{filter.from} {ui("至", "to")} {filter.to}</span>}
       </div>
       <div className="uc-form-status uc-muted" role="status">
-        {error && report ? "保留上次结果" : changingFilter ? (rangeError ? "保留上次结果" : "正在更新筛选结果…") :
-          pending && report ? "正在刷新用量…" : "官网版和未返回用量的调用不计入。"}
+        {error && report ? ui("保留上次结果", "Showing previous results") : changingFilter ? (rangeError ? ui("保留上次结果", "Showing previous results") : ui("正在更新筛选结果…", "Updating filter results…")) :
+          pending && report ? ui("正在刷新用量…", "Refreshing usage…") : ui("官网版和未返回用量的调用不计入。", "Website usage and calls without reported usage are excluded.")}
       </div>
     </section>
     {(rangeError || error) && <div className="uc-message" role="alert">{rangeError || error}
-      {!rangeError && <button className="btn btn-soft btn-sm" onClick={() => { setFailure(undefined); setVersion(v => v + 1); }}>重试</button>}
+      {!rangeError && <button className="btn btn-soft btn-sm" onClick={() => { setFailure(undefined); setVersion(v => v + 1); }}>{ui("重试", "Retry")}</button>}
     </div>}
-    {!report && !rangeError && !error && <div className="uc-panel uc-loading" role="status">正在读取用量…</div>}
+    {!report && !rangeError && !error && <div className="uc-panel uc-loading" role="status">{ui("正在读取用量…", "Loading usage…")}</div>}
     {report && <>
       <div className="uc-metrics">
         {[
@@ -166,21 +169,21 @@ export function UsageLedger({ active, initialProvider = "" }: { active: boolean;
       <div className="uc-ledger-overview">
         <DailyTrend key={report.days[0].day + report.days[report.days.length - 1].day} days={report.days} />
         <section className="uc-panel">
-          <h2>模型用量</h2>
-          {report.models.length ? <div className="uc-table-scroll" tabIndex={0} aria-label="模型用量表">
-            <table className="uc-table"><thead><tr><th>服务商 / 模型</th><th>调用次数</th><th>输入</th><th>输出</th><th>总 Token</th></tr></thead>
+          <h2>{ui("模型用量", "Model usage")}</h2>
+          {report.models.length ? <div className="uc-table-scroll" tabIndex={0} aria-label={ui("模型用量表", "Model usage table")}>
+            <table className="uc-table"><thead><tr><th>{ui("服务商 / 模型", "Provider / model")}</th><th>{ui("调用次数", "Calls")}</th><th>{ui("输入", "Input")}</th><th>{ui("输出", "Output")}</th><th>{ui("总 Token", "Total tokens")}</th></tr></thead>
               <tbody>{report.models.map(row => <tr key={row.model}><td title={usageIdentity(row.model).name}><small>{providerLabel(row.provider)}</small>{modelLabel(row.model)}</td>
                 <td>{usageNumber(row.calls)}</td><td>{usageNumber(row.token_in)}</td><td>{usageNumber(row.token_out)}</td><td>{usageNumber(totalTokens(row))}</td></tr>)}</tbody></table>
-          </div> : <p className="uc-empty">此范围内还没有 Token 记录。</p>}
+          </div> : <p className="uc-empty">{ui("此范围内还没有 Token 记录。", "No token records in this range.")}</p>}
         </section>
       </div>
       {report.entries.length > 0 && <section className="uc-panel uc-entry-preview">
         <div className="uc-row uc-entry-preview-head">
-          <div><h2>最近调用</h2><p className="uc-muted">显示 {usageNumber(report.entries.length)} 条 · 共 {usageNumber(report.totals.calls)} 条</p></div>
+          <div><h2>{ui("最近调用", "Recent calls")}</h2><p className="uc-muted">{ui("显示", "Showing")} {usageNumber(report.entries.length)} 条 · 共 {usageNumber(report.totals.calls)} 条</p></div>
           {report.totals.calls > report.entries.length && <button className="btn btn-soft btn-sm" disabled={changingFilter || !!rangeError}
-            onClick={() => setDetailsOpen(true)}>查看全部调用</button>}
+            onClick={() => setDetailsOpen(true)}>{ui("查看全部调用", "View all calls")}</button>}
         </div>
-        <div className="uc-table-scroll" tabIndex={0} aria-label="最近调用表"><UsageEntryTable entries={report.entries} modelLabel={modelLabel} /></div>
+        <div className="uc-table-scroll" tabIndex={0} aria-label={ui("最近调用表", "Recent calls table")}><UsageEntryTable entries={report.entries} modelLabel={modelLabel} /></div>
       </section>}
       {detailsOpen && !changingFilter && <UsageEntriesDialog filter={filter} total={report.totals.calls}
         revision={version} modelLabel={modelLabel} onClose={() => setDetailsOpen(false)} />}

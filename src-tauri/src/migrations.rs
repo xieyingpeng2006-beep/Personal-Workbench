@@ -339,6 +339,10 @@ CREATE INDEX idx_memory_scope_time ON memory(scope, created_at DESC);
 CREATE INDEX idx_memory_session_time ON memory(scope, source_session_id, created_at DESC) WHERE source_session_id IS NOT NULL;
 "#;
 
+const MIGRATION_V22: &str = r#"
+ALTER TABLE playlists ADD COLUMN combined INTEGER NOT NULL DEFAULT 0 CHECK(combined IN (0,1));
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -459,6 +463,12 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 21,
             description: "isolate_agent_chat_work_memory",
             sql: MIGRATION_V21,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 22,
+            description: "distinguish_user_combined_playlists",
+            sql: MIGRATION_V22,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]

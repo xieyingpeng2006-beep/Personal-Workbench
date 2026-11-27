@@ -381,6 +381,15 @@ pub async fn remove_track(pool: &SqlitePool, id: &str) -> Result<(), String> {
         .map_err(storage)?;
     transaction.commit().await.map_err(storage)
 }
+pub async fn remove_tracks(pool: &SqlitePool, ids: &[String]) -> Result<(), String> {
+    let encoded = serde_json::to_string(ids).map_err(storage)?;
+    sqlx::query("DELETE FROM music_local_track WHERE id IN (SELECT value FROM json_each(?))")
+        .bind(encoded)
+        .execute(pool)
+        .await
+        .map_err(storage)?;
+    Ok(())
+}
 pub async fn remove_root(pool: &SqlitePool, id: &str) -> Result<(), String> {
     let mut transaction = pool.begin().await.map_err(storage)?;
     sqlx::query("DELETE FROM music_library_root WHERE id=?")

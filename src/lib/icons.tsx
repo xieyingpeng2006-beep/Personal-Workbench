@@ -90,6 +90,7 @@ const icons: Record<string, LucideIcon> = {
   plus: Plus,
   refresh: RotateCw,
   restore: Copy,
+  copy: Copy,
   review: FileText,
   rhythm: AudioLines,
   search: Search,

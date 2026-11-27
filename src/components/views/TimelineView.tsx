@@ -1,3 +1,4 @@
+import { useLocale } from "../../lib/locale";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "../../lib/icons";
 import { VIEW_TITLES, type OpenModal } from "../../lib/constants";
@@ -109,6 +110,7 @@ export const TimelineView = memo(function TimelineView({ today, selected, events
   today: string; selected: string; events: ScheduleEvent[];
   onSelectDate: (date: string) => void; openModal: OpenModal; onCreate: (draft: ScheduleDraft) => void;
 }) {
+  const { t: ui } = useLocale();
   const [mode, setMode] = useState<"day" | "week">("day");
   const [now, setNow] = useState(() => new Date());
   const headViewport = useRef<HTMLDivElement>(null);
@@ -188,32 +190,32 @@ export const TimelineView = memo(function TimelineView({ today, selected, events
     <header className="timeline-toolbar">
       <div className="timeline-period">
         <div className="timeline-title"><span>{selected.slice(0, 4)} 年</span><h2>{periodTitle}</h2></div>
-        <div className="timeline-nav" role="group" aria-label="切换日期">
-          <button className="icon-btn" type="button" aria-label={mode === "week" ? "上一周" : "前一天"} onClick={() => shift(-1)}><Icon name="arrow-l" size={17} /></button>
-          <button className="btn btn-ghost btn-sm" type="button" onClick={todayJump}>今天</button>
-          <button className="icon-btn" type="button" aria-label={mode === "week" ? "下一周" : "后一天"} onClick={() => shift(1)}><Icon name="arrow-r" size={17} /></button>
+        <div className="timeline-nav" role="group" aria-label={ui("切换日期", "Change date")}>
+          <button className="icon-btn" type="button" aria-label={mode === "week" ? ui("上一周", "Previous week") : ui("前一天", "Previous day")} onClick={() => shift(-1)}><Icon name="arrow-l" size={17} /></button>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={todayJump}>{ui("今天", "Today")}</button>
+          <button className="icon-btn" type="button" aria-label={mode === "week" ? ui("下一周", "Next week") : ui("后一天", "Next day")} onClick={() => shift(1)}><Icon name="arrow-r" size={17} /></button>
         </div>
       </div>
       <div className="timeline-actions">
-        <input className="input timeline-date-input" type="date" aria-label="跳转日期" value={selected}
+        <input className="input timeline-date-input" type="date" aria-label={ui("跳转日期", "Go to date")} value={selected}
           onChange={e => { if (e.target.value) onSelectDate(e.target.value); }} />
-        <div className="seg" role="group" aria-label="时间安排视图">
-          <button type="button" className={mode === "day" ? "on" : ""} aria-pressed={mode === "day"} onClick={() => setMode("day")}>日</button>
-          <button type="button" className={mode === "week" ? "on" : ""} aria-pressed={mode === "week"} onClick={() => setMode("week")}>周</button>
+        <div className="seg" role="group" aria-label={ui("时间安排视图", "Schedule view")}>
+          <button type="button" className={mode === "day" ? "on" : ""} aria-pressed={mode === "day"} onClick={() => setMode("day")}>{ui("日", "Day")}</button>
+          <button type="button" className={mode === "week" ? "on" : ""} aria-pressed={mode === "week"} onClick={() => setMode("week")}>{ui("周", "Week")}</button>
         </div>
         <button className="btn btn-primary btn-sm" type="button" onClick={() => onCreate({ date: selected })}>
-          <Icon name="plus" size={16} />新建日程
+          <Icon name="plus" size={16} />{ui("新建日程", "New event")}
         </button>
       </div>
     </header>
-    {mode === "day" && <nav className="timeline-week-strip" aria-label="本周日期">
+    {mode === "day" && <nav className="timeline-week-strip" aria-label={ui("本周日期", "Dates this week")}>
       {week.map(date => <DayButton key={date} date={date} selected={selected} today={today} onSelectDate={onSelectDate} />)}
     </nav>}
     <div className="timeline-head-viewport" ref={headViewport}
       onScroll={e => setHorizontalScroll(viewport.current, e.currentTarget.scrollLeft)}>
         <div className="timeline-grid timeline-header">
           {mode === "week" && <>
-            <div className="timeline-gutter timeline-row-name">日期</div>
+            <div className="timeline-gutter timeline-row-name">{ui("日期", "Date")}</div>
             {days.map(day => <div className="timeline-week-head" key={day.date}>
               <DayButton date={day.date} selected={selected} today={today} onSelectDate={onSelectDate} />
             </div>)}
@@ -223,7 +225,7 @@ export const TimelineView = memo(function TimelineView({ today, selected, events
         </div>
     </div>
     </div>
-    <div className="timeline-scroll" ref={viewport} role="region" aria-label="24 小时时间轴" tabIndex={0}
+    <div className="timeline-scroll" ref={viewport} role="region" aria-label={ui("24 小时时间轴", "24-hour timeline")} tabIndex={0}
       onScroll={e => setHorizontalScroll(headViewport.current, e.currentTarget.scrollLeft)}>
       <div className="timeline-grid" data-mode={mode}>
         <div className="timeline-body">

@@ -47,7 +47,7 @@ try {
       await capture(name, page.getByRole('heading', { name, level: 1, exact: true }));
     }
     const head = page.locator('.agent-panel-head');
-    await button(head, '自定义版 · API').click();
+    await button(head, '工作台对话').click();
     await capture('Chat', head.getByRole('group', { name: 'Chat 通道' }));
     await button(head, 'Work').click();
     await capture('Work', head.getByRole('group', { name: 'Work 通道' }));

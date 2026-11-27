@@ -73,7 +73,11 @@ fn v17_upgrade_drops_plugin_registry_and_filters_legacy_rows_without_parsing_the
         .unwrap();
         assert_eq!(tables, 0);
         assert!(items(&pool, "p").await.unwrap().is_empty());
+        for m in crate::migrations::migrations().into_iter().filter(|m| m.version > 17) {
+            sqlx::raw_sql(m.sql).execute(&pool).await.unwrap();
+        }
         let summaries = list(&pool).await.unwrap();
+        assert!(!summaries[0].combined);
         assert_eq!(summaries[0].track_count, 0);
         assert!(summaries[0].artwork.is_none());
         let legacy: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM playlist_tracks")
@@ -81,7 +85,7 @@ fn v17_upgrade_drops_plugin_registry_and_filters_legacy_rows_without_parsing_the
             .await
             .unwrap();
         assert_eq!(legacy, 1);
-        let added = commit(&pool, Some("p".into()), None, vec![entry("123")], 0)
+        let added = commit(&pool, Some("p".into()), None, vec![entry("123")], 0, false)
             .await
             .unwrap();
         assert_eq!(added.added, 1);
@@ -102,7 +106,7 @@ fn qqmusic_snapshots_roundtrip_with_artwork() {
         let mut value = entry("qqmid123");
         value.song.source = "qqmusic".into();
         value.song.pic = "https://y.gtimg.cn/music/cover.jpg".into();
-        let saved = commit(&pool, None, Some("QQ歌单".into()), vec![value], 0)
+        let saved = commit(&pool, None, Some("QQ歌单".into()), vec![value], 0, false)
             .await
             .unwrap();
         let rows = items(&pool, &saved.id).await.unwrap();
@@ -135,7 +139,7 @@ fn public_artwork_survives_playlist_reopen_and_summary_uses_first_track() {
         let pool = pool().await;
         let mut track = entry("cover");
         track.song.pic = "http://p1.music.126.net/album.jpg".into();
-        let result = commit(&pool, None, Some("封面歌单".into()), vec![track], 0)
+        let result = commit(&pool, None, Some("封面歌单".into()), vec![track], 0, false)
             .await
             .unwrap();
         let rows = items(&pool, &result.id).await.unwrap();
@@ -157,8 +161,8 @@ fn public_artwork_survives_playlist_reopen_and_summary_uses_first_track() {
 fn crud_deduplicates_and_keeps_order_without_persisting_urls() {
     tauri::async_runtime::block_on(async {
         let pool = pool().await;
-        let id = save(&pool, None, " 测试歌单 ".into()).await.unwrap();
-        save(&pool, Some(id.clone()), "重命名".into())
+        let id = save(&pool, None, " 测试歌单 ".into(), false).await.unwrap();
+        save(&pool, Some(id.clone()), "重命名".into(), false)
             .await
             .unwrap();
         let result = commit(
@@ -167,6 +171,7 @@ fn crud_deduplicates_and_keeps_order_without_persisting_urls() {
             None,
             vec![entry("2"), entry("1"), entry("2")],
             0,
+            false,
         )
         .await
         .unwrap();
@@ -196,8 +201,8 @@ fn crud_deduplicates_and_keeps_order_without_persisting_urls() {
 fn failed_add_and_new_import_roll_back_whole_batch() {
     tauri::async_runtime::block_on(async {
         let pool = pool().await;
-        let id = save(&pool, None, "旧歌单".into()).await.unwrap();
-        commit(&pool, Some(id.clone()), None, vec![entry("1")], 0)
+        let id = save(&pool, None, "旧歌单".into(), false).await.unwrap();
+        commit(&pool, Some(id.clone()), None, vec![entry("1")], 0, false)
             .await
             .unwrap();
         sqlx::raw_sql("CREATE TRIGGER fail_item BEFORE INSERT ON playlist_tracks WHEN NEW.source_id='3' BEGIN SELECT RAISE(ABORT,'test failure'); END;").execute(&pool).await.unwrap();
@@ -206,7 +211,8 @@ fn failed_add_and_new_import_roll_back_whole_batch() {
             Some(id.clone()),
             None,
             vec![entry("2"), entry("3")],
-            0
+            0,
+            false,
         )
         .await
         .is_err());
@@ -216,7 +222,8 @@ fn failed_add_and_new_import_roll_back_whole_batch() {
             None,
             Some("新歌单".into()),
             vec![entry("2"), entry("3")],
-            0
+            0,
+            false,
         )
         .await
         .is_err());
@@ -236,7 +243,7 @@ fn removed_or_missing_local_tracks_are_visible_as_invalid_and_skipped_on_import(
             .unwrap()
             .to_string();
         sqlx::query("INSERT INTO music_local_track(id,canonical_path,path_key,title,file_size,mtime,added_at,last_seen_at) VALUES('t',?,?,'曲库标题',1,1,1,1)").bind(&path).bind(&path).execute(&pool).await.unwrap();
-        let id = save(&pool, None, "歌单".into()).await.unwrap();
+        let id = save(&pool, None, "歌单".into(), false).await.unwrap();
         let e = Entry {
             song: Song {
                 source: "local".into(),
@@ -245,7 +252,7 @@ fn removed_or_missing_local_tracks_are_visible_as_invalid_and_skipped_on_import(
             },
             path: Some(path.clone()),
         };
-        commit(&pool, Some(id.clone()), None, vec![e.clone()], 0)
+        commit(&pool, Some(id.clone()), None, vec![e.clone()], 0, false)
             .await
             .unwrap();
         assert_eq!(items(&pool, &id).await.unwrap()[0].song.name, "曲库标题");
@@ -253,7 +260,7 @@ fn removed_or_missing_local_tracks_are_visible_as_invalid_and_skipped_on_import(
         let rows = items(&pool, &id).await.unwrap();
         assert!(!rows[0].valid);
         assert!(rows[0].reason.as_ref().unwrap().contains("失效"));
-        let result = commit(&pool, None, Some("导入".into()), vec![e, entry("1")], 2)
+        let result = commit(&pool, None, Some("导入".into()), vec![e, entry("1")], 2, false)
             .await
             .unwrap();
         assert_eq!((result.added, result.skipped), (1, 3));
@@ -269,9 +276,9 @@ fn invalid_names_and_empty_import_never_commit() {
     tauri::async_runtime::block_on(async {
         let pool = pool().await;
         for bad in ["", " ", "bad\nname"] {
-            assert!(save(&pool, None, bad.into()).await.is_err());
+            assert!(save(&pool, None, bad.into(), false).await.is_err());
         }
-        assert!(commit(&pool, None, Some("empty".into()), vec![], 4)
+        assert!(commit(&pool, None, Some("empty".into()), vec![], 4, false)
             .await
             .is_err());
         assert!(list(&pool).await.unwrap().is_empty());
@@ -399,4 +406,29 @@ fn parser_rejects_oversize_nul_and_excess_tracks_without_partial_success() {
     ] {
         assert!(m3u::parse(&text, base, &known).is_err());
     }
+}
+
+#[test]
+fn combined_playlist_persists_track_sources_artwork_and_batch_order() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        let local = save(&pool, None, "自建本地歌单".into(), false).await.unwrap();
+        let mut tracks = vec![entry("same"), entry("same"), entry("other"), entry("last")];
+        tracks[1].song.source = "qqmusic".into();
+        tracks[1].song.pic = "https://y.gtimg.cn/music/cover.jpg".into();
+        tracks[2].song.source = "kugou".into();
+        let saved = commit(&pool, None, Some("自建综合歌单".into()), tracks, 0, true).await.unwrap();
+        save(&pool, Some(saved.id.clone()), "已改名".into(), false).await.unwrap();
+        let summaries = list(&pool).await.unwrap();
+        assert!(!summaries.iter().find(|row| row.id == local).unwrap().combined);
+        assert!(summaries.iter().find(|row| row.id == saved.id).unwrap().combined);
+        let rows = items(&pool, &saved.id).await.unwrap();
+        move_items(&pool, &saved.id, &[rows[1].id.clone(), rows[2].id.clone()], true).await.unwrap();
+        let reordered = items(&pool, &saved.id).await.unwrap();
+        assert_eq!(reordered.iter().map(|row| row.song.source.as_str()).collect::<Vec<_>>(),
+            ["qqmusic", "kugou", "netease", "netease"]);
+        assert_eq!(reordered[0].song.pic, "https://y.gtimg.cn/music/cover.jpg");
+        assert_eq!(reordered[0].song.id, reordered[2].song.id);
+        pool.close().await;
+    });
 }

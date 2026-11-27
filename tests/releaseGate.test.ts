@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -13,7 +13,11 @@ it.each(["release", "tauri"])("the actual %s entry rejects frontend failure even
   const fixture = mkdtempSync(join(tmpdir(), "wb-release-gate-"));
   try {
     mkdirSync(join(fixture, "dist"));
+    mkdirSync(join(fixture, "scripts"));
     mkdirSync(join(fixture, "src-tauri/src"), { recursive: true });
+    symlinkSync(join(project, "node_modules"), join(fixture, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+    copyFileSync(join(project, "scripts/tauri.mjs"), join(fixture, "scripts/tauri.mjs"));
+    copyFileSync(join(project, "src-tauri/tauri.macos.conf.json"), join(fixture, "src-tauri/tauri.macos.conf.json"));
     writeFileSync(join(fixture, "dist/index.html"), "STALE DIST MUST NOT BE PACKAGED");
     writeFileSync(join(fixture, "package.json"), JSON.stringify({ name: "release-gate-test", version: "0.1.0", scripts: {
       release: pkg.scripts.release, tauri: pkg.scripts.tauri, build: "node fail-build.cjs",

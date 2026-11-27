@@ -132,7 +132,7 @@ fn existing_duplicates_merge_playlist_snapshots_and_lyric_binding_atomically() {
             .find(|t| t.canonical_path.ends_with(".flac"))
             .unwrap()
             .id;
-        sqlx::query("INSERT INTO playlists VALUES ('p','歌单',1,1)")
+        sqlx::query("INSERT INTO playlists(id,name,created_at,updated_at) VALUES ('p','歌单',1,1)")
             .execute(&pool)
             .await
             .unwrap();

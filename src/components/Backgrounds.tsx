@@ -1,13 +1,15 @@
+import { useLocale } from "../lib/locale";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { ConfirmAction } from "./ConfirmAction";
 
 const targetLabels = { app: "主界面", player: "播放器", player_fullscreen: "全屏播放器" } as const;
+const englishTargets = { app: "Workspace", player: "Player", player_fullscreen: "Fullscreen player" } as const;
 type Target = keyof typeof targetLabels;
 const targets: Target[] = ["app", "player", "player_fullscreen"];
 const presets = [
-  { id: "curves", name: "双色弧形" },
-  { id: "original", name: "原色" },
+  { id: "curves", name: "双色弧形", english: "Two-tone curves" },
+  { id: "original", name: "原色", english: "Original colors" },
 ] as const;
 type Preset = typeof presets[number]["id"];
 type DefaultBackgrounds = Record<Target, Preset>;
@@ -220,67 +222,68 @@ function BackgroundVideo({url,motion,muted,onError,onMutedFallback}:{url:string;
   return <video ref={video} src={url} muted={muted} loop playsInline preload="metadata" onError={onError} onLoadedMetadata={event=>{const el=event.currentTarget;if(!validBackgroundSize("video",el.videoWidth,el.videoHeight))onError();}}/>;
 }
 export function BackgroundSettings({ children }: { children?: ReactNode }) {
+  const { t: ui } = useLocale();
   const {choices,busy,ready,error,choose,reset,sound,setSound,playbackErrors,defaultBackgrounds,setDefaultBackground,history,revisit,forget}=useBackgrounds();
   const [presetTarget, setPresetTarget] = useState<Target>("app");
-  return <div className="card"><div className="card-h"><h2>个性化</h2></div><div className="settings-list">
-    <section className="background-presets setting-row" aria-label="默认背景">
+  return <div className="card"><div className="card-h"><h2>{ui("个性化", "Personalization")}</h2></div><div className="settings-list">
+    <section className="background-presets setting-row" aria-label={ui("默认背景", "Default background")}>
       <div className="background-presets-heading">
-        <div className="t">默认背景</div>
-        <div className="d">{choices[presetTarget]?.url ? "当前使用自定义背景，恢复默认后将应用所选款式。" : "选择内置款式，随亮暗主题变化。"}</div>
+        <div className="t">{ui("默认背景", "Default background")}</div>
+        <div className="d">{choices[presetTarget]?.url ? ui("当前使用自定义背景，恢复默认后将应用所选款式。", "The selected style takes effect when you restore the default background.") : ui("选择内置款式，随亮暗主题变化。", "Choose a built-in style that adapts to your theme.")}</div>
       </div>
-      <div className="background-preset-targets" role="group" aria-label="默认背景应用位置">
+      <div className="background-preset-targets" role="group" aria-label={ui("默认背景应用位置", "Apply default background to")}>
         {targets.map(target => <button key={target} type="button" aria-pressed={presetTarget === target}
-          onClick={() => setPresetTarget(target)}>{targetLabels[target]}</button>)}
+          onClick={() => setPresetTarget(target)}>{ui(targetLabels[target], englishTargets[target])}</button>)}
       </div>
-      <div className="background-preset-strip" data-target={presetTarget} role="group" aria-label={targetLabels[presetTarget] + "默认款式"}>
-        {presets.map(({id,name}) => <button key={id} type="button" className="background-preset" data-preset={id}
+      <div className="background-preset-strip" data-target={presetTarget} role="group" aria-label={ui(targetLabels[presetTarget] + "默认款式", `${englishTargets[presetTarget]} styles`)}>
+        {presets.map(({id,name,english}) => <button key={id} type="button" className="background-preset" data-preset={id}
           aria-pressed={defaultBackgrounds[presetTarget] === id} onClick={() => setDefaultBackground(presetTarget,id)}>
           <span className="background-preset-preview" aria-hidden="true" />
-          <span>{name}</span>
+          <span>{ui(name, english)}</span>
         </button>)}
       </div>
     </section>
-    <p className="d background-help">主界面、普通播放器和全屏播放器分别设置。支持 JPG 动态照片、JPG/PNG（≤25 MiB）、GIF（≤16 MiB）和 MP4（≤256 MiB）。静态最多 1600 万像素，动态最多 1920×1080 等量像素。窗口隐藏、失焦或启用减少动态效果时暂停动态背景。</p>
+    <p className="d background-help">{ui("主界面、普通播放器和全屏播放器分别设置。支持 JPG 动态照片、JPG/PNG（≤25 MiB）、GIF（≤16 MiB）和 MP4（≤256 MiB）。静态最多 1600 万像素，动态最多 1920×1080 等量像素。窗口隐藏、失焦或启用减少动态效果时暂停动态背景。", "Set separate backgrounds for the workspace, player, and fullscreen player. Supports JPG motion photos, JPG/PNG up to 25 MiB, GIF up to 16 MiB, and MP4 up to 256 MiB. Still images are limited to 16 megapixels and motion backgrounds to the pixel count of 1920×1080. Motion pauses when the window is hidden or loses focus, or when reduced motion is enabled.")}</p>
     {targets.map(target=><div className="background-custom-settings" key={target}>
     <div className="setting-row">
-      <div><div className="t">{targetLabels[target]}背景</div><div className="d background-path" title={choices[target]?.entry.path}>{choices[target]?.entry.path??"使用默认背景"}</div>
-        {choices[target]?.error&&<div role="alert" className="mp-error">{choices[target]?.error}，已使用默认背景。</div>}
-        {choices[target]?.entry.motion_photo&&<div className="d">已识别动态照片</div>}
-        {choices[target]?.entry.kind==="video"&&<label className="background-sound-toggle"><input type="checkbox" role="switch" aria-label={`${targetLabels[target]}背景声音`} checked={sound[target]} onChange={event=>setSound(target,event.currentTarget.checked)}/> 背景声音{sound[target]?"已开启":"已关闭"}</label>}
+      <div><div className="t">{ui(`${targetLabels[target]}背景`, `${englishTargets[target]} background`)}</div><div className="d background-path" title={choices[target]?.entry.path}>{choices[target]?.entry.path ?? ui("使用默认背景", "Using default background")}</div>
+        {choices[target]?.error&&<div role="alert" className="mp-error">{choices[target]?.error}{ui("，已使用默认背景。", ". The default background is active.")}</div>}
+        {choices[target]?.entry.motion_photo&&<div className="d">{ui("已识别动态照片", "Motion photo detected")}</div>}
+        {choices[target]?.entry.kind==="video"&&<label className="background-sound-toggle"><input type="checkbox" role="switch" aria-label={`${targetLabels[target]}背景声音`} checked={sound[target]} onChange={event=>setSound(target,event.currentTarget.checked)}/> {ui("背景声音", "Background audio")}{sound[target]?ui("已开启", "On"):ui("已关闭", "Off")}</label>}
         {playbackErrors[target]&&<div role="status" className="mp-error">{playbackErrors[target]}</div>}</div>
       <div className="background-actions">
-        <button className="btn btn-soft btn-sm" disabled={busy||!ready} onClick={()=>void choose(target)}>选择{targetLabels[target]}背景</button>
+        <button className="btn btn-soft btn-sm" disabled={busy||!ready} onClick={()=>void choose(target)}>{ui(`选择${targetLabels[target]}背景`, `Choose ${englishTargets[target].toLowerCase()} background`)}</button>
         <ConfirmAction className="btn btn-ghost btn-sm" disabled={busy||!ready||!choices[target]}
-          title={`恢复默认${targetLabels[target]}背景？`}
-          description="将取消当前自定义背景，恢复为默认背景。"
-          confirmLabel="确认恢复" onConfirm={()=>void reset(target)}>恢复默认</ConfirmAction>
+          title={ui(`恢复默认${targetLabels[target]}背景？`, `Restore default ${englishTargets[target].toLowerCase()} background?`)}
+          description={ui("将取消当前自定义背景，恢复为默认背景。", "Restore the default background.")}
+          confirmLabel={ui("确认恢复", "Restore background")} onConfirm={()=>void reset(target)}>{ui("恢复默认", "Restore default")}</ConfirmAction>
       </div>
     </div>
     <details className="background-history">
-      <summary>{targetLabels[target]}背景历史 <span>{history[target].length}</span></summary>
-      {history[target].length === 0 ? <p>暂无历史背景</p> : <ul>
+      <summary>{ui(`${targetLabels[target]}背景历史`, `${englishTargets[target]} background history`)} <span>{history[target].length}</span></summary>
+      {history[target].length === 0 ? <p>{ui("暂无历史背景", "No previous backgrounds.")}</p> : <ul>
         {history[target].map(entry => {
           const name = entry.path.split(/[\\/]/).pop() || entry.path;
           const current = choices[target]?.entry.path === entry.path && !!choices[target]?.url;
           return <li key={entry.path}>
             <div className="background-history-entry">
-              <strong>{name}</strong>{current && <span className="tag tag-soft">当前使用</span>}
+              <strong>{name}</strong>{current && <span className="tag tag-soft">{ui("当前使用", "In use")}</span>}
               <div className="background-path" title={entry.path}>{entry.path}</div>
             </div>
             <div className="background-actions">
               <ConfirmAction className="btn btn-soft btn-sm" disabled={busy || !ready || current}
-                title="重新应用背景？" description={`将「${name}」应用到${targetLabels[target]}。`}
-                confirmLabel="确认应用" onConfirm={() => void revisit(target, entry.path)}>重新应用</ConfirmAction>
+                title={ui("重新应用背景？", "Apply this background again?")} description={`将「${name}」应用到${targetLabels[target]}。`}
+                confirmLabel={ui("确认应用", "Apply")} onConfirm={() => void revisit(target, entry.path)}>{ui("重新应用", "Apply again")}</ConfirmAction>
               <ConfirmAction className="btn btn-ghost btn-sm" disabled={busy || !ready}
-                title="删除背景历史？" description={`从${targetLabels[target]}的历史中删除「${name}」。${current ? "当前背景和原文件会保留。" : "原文件会保留。"}`}
-                confirmLabel="确认删除" onConfirm={() => void forget(target, entry.path)}>删除记录</ConfirmAction>
+                title={ui("删除背景历史？", "Remove this background from history?")} description={`从${targetLabels[target]}的历史中删除「${name}」。${current ? "当前背景和原文件会保留。" : "原文件会保留。"}`}
+                confirmLabel={ui("确认删除", "Confirm deletion")} onConfirm={() => void forget(target, entry.path)}>{ui("删除记录", "Remove from history")}</ConfirmAction>
             </div>
           </li>;
         })}
       </ul>}
     </details>
     </div>)}
-    {busy&&<p role="status">正在处理背景设置…</p>}{error&&<p role="alert" className="mp-error">{error}</p>}
+    {busy&&<p role="status">{ui("正在处理背景设置…", "Updating background settings…")}</p>}{error&&<p role="alert" className="mp-error">{error}</p>}
     {children}
   </div></div>;
 }

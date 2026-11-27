@@ -301,7 +301,7 @@ pub fn llm_provider_config(
 }
 
 #[cfg(windows)]
-fn protect(input: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn protect(input: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
     use windows::Win32::{
         Foundation::{LocalFree, HLOCAL},
         Security::Cryptography::{
@@ -345,9 +345,12 @@ fn protect(input: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
         Ok(bytes)
     }
 }
-#[cfg(not(windows))]
-fn protect(_: &[u8], _: bool) -> Result<Vec<u8>, String> {
-    Err("密钥存储需要 Windows DPAPI".into())
+#[cfg(target_os = "macos")]
+pub(crate) use crate::macos_keychain::protect;
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) fn protect(_: &[u8], _: bool) -> Result<Vec<u8>, String> {
+    Err("当前系统未提供凭据加密".into())
 }
 
 #[cfg(test)]

@@ -30,6 +30,13 @@ impl AssetGrants {
     pub fn allow_cover(&self, window: &str, id: &str, path: PathBuf) -> Result<(), String> {
         self.allow_kind(window, id, "cover", path)
     }
+    #[cfg(any(target_os = "macos", test))]
+    pub fn allow_compatible_audio(&self, window: &str, id: &str, path: PathBuf) -> Result<(), String> {
+        let mut grants = self.0.lock().map_err(|_| "[service] 音频授权状态不可用")?;
+        grants.retain(|(owner, _, kind), _| owner != window || *kind != "compatible-audio");
+        grants.insert((window.to_owned(), id.to_owned(), "compatible-audio"), path);
+        Ok(())
+    }
     pub fn background(
         &self,
         window: &str,
@@ -278,7 +285,7 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         let origin = app
             .get_webview(&label)
             .and_then(|view| view.url().ok())
-            .map(|url| url.origin().ascii_serialization())
+            .map(|url| asset_origin(&url))
             .unwrap_or_default();
         tauri::async_runtime::spawn(async move {
             let scope = app.asset_protocol_scope();
@@ -293,6 +300,29 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
             responder.respond(response);
         });
     })
+}
+
+fn asset_origin(url: &tauri::Url) -> String {
+    // Tauri and WKWebView use this concrete origin for custom-protocol IPC.
+    if url.scheme() == "tauri" && url.host_str() == Some("localhost")
+        && url.port().is_none() && url.username().is_empty() && url.password().is_none()
+    {
+        return "tauri://localhost".into();
+    }
+    url.origin().ascii_serialization()
+}
+
+#[cfg(test)]
+#[test]
+fn asset_origin_matches_the_packaged_webview_and_dev_server() {
+    for (url, expected) in [
+        ("tauri://localhost/index.html", "tauri://localhost"),
+        ("http://tauri.localhost/index.html", "http://tauri.localhost"),
+        ("http://localhost:1420/", "http://localhost:1420"),
+        ("tauri://elsewhere/index.html", "null"),
+    ] {
+        assert_eq!(asset_origin(&tauri::Url::parse(url).unwrap()), expected);
+    }
 }
 
 #[cfg(test)]
@@ -436,6 +466,38 @@ mod tests {
             request = request.header("Range", range);
         }
         request.body(Vec::new()).unwrap()
+    }
+
+    #[test]
+    fn compatible_audio_ranges_follow_the_active_track_and_window_grant() {
+        tauri::async_runtime::block_on(async {
+            let folder = Folder::new();
+            let first = folder.0.join("first.wav");
+            let second = folder.0.join("second.wav");
+            wav(&first);
+            wav(&second);
+            let first = std::fs::canonicalize(first).unwrap();
+            let second = std::fs::canonicalize(second).unwrap();
+            let grants = AssetGrants::default();
+            grants.allow_compatible_audio("main", "one", first.clone()).unwrap();
+            let response = serve(
+                request(&first, "GET", Some("bytes=44-63")),
+                &grants,
+                "main",
+                "",
+                |_| true,
+            ).await;
+            assert_eq!(response.status(), 206);
+            assert_eq!(response.headers()["Content-Type"], "audio/wav");
+            assert_eq!(response.body().as_slice(), &std::fs::read(&first).unwrap()[44..64]);
+            assert!(!grants.permits("other", &first));
+
+            grants.allow_compatible_audio("main", "two", second.clone()).unwrap();
+            assert!(!grants.permits("main", &first));
+            assert!(grants.permits("main", &second));
+            grants.revoke("two").unwrap();
+            assert!(!grants.permits("main", &second));
+        });
     }
 
     #[test]

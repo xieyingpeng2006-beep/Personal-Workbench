@@ -15,6 +15,8 @@ use tokio::{
 };
 
 pub const LABEL: &str = "deepseek-work-harness";
+#[cfg(target_os = "macos")]
+const WEB_DATA_STORE: [u8; 16] = *b"hourchord-harn01";
 const LOGIN_PREFIX: &str = "deepseek-harness-login-";
 const VERSION: &str = "0.2.2-rc.3";
 const PACKAGE: &str = "@deepseek-ai/dsh";
@@ -78,12 +80,9 @@ fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 }
 
 fn path_command(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .filter(|directory| directory.is_absolute())
-            .map(|directory| directory.join(name))
-            .find(|file| file.is_file())
-    })
+    crate::quota::cli::executable_dirs().into_iter()
+        .map(|directory| directory.join(name))
+        .find(|file| file.is_file())
 }
 
 fn supported_node(version: &str) -> bool {
@@ -130,7 +129,17 @@ fn npm(node: &Path) -> Result<Command, String> {
     Ok(npm)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn npm(node: &Path) -> Result<Command, String> {
+    let npm = node.with_file_name("npm");
+    let npm = npm.is_file().then_some(npm).or_else(|| path_command("npm"))
+        .ok_or("未找到 Node.js 随附的 npm。")?;
+    let mut command = command(node);
+    command.arg(npm);
+    Ok(command)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn npm(_node: &Path) -> Result<Command, String> {
     Ok(command(
         path_command("npm").ok_or("未找到 npm，请安装 Node.js 随附的 npm。")?,
@@ -138,7 +147,7 @@ fn npm(_node: &Path) -> Result<Command, String> {
 }
 
 #[cfg(windows)]
-fn process_job(child: &Child) -> Result<std::os::windows::io::OwnedHandle, String> {
+pub(crate) fn process_job(child: &Child) -> Result<std::os::windows::io::OwnedHandle, String> {
     use std::os::windows::io::FromRawHandle;
     use windows::{
         core::PCWSTR,
@@ -151,8 +160,8 @@ fn process_job(child: &Child) -> Result<std::os::windows::io::OwnedHandle, Strin
             },
         },
     };
-    let failure = |_| "无法管理 Harness 进程".to_string();
-    let process = child.raw_handle().ok_or("Harness 启动进程已退出")?;
+    let failure = |_| "无法管理后台进程".to_string();
+    let process = child.raw_handle().ok_or("后台进程已退出")?;
     // Own the job immediately so each failure path releases it.
     let job = unsafe { CreateJobObjectW(None, PCWSTR::null()) }.map_err(failure)?;
     let owned = unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(job.0) };
@@ -355,15 +364,10 @@ pub async fn agent_harness_show(
     let child = if let Some(child) = app.get_webview(LABEL) {
         child
     } else {
-        let profile = data_dir(app)?.join("webview");
-        tokio::fs::create_dir_all(&profile)
-            .await
-            .map_err(|_| "无法创建 Harness 界面数据目录")?;
         let origin = server.entry.origin();
         let login_callback = origin.clone();
         let opener = app.clone();
         let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(server.entry.clone()))
-            .data_directory(profile)
             .disable_drag_drop_handler()
             .on_navigation(move |url| {
                 url.origin() == origin && url.username().is_empty() && url.password().is_none()
@@ -386,9 +390,11 @@ pub async fn agent_harness_show(
                                         && page.username().is_empty()
                                         && page.password().is_none())
                             })
-                            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                            .build();
+                            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
+                    #[cfg(target_os = "macos")]
+                    let popup = popup.data_store_identifier(WEB_DATA_STORE);
                     return popup
+                        .build()
                         .map(|window| tauri::webview::NewWindowResponse::Create { window })
                         .unwrap_or(tauri::webview::NewWindowResponse::Deny);
                 }
@@ -400,6 +406,14 @@ pub async fn agent_harness_show(
                 }
                 tauri::webview::NewWindowResponse::Deny
             });
+        #[cfg(target_os = "macos")]
+        let builder = builder.data_store_identifier(WEB_DATA_STORE);
+        #[cfg(not(target_os = "macos"))]
+        let builder = {
+            let profile = data_dir(app)?.join("webview");
+            tokio::fs::create_dir_all(&profile).await.map_err(|_| "无法创建 Harness 界面数据目录")?;
+            builder.data_directory(profile)
+        };
         webview
             .window()
             .add_child(builder, position, size)

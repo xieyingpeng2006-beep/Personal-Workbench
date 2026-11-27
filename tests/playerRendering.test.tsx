@@ -50,10 +50,10 @@ it("browsing another platform keeps the queue on the song currently playing", as
   render(<MusicPlayer open onClose={() => {}} />);
   await act(async () => {});
   fireEvent.click(screen.getByTitle("列表"));
-  expect(screen.getByText("在线 · 网易云 · 播放队列（1）")).toBeTruthy();
+  expect(screen.getByText("在线 · 网易云音乐 · 播放队列（1）")).toBeTruthy();
   expect(document.querySelector(".mp-list-body")?.textContent).not.toContain("本地测试歌");
   fireEvent.click(screen.getByText("本地曲库"));
-  expect(screen.getByText("在线 · 网易云 · 播放队列（1）")).toBeTruthy();
+  expect(screen.getByText("在线 · 网易云音乐 · 播放队列（1）")).toBeTruthy();
   expect(document.querySelector(".mp-list-body")?.textContent).toContain("在线测试歌");
   expect(screen.queryByLabelText("清空本地队列")).toBeNull();
   expect(player.queueFor("local")).toHaveLength(1);

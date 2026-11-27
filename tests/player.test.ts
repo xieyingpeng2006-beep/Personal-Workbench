@@ -242,3 +242,52 @@ describe("source-isolated queues", () => {
     expect(player.queueFor("netease").map(s => s.id)).toEqual(["online"]);
   });
 });
+
+it("inserts at an exact queue position without interrupting playback or removing existing rows", async () => {
+  const { player } = await import("../src/lib/player");
+  const originals = ["first", "second", "third"].map(localSong);
+  await player.setQueue(originals, 1);
+  player.audio.currentTime = 12;
+
+  expect(player.queueTrack(localSong("inserted"), 0)).toBe(0);
+  expect(player.queue.map(row => row.id)).toEqual(["inserted", "first", "second", "third"]);
+  expect(player.song?.id).toBe("second");
+  expect(player.index).toBe(2);
+  expect(player.audio.currentTime).toBe(12);
+
+  expect(player.queueTrack(localSong("first"), 1)).toBe(1);
+  expect(player.queue.map(row => row.id)).toEqual(["inserted", "first", "first", "second", "third"]);
+  expect(() => player.queueTrack(localSong("out-of-range"), 6)).toThrow();
+  expect(player.queue.map(row => row.id)).toEqual(["inserted", "first", "first", "second", "third"]);
+});
+
+it("plays a song inserted from another source as the next item and retains per-source queues", async () => {
+  const { player } = await import("../src/lib/player");
+  const local = localSong("same-id"), nextLocal = localSong("last"), online = song("same-id", "kugou");
+  const qq = song("same-id", "qqmusic");
+  await player.setQueue([local, nextLocal], 0);
+  const play = vi.spyOn(player, "playSong").mockResolvedValue();
+  player.addToQueue(song("existing", "kugou"));
+  expect(player.queueTrack(online, 1, true)).toBe(1);
+  expect(player.queueTrack(qq, 2, true)).toBe(2);
+  expect(player.queue).toEqual([local, online, qq, nextLocal]);
+  expect(player.song).toBe(local);
+  expect(player.mixedQueue).toBe(true);
+  await player.playAt(1);
+  expect(play).toHaveBeenLastCalledWith(online, false);
+  expect(player.queueSource).toBe("kugou");
+  expect(player.queueFor("local")).toEqual([local, nextLocal]);
+  expect(player.queueFor("kugou").map(song => song.id)).toEqual(["existing"]);
+  player.next();
+  expect(play).toHaveBeenLastCalledWith(qq, true);
+  expect(player.queueSource).toBe("qqmusic");
+  player.next();
+  expect(play).toHaveBeenLastCalledWith(nextLocal, true);
+  await player.playAt(0, false, "kugou");
+  expect(player.song?.id).toBe("existing");
+  player.addToCombinedQueue([qq, song("added", "netease")]);
+  expect(player.song?.id).toBe("existing");
+  expect(player.queueFor("mixed").map(song => [song.source, song.id])).toEqual([["local", "same-id"], ["kugou", "same-id"], ["qqmusic", "same-id"], ["local", "last"], ["netease", "added"]]);
+  await player.playAt(2, false, "mixed");
+  expect(play).toHaveBeenLastCalledWith(qq, false);
+});

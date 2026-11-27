@@ -24,7 +24,7 @@ export async function loadAgentSession(id: string): Promise<AgentSession> {
     const rows = await connection().select<{ payload: string }[]>("SELECT payload FROM agent_session WHERE id=$1", [id]);
     if (!rows.length) throw Error("会话不存在");
     const value = JSON.parse(rows[0].payload) as AgentSession;
-    if (!value || typeof value.id !== "string" || !["chat", "work"].includes(value.mode) || !Array.isArray(value.chat) || !Array.isArray(value.history) || !Array.isArray(value.plan) || !Array.isArray(value.artifacts)) throw Error("会话数据损坏，原记录已保留");
+    if (!value || value.id !== id || !["chat", "work"].includes(value.mode) || !Array.isArray(value.chat) || !Array.isArray(value.history) || !Array.isArray(value.plan) || !Array.isArray(value.artifacts)) throw Error("会话数据损坏，原记录已保留");
     return value;
 }
 export async function loadImportMetadata(ids: string[]) {

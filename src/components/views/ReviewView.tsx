@@ -1,3 +1,4 @@
+import { useLocale } from "../../lib/locale";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { loadAgentOptions } from "../../lib/agentModels";
@@ -11,6 +12,7 @@ import { ConfirmAction } from "../ConfirmAction";
 import { Tag, Empty } from "../ui";
 
 export function ReviewView(props: { state: AppState; showToast: (m: string) => void }) {
+  const { t: ui } = useLocale();
   const { state, showToast } = props;
   const [reports, setReports] = useState<Report[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,14 +97,14 @@ export function ReviewView(props: { state: AppState; showToast: (m: string) => v
   return (
     <div className="card">
       <div className="card-h">
-        <h2><Icon name={FEATURE_ICONS.review} size={20} />复盘</h2>
+        <h2><Icon name={FEATURE_ICONS.review} size={20} />{ui("复盘", "Review")}</h2>
         <div className="review-actions">
-          <button className="btn btn-sm btn-ghost" disabled={loading || !!loadError || !!generating} onClick={() => generate("week")}>{generating === "week" ? "生成中…" : "生成周报"}</button>
-          <button className="btn btn-sm btn-soft" disabled={loading || !!loadError || !!generating} onClick={() => generate("month")}>{generating === "month" ? "生成中…" : "生成月报"}</button>
+          <button className="btn btn-sm btn-ghost" disabled={loading || !!loadError || !!generating} onClick={() => generate("week")}>{generating === "week" ? ui("生成中…", "Generating…") : ui("生成周报", "Generate weekly review")}</button>
+          <button className="btn btn-sm btn-soft" disabled={loading || !!loadError || !!generating} onClick={() => generate("month")}>{generating === "month" ? ui("生成中…", "Generating…") : ui("生成月报", "Generate monthly review")}</button>
         </div>
       </div>
-      {loading ? <p role="status">正在读取复盘报告…</p> : loadError ? <p role="alert">{loadError} <button className="btn btn-sm btn-ghost" onClick={() => { setLoading(true); setLoadError(""); setLoadAttempt(previous => previous + 1); }}>重新读取</button></p> : reports.length === 0 ? (
-        <Empty icon={FEATURE_ICONS.review} image="/whale/empty.png" text="还没有复盘报告，点右上角「生成周报」让鲸鱼娘帮你总结" />
+      {loading ? <p role="status">{ui("正在读取复盘报告…", "Loading reviews…")}</p> : loadError ? <p role="alert">{loadError} <button className="btn btn-sm btn-ghost" onClick={() => { setLoading(true); setLoadError(""); setLoadAttempt(previous => previous + 1); }}>{ui("重新读取", "Reload")}</button></p> : reports.length === 0 ? (
+        <Empty icon={FEATURE_ICONS.review} image="/whale/empty.png" text={ui("还没有复盘报告，点右上角「生成周报」让鲸鱼娘帮你总结", "Generate a weekly review to see a summary of your work.")} />
       ) : (
         <div className="list">
           {ordered.map(r => (
@@ -112,29 +114,29 @@ export function ReviewView(props: { state: AppState; showToast: (m: string) => v
                   disabled={!!draft} onClick={() => setOpenId(openId === r.id ? null : r.id)}>
                   <span className="item-title">{r.title}</span>
                   <span className="item-sub">
-                    <Tag cls={r.type === "week" ? "tag-income" : "tag-soft"}>{r.type === "week" ? "周报" : "月报"}</Tag>
+                    <Tag cls={r.type === "week" ? "tag-income" : "tag-soft"}>{r.type === "week" ? ui("周报", "Weekly review") : ui("月报", "Monthly review")}</Tag>
                     <span>{new Date(r.created_at).toLocaleString("zh-CN")}</span>
                   </span>
                 </button>
                 <button type="button" className="btn btn-sm btn-ghost" disabled={!!draft || deleteIds.includes(r.id)}
                   aria-label={`更正${r.title}`} onClick={() => { setOpenId(r.id); setDraft(r); setEditError(""); }}>
-                  <Icon name="edit" size={16} />更正
+                  <Icon name="edit" size={16} />{ui("更正", "Edit")}
                 </button>
-                <ConfirmAction title="删除报告？" description={r.title} confirmLabel="确认删除" label={`删除${r.title}`}
+                <ConfirmAction title={ui("删除报告？", "Delete review?")} description={r.title} confirmLabel={ui("确认删除", "Confirm deletion")} label={`删除${r.title}`}
                   className="icon-btn danger" disabled={!!draft || deleteIds.includes(r.id)} onConfirm={() => void remove(r.id)}>
                   <Icon name="trash" size={18} />
                 </ConfirmAction>
               </div>
               {draft?.id === r.id ? (
                 <form className="report-body review-editor" onSubmit={e => { e.preventDefault(); void saveCorrection(draft); }}>
-                  <label>报告标题<input autoFocus className="input" value={draft.title} disabled={saving}
+                  <label>{ui("报告标题", "Review title")}<input autoFocus className="input" value={draft.title} disabled={saving}
                     onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
-                  <label>报告正文<textarea className="textarea" value={draft.content} disabled={saving}
+                  <label>{ui("报告正文", "Review text")}<textarea className="textarea" value={draft.content} disabled={saving}
                     onChange={e => setDraft({ ...draft, content: e.target.value })} /></label>
                   {editError && <p role="alert">{editError}</p>}
                   <div className="review-actions">
-                    <button type="button" className="btn btn-sm btn-ghost" disabled={saving} onClick={() => setDraft(undefined)}>取消</button>
-                    <button type="submit" className="btn btn-sm btn-primary" disabled={saving}>{saving ? "保存中…" : "保存更正"}</button>
+                    <button type="button" className="btn btn-sm btn-ghost" disabled={saving} onClick={() => setDraft(undefined)}>{ui("取消", "Cancel")}</button>
+                    <button type="submit" className="btn btn-sm btn-primary" disabled={saving}>{saving ? ui("保存中…", "Saving…") : ui("保存更正", "Save changes")}</button>
                   </div>
                 </form>
               ) : openId === r.id && <div className="report-body"><div className="report-content">{r.content}</div></div>}

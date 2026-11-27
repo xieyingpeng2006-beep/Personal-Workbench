@@ -17,8 +17,8 @@ try {
     const welcome=page.locator('.pet-stand-wrap'),list=page.getByLabel('对话内容',{exact:true}),menu=page.locator('.pet-menu');
     await page.getByRole('button',{name:'模型与思考强度'}).click();
     await page.getByRole('button',{name:'选择模型',exact:true}).click();
-    const provider=page.getByLabel('API 服务商',{exact:true});
-    assert.deepEqual(await provider.locator('option').allTextContents(),['深度求索DeepSeek','月之暗面Kimi','智谱GLM','千问Qwen','第三方 API']);
+    const provider=page.getByLabel('模型来源',{exact:true});
+    assert.deepEqual(await provider.locator('option').allTextContents(),['本地模型','深度求索DeepSeek','月之暗面Kimi','智谱GLM','千问Qwen','第三方 API']);
     const providerBox=await provider.boundingBox(),searchBox=await page.getByLabel('搜索模型',{exact:true}).boundingBox();
     assert(Math.abs(providerBox.x-searchBox.x)<1&&Math.abs(providerBox.width-searchBox.width)<1);
     const floating=page.locator('.pet-wrap');

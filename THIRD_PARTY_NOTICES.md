@@ -12,13 +12,14 @@
 
 ## MPL 对应源码
 
-Windows 发布构建的 MPL-2.0 依赖来自 crates.io。可通过以下链接免费取得锁定版本源码和许可。工作台未修改这些包。
+发布构建的 MPL-2.0 依赖来自 crates.io。可通过以下链接免费取得锁定版本源码和许可。工作台未修改这些包。
 
 - [cssparser 0.37.0](https://crates.io/api/v1/crates/cssparser/0.37.0/download)
 - [cssparser-macros 0.7.1](https://crates.io/api/v1/crates/cssparser-macros/0.7.1/download)
 - [dtoa-short 0.3.5](https://crates.io/api/v1/crates/dtoa-short/0.3.5/download)
 - [option-ext 0.2.0](https://crates.io/api/v1/crates/option-ext/0.2.0/download)
 - [selectors 0.38.0](https://crates.io/api/v1/crates/selectors/0.38.0/download)
+- macOS Ogg 兼容解码使用 [opuscule 0.2.2](https://crates.io/api/v1/crates/opuscule/0.2.2/download)、[Symphonia 0.5.5](https://github.com/pdeljanov/Symphonia/tree/v0.5.5) 与锁文件所列的同版本 Ogg 和 Vorbis 组件，均保留各自的 MPL-2.0 声明。
 
 ## 设计或协议参考
 

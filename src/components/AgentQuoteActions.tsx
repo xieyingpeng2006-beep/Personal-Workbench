@@ -43,12 +43,16 @@ export function AgentQuoteActions({ transcript, session, disabled, add, askSide 
       const message = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>("[data-agent-message]");
       const start = message(range.startContainer), end = message(range.endContainer);
       if (!start || start !== end || !transcript.current?.contains(start)) { setSelection(null); return; }
-      const original = session.chat[Number(start.dataset.agentMessage)];
+      const messageIndex = Number(start.dataset.agentMessage);
+      const original = session.chat[messageIndex];
       const text = range.toString().trim();
-      if (!original || !text || !original.content.includes(text) || !range.getBoundingClientRect) { setSelection(null); return; }
+      if (!original || !text || !range.getBoundingClientRect) { setSelection(null); return; }
+      const offset = original.content.indexOf(text);
+      const excerpt = offset >= 0 ? { messageIndex, start: offset, length: text.length } : { messageIndex, renderedText: text };
       const box = range.getBoundingClientRect();
       setSelection({
-        quote: { id: crypto.randomUUID(), sessionId: session.id, title: session.title, mode: session.mode, role: original.role, text },
+        quote: { id: crypto.randomUUID(), sessionId: session.id, title: session.title, mode: session.mode, role: original.role, text,
+          excerpt },
         x: Math.max(8, Math.min(box.left, window.innerWidth - Math.min(316, window.innerWidth - 8))),
         y: box.top >= 54 ? box.top - 46 : Math.min(box.bottom + 6, window.innerHeight - 46),
       });

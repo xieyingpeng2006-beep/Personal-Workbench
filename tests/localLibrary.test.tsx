@@ -65,6 +65,27 @@ beforeEach(() => {
 });
 afterEach(async () => { cleanup(); (await import("../src/lib/player")).player.dispose(); vi.unstubAllGlobals(); });
 
+it.each([
+  ["Macintosh", "", { trackId: track.id, oggCompatibility: true }],
+  ["Macintosh", "maybe", { trackId: track.id, oggCompatibility: true }],
+  ["Macintosh", "probably", { trackId: track.id, oggCompatibility: false }],
+  ["Windows", "", { trackId: track.id }],
+] as const)("uses the appropriate Ogg playback request for %s with %s support", async (platform, opus, args) => {
+  const userAgent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue(platform);
+  const codecs = vi.spyOn(HTMLMediaElement.prototype, "canPlayType")
+    .mockImplementation(type => type.includes("opus") ? opus : "probably");
+  try {
+    const { player } = await import("../src/lib/player");
+    const { toSong } = await import("../src/lib/music/bridge");
+    const { libraryTrack } = await import("../src/lib/music/library");
+    await player.setQueue([toSong(libraryTrack(track))], 0);
+    expect(invoke).toHaveBeenCalledWith("library_resolve_playback", { ...args, requestId: expect.any(String) });
+  } finally {
+    codecs.mockRestore();
+    userAgent.mockRestore();
+  }
+});
+
 it("waits for progress subscription and durable import success before refreshing", async () => {
   const subscription = deferred<() => void>(), commit = deferred<{ root_id: string; track_count: number; persisted: true }>();
   const unsubscribe = vi.fn(); vi.mocked(listen).mockReturnValue(subscription.promise);

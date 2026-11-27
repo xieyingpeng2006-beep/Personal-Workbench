@@ -1,3 +1,4 @@
+import { useLocale } from "../../lib/locale";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { groupBy } from "../../lib/viewIndex";
 import { AppState, ScheduleEvent, todayStr, fmtDate, parseDate, fmtCn, addDays } from "../../lib/types";
@@ -13,6 +14,7 @@ function WeekView(props: {
   weekDays: string[]; state: AppState; today: string;
   setCalSelected: (s: string) => void; openModal: OpenModal; moveEvent: (id: string, newDate: string) => void;
 }) {
+  const { t: ui } = useLocale();
   const { weekDays, state, today, setCalSelected, openModal, moveEvent } = props;
   const [dragId, setDragId] = useState<string | null>(null);
   const eventsByDate = useMemo(() => {
@@ -41,7 +43,7 @@ function WeekView(props: {
                   onDragStart={(e) => { setDragId(x.id); e.dataTransfer.effectAllowed = "move"; }}
                   onDragEnd={() => setDragId(null)}
                   onClick={(e) => { e.stopPropagation(); openModal("schedule", x.id); }}>
-                  <span className="week-event-time">{x.全天 ? "全天" : x.开始时间 || "?"}</span>
+                  <span className="week-event-time">{x.全天 ? ui("全天", "All day") : x.开始时间 || "?"}</span>
                   <span className="week-event-title">{x.标题}</span>
                 </button>
               ))}
@@ -87,6 +89,7 @@ export function ScheduleView(props: {
   openModal: OpenModal; removeRecord: (k: "schedule", id: string) => void; moveEvent: (id: string, newDate: string) => void;
   showToast: (m: string, undo?: () => void) => void;
 }) {
+  const { t: ui } = useLocale();
   const { state, calCursor, calSelected, setCalCursor, setCalSelected, openModal, removeRecord, moveEvent, showToast } = props;
   const [mode, setMode] = useState<CalMode>("month");
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -199,17 +202,17 @@ export function ScheduleView(props: {
     <>
       <div className="card">
         <div className="card-h">
-          <h2><Icon name="cal" size={20} />日程</h2>
+          <h2><Icon name="cal" size={20} />{ui("日程", "Calendar")}</h2>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <div className="seg">
-              <button className={mode === "month" ? "on" : ""} onClick={() => setMode("month")}>月</button>
-              <button className={mode === "cross" ? "on" : ""} onClick={() => setMode("cross")}>跨月</button>
-              <button className={mode === "agenda" ? "on" : ""} onClick={() => setMode("agenda")}>日程</button>
-              <button className={mode === "week" ? "on" : ""} onClick={() => setMode("week")}>周</button>
+              <button className={mode === "month" ? "on" : ""} onClick={() => setMode("month")}>{ui("月", "Month")}</button>
+              <button className={mode === "cross" ? "on" : ""} onClick={() => setMode("cross")}>{ui("跨月", "Agenda")}</button>
+              <button className={mode === "agenda" ? "on" : ""} onClick={() => setMode("agenda")}>{ui("日程", "Calendar")}</button>
+              <button className={mode === "week" ? "on" : ""} onClick={() => setMode("week")}>{ui("周", "Week")}</button>
             </div>
-            <button className="icon-btn" style={{ width: 40, height: 40 }} onClick={() => { setJy(y); setJm(m + 1); setJd(calCursor.getDate()); setJumpOpen(true); }} title="跳转到日期"><Icon name="search" size={18} /></button>
-            <button className="btn btn-sm btn-soft" onClick={() => { setCalCursor(new Date()); setCalSelected(today); }}>回到今天</button>
-            <button className="btn btn-sm btn-primary" onClick={() => openModal("schedule")}><Icon name="plus" size={16} />新建日程</button>
+            <button className="icon-btn" style={{ width: 40, height: 40 }} onClick={() => { setJy(y); setJm(m + 1); setJd(calCursor.getDate()); setJumpOpen(true); }} title={ui("跳转到日期", "Go to date")}><Icon name="search" size={18} /></button>
+            <button className="btn btn-sm btn-soft" onClick={() => { setCalCursor(new Date()); setCalSelected(today); }}>{ui("回到今天", "Return to today")}</button>
+            <button className="btn btn-sm btn-primary" onClick={() => openModal("schedule")}><Icon name="plus" size={16} />{ui("新建日程", "New event")}</button>
           </div>
         </div>
 
@@ -224,18 +227,18 @@ export function ScheduleView(props: {
           <div className="cross-scroll" ref={crossRef}>
             {crossMonths.map(([yy, mm]) => (
               <div className="cross-month" key={`${yy}-${mm}`} data-month={`${yy}-${mm}`}>
-                <div className="cross-month-head">{yy} 年 {mm + 1} 月</div>
+                <div className="cross-month-head">{yy} 年 {mm + 1} {ui("月", "Month")}</div>
                 <div className="cal-grid">{monthCells(yy, mm)}</div>
               </div>
             ))}
           </div>
         ) : mode === "agenda" ? (
-          agenda.length === 0 ? <Empty icon="cal" text="从选中日期起 60 天内没有日程" /> : (
+          agenda.length === 0 ? <Empty icon="cal" text={ui("从选中日期起 60 天内没有日程", "No events within 60 days of the selected date")} /> : (
             <div className="agenda-list">
               {agenda.map(([ds, evs]) => (
                 <div className="agenda-day" key={ds}>
                   <div className={"agenda-head" + (ds === today ? " is-today" : "")} onClick={() => pickDay(ds)}>
-                    <span className="agenda-date">{ds === today ? "今天" : fmtCn(ds)}</span>
+                    <span className="agenda-date">{ds === today ? ui("今天", "Today") : fmtCn(ds)}</span>
                     <span className="agenda-lunar">{dayLabel(ds, anns)?.text ?? ""}</span>
                     <span className="agenda-cnt">{evs.length} 项</span>
                   </div>
@@ -244,7 +247,7 @@ export function ScheduleView(props: {
                       <div className="item" key={x.id}>
                         <div className="item-main">
                           <div className="item-title">{x.标题}</div>
-                          <div className="item-sub"><Icon name="clock" size={14} /> {x.全天 ? "全天" : x.开始时间}{x.地点 ? " · " + x.地点 : ""}</div>
+                          <div className="item-sub"><Icon name="clock" size={14} /> {x.全天 ? ui("全天", "All day") : x.开始时间}{x.地点 ? " · " + x.地点 : ""}</div>
                         </div>
                         <button className="icon-btn" onClick={() => openModal("schedule", x.id)}><Icon name="edit" size={18} /></button>
                       </div>
@@ -258,7 +261,7 @@ export function ScheduleView(props: {
           <>
             <div className="cal-head">
               <button className="icon-btn" onClick={() => setCalCursor(new Date(y, m - 1, 1))}><Icon name="arrow-l" size={20} /></button>
-              <strong>{y} 年 {m + 1} 月</strong>
+              <strong>{y} 年 {m + 1} {ui("月", "Month")}</strong>
               <button className="icon-btn" onClick={() => setCalCursor(new Date(y, m + 1, 1))}><Icon name="arrow-r" size={20} /></button>
             </div>
             <div className="cal-grid">{monthCells(y, m)}</div>
@@ -269,14 +272,14 @@ export function ScheduleView(props: {
 
       {(mode !== "agenda" || true) && (
         <div className="card">
-          <div className="card-h"><h2><Icon name="clock" size={20} />{calSelected === today ? "今天 · " : fmtCn(calSelected) + " · "}{list.length} 个日程</h2></div>
-          {list.length === 0 ? <Empty icon="cal" text="这一天没有日程" /> : (
+          <div className="card-h"><h2><Icon name="clock" size={20} />{calSelected === today ? "今天 · " : fmtCn(calSelected) + " · "}{list.length} {ui("个日程", " events")}</h2></div>
+          {list.length === 0 ? <Empty icon="cal" text={ui("这一天没有日程", "No events on this date")} /> : (
             <div className="list">
               {list.map((x) => (
                 <div className="item" key={x.id}>
                   <div className="item-main">
                     <div className="item-title">{x.标题}</div>
-                    <div className="item-sub"><Icon name="clock" size={14} /> {x.全天 ? "全天" : (x.开始时间 + (x.结束时间 ? " - " + x.结束时间 : ""))}{x.地点 ? " · " + x.地点 : ""}{x.备注 ? " · " + x.备注 : ""}</div>
+                    <div className="item-sub"><Icon name="clock" size={14} /> {x.全天 ? ui("全天", "All day") : (x.开始时间 + (x.结束时间 ? " - " + x.结束时间 : ""))}{x.地点 ? " · " + x.地点 : ""}{x.备注 ? " · " + x.备注 : ""}</div>
                     {x.attachments && x.attachments.length > 0 && (
                       <div className="item-atts">
                         {x.attachments.map((a, i) => (
@@ -314,8 +317,8 @@ export function ScheduleView(props: {
 
       {/* 纪念日管理（Word6 · 需求1：可设置提前 N 天提醒） */}
       <div className="card">
-        <div className="card-h"><h2><Icon name="star" size={20} />纪念日</h2><span className="muted" style={{ fontSize: 12 }}>每年重复 · 提前 N 天提醒</span></div>
-        {anns.length === 0 ? <Empty icon="star" text="还没有纪念日，添加一个吧（生日 / 周年 / 缴费日…）" /> : (
+        <div className="card-h"><h2><Icon name="star" size={20} />{ui("纪念日", "Anniversaries")}</h2><span className="muted" style={{ fontSize: 12 }}>{ui("每年重复 · 提前 N 天提醒", "Repeats yearly with an advance reminder")}</span></div>
+        {anns.length === 0 ? <Empty icon="star" text={ui("还没有纪念日，添加一个吧（生日 / 周年 / 缴费日…）", "Add a birthday, anniversary, or recurring date.")} /> : (
           <div className="list">
             {anns.map((a) => {
               const days = daysToAnniversary(a, today);
@@ -339,8 +342,8 @@ export function ScheduleView(props: {
         <div className="quick-form" style={{ marginTop: 12 }}>
           <input className="input" style={{ width: 160 }} placeholder="名称，如 老婆生日" value={annName} onChange={(e) => setAnnName(e.target.value)} />
           <input className="input" type="date" value={annDate ? `${today.slice(0, 4)}-${annDate}` : ""} onChange={(e) => setAnnDate(e.target.value)} />
-          <input className="input" type="number" min={0} max={60} style={{ width: 90 }} title="提前提醒天数" value={annDays} onChange={(e) => setAnnDays(parseInt(e.target.value) || 0)} />
-          <button className="btn btn-ghost" onClick={addAnn}><Icon name="plus" size={16} />添加</button>
+          <input className="input" type="number" min={0} max={60} style={{ width: 90 }} title={ui("提前提醒天数", "Days before reminder")} value={annDays} onChange={(e) => setAnnDays(parseInt(e.target.value) || 0)} />
+          <button className="btn btn-ghost" onClick={addAnn}><Icon name="plus" size={16} />{ui("添加", "Add")}</button>
         </div>
       </div>
 
@@ -348,15 +351,15 @@ export function ScheduleView(props: {
       {jumpOpen && (
         <div className="modal-mask show" onClick={(e) => { if (e.target === e.currentTarget) setJumpOpen(false); }}>
           <div className="modal jump-modal">
-            <h3>跳转到日期</h3>
+            <h3>{ui("跳转到日期", "Go to date")}</h3>
             <div className="jump-row">
               <select className="select" value={jy} onChange={(e) => setJy(parseInt(e.target.value))}>{Array.from({ length: 11 }, (_, i) => 2022 + i).map((v) => <option key={v} value={v}>{v} 年</option>)}</select>
-              <select className="select" value={jm} onChange={(e) => { const v = parseInt(e.target.value); setJm(v); setJd((d0) => Math.min(d0, new Date(jy, v, 0).getDate())); }}>{Array.from({ length: 12 }, (_, i) => i + 1).map((v) => <option key={v} value={v}>{v} 月</option>)}</select>
-              <select className="select" value={jd} onChange={(e) => setJd(parseInt(e.target.value))}>{Array.from({ length: jDays }, (_, i) => i + 1).map((v) => <option key={v} value={v}>{v} 日</option>)}</select>
+              <select className="select" value={jm} onChange={(e) => { const v = parseInt(e.target.value); setJm(v); setJd((d0) => Math.min(d0, new Date(jy, v, 0).getDate())); }}>{Array.from({ length: 12 }, (_, i) => i + 1).map((v) => <option key={v} value={v}>{v} {ui("月", "Month")}</option>)}</select>
+              <select className="select" value={jd} onChange={(e) => setJd(parseInt(e.target.value))}>{Array.from({ length: jDays }, (_, i) => i + 1).map((v) => <option key={v} value={v}>{v} {ui("日", "Day")}</option>)}</select>
             </div>
             <div className="modal-actions">
-              <button className="btn btn-soft" onClick={() => setJumpOpen(false)}>取消</button>
-              <button className="btn btn-primary" onClick={() => { pickDay(`${jy}-${pad(jm)}-${pad(jd)}`); setJumpOpen(false); }}>确定</button>
+              <button className="btn btn-soft" onClick={() => setJumpOpen(false)}>{ui("取消", "Cancel")}</button>
+              <button className="btn btn-primary" onClick={() => { pickDay(`${jy}-${pad(jm)}-${pad(jd)}`); setJumpOpen(false); }}>{ui("确定", "OK")}</button>
             </div>
           </div>
         </div>

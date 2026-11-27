@@ -1,3 +1,4 @@
+import { useLocale } from "../../lib/locale";
 import { TaskPlan, findBreakpoint } from "../../lib/taskplan";
 import { Icon } from "../../lib/icons";
 import { Checkbox, Tag } from "../ui";
@@ -7,12 +8,13 @@ export function PlanView(props: {
   togglePlanTask: (lineNo: number) => void; onReload: () => void;
   onChooseFile: () => void; selectingFile: boolean;
 }) {
+  const { t: ui } = useLocale();
   const { plan, planPath, planNote, togglePlanTask, onReload, onChooseFile, selectingFile } = props;
-  const choose = <button className="btn btn-soft" onClick={onChooseFile} disabled={selectingFile}><Icon name="folder" size={16} />选择任务文件</button>;
+  const choose = <button className="btn btn-soft" onClick={onChooseFile} disabled={selectingFile}><Icon name="folder" size={16} />{ui("选择任务文件", "Choose plan file")}</button>;
   if (!plan || plan.tasks.length === 0) {
     return <div className="card"><div className="empty"><Icon name="plan" size={30} />
       {planNote || (planPath ? "尚未加载任务文件，或文件中没有勾选任务" : "请选择包含勾选任务的 Markdown 或文本文件")}
-      {choose}{planPath && <button className="btn btn-soft" onClick={onReload}>重新读取</button>}
+      {choose}{planPath && <button className="btn btn-soft" onClick={onReload}>{ui("重新读取", "Reload")}</button>}
     </div></div>;
   }
   const total = plan.tasks.length;
@@ -21,29 +23,29 @@ export function PlanView(props: {
   const bp = findBreakpoint(plan.tasks);
   return (
     <div className="card">
-      <div className="card-h"><h2><Icon name="plan" size={20} />任务计划 · 断点续做</h2></div>
+      <div className="card-h"><h2><Icon name="plan" size={20} />{ui("任务计划 · 断点续做", "Task plan · Resume progress")}</h2></div>
       <div className="tp-toolbar">
         {choose}
-        <button className="btn btn-soft" onClick={onReload}><Icon name="refresh" size={16} />重新读取</button>
+        <button className="btn btn-soft" onClick={onReload}><Icon name="refresh" size={16} />{ui("重新读取", "Reload")}</button>
         <div className="tp-path">{planPath}</div>
       </div>
       {planNote && <p role="status">{planNote}</p>}
       <div className="tp-overview">
-        <div className="stat"><div className="stat-label">任务总数</div><div className="stat-value">{total}</div></div>
-        <div className="stat"><div className="stat-label">已完成</div><div className="stat-value income">{done}</div></div>
-        <div className="stat"><div className="stat-label">未完成</div><div className="stat-value expense">{total - done}</div></div>
-        <div className="stat"><div className="stat-label">整体进度</div><div className="stat-value" style={{ color: "var(--accent)" }}>{pct}%</div></div>
+        <div className="stat"><div className="stat-label">{ui("任务总数", "Total tasks")}</div><div className="stat-value">{total}</div></div>
+        <div className="stat"><div className="stat-label">{ui("已完成", "Completed")}</div><div className="stat-value income">{done}</div></div>
+        <div className="stat"><div className="stat-label">{ui("未完成", "Incomplete")}</div><div className="stat-value expense">{total - done}</div></div>
+        <div className="stat"><div className="stat-label">{ui("整体进度", "Overall progress")}</div><div className="stat-value" style={{ color: "var(--accent)" }}>{pct}%</div></div>
       </div>
       {bp ? (
         <div className="item" style={{ marginBottom: 16, borderLeft: "3px solid var(--accent)" }}>
           <div className="item-main">
-            <div className="item-sub"><Tag cls="tag">断点</Tag><Tag cls="tag-soft">{bp.section || "未分组"}</Tag></div>
+            <div className="item-sub"><Tag cls="tag">{ui("断点", "Resume point")}</Tag><Tag cls="tag-soft">{bp.section || "未分组"}</Tag></div>
             <div className="item-title" style={{ marginTop: 4 }}>{bp.text}</div>
           </div>
-          <button className="btn btn-sm btn-primary" onClick={() => togglePlanTask(bp.lineNo)}>标记完成</button>
+          <button className="btn btn-sm btn-primary" onClick={() => togglePlanTask(bp.lineNo)}>{ui("标记完成", "Mark done")}</button>
         </div>
       ) : (
-        <div className="item" style={{ marginBottom: 16, borderLeft: "3px solid var(--income)" }}><div className="item-main"><div className="item-title">全部任务已完成 🎉</div></div></div>
+        <div className="item" style={{ marginBottom: 16, borderLeft: "3px solid var(--income)" }}><div className="item-main"><div className="item-title">{ui("全部任务已完成 🎉", "All tasks complete 🎉")}</div></div></div>
       )}
       {plan.groups.map((g) => {
         const gDone = g.tasks.filter((t) => t.checked).length;
@@ -61,7 +63,7 @@ export function PlanView(props: {
                 <div className={"tp-task" + (t.checked ? " done" : "") + (isBp ? " breakpoint" : "")} key={t.lineNo}>
                   <Checkbox done={t.checked} onClick={() => togglePlanTask(t.lineNo)} />
                   <div className="tp-text">{t.text}</div>
-                  {isBp && <span className="tp-badge-break">断点</span>}
+                  {isBp && <span className="tp-badge-break">{ui("断点", "Resume point")}</span>}
                 </div>
               );
             })}

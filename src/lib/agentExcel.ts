@@ -14,7 +14,7 @@ export const EXCEL_EDIT_TOOL = {
   type: "function",
   function: {
     name: EDIT_EXCEL,
-    description: "用本机 Excel 编辑工作区里已有的 .xlsx 或 .xlsm，预览后由用户确认，自动保留备份并保存回原路径。每轮编辑一份工作簿，把该文件的所有改动放在同一次调用，最多 40 格。仅可写入文本、数字、布尔或清空，文本原样写入。正式保存前不得宣称已经写入。",
+    description: "编辑工作区里已有的 .xlsx 或 .xlsm，预览后由用户确认，自动保留备份并保存回原路径。每轮编辑一份工作簿，把该文件的所有改动放在同一次调用，最多 40 格。仅可写入文本、数字、布尔或清空，文本原样写入。正式保存前不得宣称已经写入。",
     parameters: {
       type: "object",
       properties: {

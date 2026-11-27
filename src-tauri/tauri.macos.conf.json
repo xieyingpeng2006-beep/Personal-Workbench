@@ -1,0 +1,36 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "时弦 Hourchord",
+        "decorations": true,
+        "width": 1280,
+        "height": 840,
+        "minWidth": 820,
+        "minHeight": 600
+      }
+    ]
+  },
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "externalBin": ["local-runtime/macos/llama-server"],
+    "resources": ["local-runtime/macos/LICENSE-llama.cpp"],
+    "macOS": {
+      "minimumSystemVersion": "14.0",
+      "entitlements": "Entitlements.macos.plist",
+      "frameworks": [
+        "local-runtime/macos/libllama-server-impl.dylib",
+        "local-runtime/macos/libllama.1.dylib",
+        "local-runtime/macos/libllama-common.1.dylib",
+        "local-runtime/macos/libmtmd.1.dylib",
+        "local-runtime/macos/libggml.1.dylib",
+        "local-runtime/macos/libggml-base.1.dylib",
+        "local-runtime/macos/libggml-blas.1.dylib",
+        "local-runtime/macos/libggml-cpu.1.dylib",
+        "local-runtime/macos/libggml-metal.1.dylib",
+        "local-runtime/macos/libggml-rpc.1.dylib"
+      ]
+    }
+  }
+}

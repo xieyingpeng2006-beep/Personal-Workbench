@@ -33,7 +33,7 @@ async function officeText(file: File): Promise<string> {
   const { unzipSync, strFromU8 } = await import("fflate");
   let expanded = 0;
   const entries = unzipSync(new Uint8Array(await readBytes(file)), { filter: entry => {
-    if (!/^(word\/document.xml|ppt\/slides\/slide\d+.xml|xl\/(sharedStrings.xml|worksheets\/sheet\d+.xml))$/.test(entry.name)) return false;
+    if (!/^(word\/document\.xml|ppt\/slides\/slide\d+\.xml|xl\/(sharedStrings\.xml|worksheets\/sheet\d+\.xml))$/.test(entry.name)) return false;
     expanded += entry.originalSize;
     if (expanded > 12 * 1024 * 1024) throw Error("文档解压内容超过 12 MB，请拆分文件");
     return true;
@@ -46,19 +46,41 @@ async function officeText(file: File): Promise<string> {
   for (const name of Object.keys(entries).sort((a,b) => a.localeCompare(b, undefined, { numeric: true }))) {
     if (name.includes("sharedStrings")) continue;
     const doc = xml(entries[name]);
-    const content = name.startsWith("xl/") ? texts(doc, "row").map(row => texts(row, "c").map(cell => {
-      const value = texts(cell, "v")[0]?.textContent || "";
-      return `${cell.getAttribute("r")}: ${cell.getAttribute("t") === "s" ? shared[Number(value)] ?? "" : cell.getAttribute("t") === "inlineStr" ? texts(cell, "t").map(t => t.textContent).join("") : value}`;
-    }).join(" | ")).join("\n") : texts(doc, "p").map(p => texts(p, "t").map(t => t.textContent).join("")).join("\n");
-    out += `\n[${name}]\n${content}`;
+    let sectionStarted = false;
+    const append = (value: string) => {
+      if (!sectionStarted) { out += `\n[${name}]\n`; sectionStarted = true; }
+      out += value.slice(0, Math.max(0, TEXT_LIMIT + 1 - out.length));
+    };
+    if (name.startsWith("xl/")) {
+      for (const row of texts(doc, "row")) {
+        let firstCell = true;
+        for (const cell of texts(row, "c")) {
+          const raw = texts(cell, "v")[0]?.textContent || "";
+          const type = cell.getAttribute("t");
+          const value = type === "s" ? (raw ? shared[Number(raw)] : "") : type === "inlineStr" ? texts(cell, "t").map(t => t.textContent).join("") : raw;
+          if (!value) continue;
+          append((firstCell ? "\n" : " | ") + (cell.getAttribute("r") || "?") + ": ");
+          append(value);
+          firstCell = false;
+          if (out.length > TEXT_LIMIT) break;
+        }
+        if (out.length > TEXT_LIMIT) break;
+      }
+    } else {
+      for (const p of texts(doc, "p")) {
+        const text = texts(p, "t").map(t => t.textContent).join("");
+        if (text.trim()) { append(text); append("\n"); }
+        if (out.length > TEXT_LIMIT) break;
+      }
+    }
     if (out.length > TEXT_LIMIT) break;
   }
   if (!out.trim()) throw Error("未提取到可读正文");
   return out;
 }
 async function pdfText(file: File): Promise<string> {
-  const pdf = await import("pdfjs-dist");
-  const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
+  const pdf = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const worker = await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url");
   pdf.GlobalWorkerOptions.workerSrc = worker.default;
   const task = pdf.getDocument({ data: new Uint8Array(await readBytes(file)) });
   try {
@@ -70,8 +92,8 @@ async function pdfText(file: File): Promise<string> {
       page.cleanup();
       if (result.length > TEXT_LIMIT) return result + "\n[后续页面未读取]";
     }
-    if (doc.numPages > 80) result += "\n[仅读取前 80 页]";
     if (!result.replace(/\[第 \d+ 页\]/g, "").trim()) throw Error("扫描 PDF 没有可提取文字，请上传页面图片；尚未执行 OCR");
+    if (doc.numPages > 80) result += "\n[仅读取前 80 页]";
     return result;
   } finally { await task.destroy(); }
 }

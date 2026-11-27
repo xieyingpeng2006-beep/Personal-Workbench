@@ -6,6 +6,7 @@ export interface AgentOptions { model: string; effort: ThinkingEffort; preset?: 
 export interface AgentModel { id: string; name: string; input_modalities: string[]; effort: { supported_levels: string[]; default_level?: string; wire_levels?: Record<string,string> }; context_length?: number; context_source?: "catalog" | "docs"; source?: "catalog" | "docs" | "custom"; cli_route?: "cursor"; custom?: boolean }
 export const DEFAULT_AGENT_OPTIONS: AgentOptions = { model: "deepseek-flash", effort: "low", preset: "default" };
 export const AGENT_OPTIONS_KEY = "wb_agent_options_v1";
+export const ON_DEMAND_AGENT_OPTIONS_KEY = "wb_agent_on_demand_options_v1";
 export const PROVIDER_OPTIONS_KEY = "wb_agent_provider_options_v1";
 export const CUSTOM_MODELS_KEY = "wb_agent_custom_models_v1";
 export const MODEL_CATALOG_CACHE_KEY = "wb_agent_model_catalogs_v1";
@@ -59,8 +60,13 @@ function parseOptions(v: unknown): AgentOptions | null {
   if(x.preset==="default" || (x.effort==="none" && supportedThinkingLevels(model).length)) return defaultModelOptions(model,provider);
   return {...(provider==="deepseek"?{}:{provider}),model:x.model,effort:x.effort};
 }
-export function loadAgentOptions(): AgentOptions {
-  try { return parseOptions(JSON.parse(localStorage.getItem(AGENT_OPTIONS_KEY)||"null")) ?? {...DEFAULT_AGENT_OPTIONS}; } catch { return {...DEFAULT_AGENT_OPTIONS}; }
+export function loadAgentOptions(key = AGENT_OPTIONS_KEY): AgentOptions {
+  try {
+    const raw = localStorage.getItem(key) ?? localStorage.getItem(AGENT_OPTIONS_KEY);
+    const options = parseOptions(JSON.parse(raw ?? "null"));
+    if (options && (key !== ON_DEMAND_AGENT_OPTIONS_KEY || !isCliAgentProvider(options.provider))) return options;
+  } catch { /* Keep the default usable. */ }
+  return {...DEFAULT_AGENT_OPTIONS};
 }
 export function loadProviderOptions(provider: AgentProvider): AgentOptions {
   try {

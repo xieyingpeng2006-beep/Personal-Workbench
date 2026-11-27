@@ -2,30 +2,36 @@ import { useEffect, useRef, useState } from "react";
 import { RequestCancelled, RequestScope } from "../../lib/requests";
 import { musicContext } from "../../lib/music/context";
 import { musicService } from "../../lib/music/service";
-import type { Playlist, SourceId } from "../../lib/music/types";
+import { musicSourceLabels, type Playlist, type SourceId } from "../../lib/music/types";
 import { LocalPlaylists } from "./LocalPlaylists";
 import type { LocalPlaylist } from "../../lib/music/playlists";
+import { Icon } from "../../lib/icons";
 import { MusicSourceIcon } from "./MusicPlatformIcon";
 import { TrackArtwork } from "./TrackArtwork";
 
-const playlistPlatforms = [
-  { id: "local", name: "本地", label: "本地歌单" },
-  { id: "netease", name: "网易云", label: "网易云歌单" },
-  { id: "kugou", name: "酷狗", label: "酷狗歌单" },
-  { id: "qqmusic", name: "QQ音乐", label: "QQ音乐歌单" },
-] as const;
+const playlistPlatforms = ["netease", "kugou", "qqmusic", "local"] as const;
 
-export function PlatformPlaylists({ initialSource = "local", onOpen, onOpenLocal, showToast }: {
-  initialSource?: SourceId; onOpen: (playlist: Playlist) => void; showToast?: (text: string) => void;
+export type PlaylistScope = SourceId | "combined";
+
+export function PlatformPlaylists({ initialSource = "local", onSourceChange, onOpen, onOpenLocal, showToast }: {
+  initialSource?: PlaylistScope; onSourceChange?: (source: PlaylistScope) => void;
+  onOpen: (playlist: Playlist) => void; showToast?: (text: string) => void;
   onOpenLocal?: (playlist: LocalPlaylist) => void;
 }) {
-  const [source, setSource] = useState(initialSource);
-  return <><div className="mp-playlist-tabs" role="tablist" aria-label="歌单平台">
-    {playlistPlatforms.map(({ id, name, label }) => <button key={id} type="button" role="tab" aria-label={label}
-      aria-selected={source === id} data-platform={id} className="music-source-pill" onClick={() => setSource(id)}>
-      <MusicSourceIcon source={id} /><span>{name}</span>
+  const [uncontrolledSource, setSource] = useState(initialSource);
+  const source = onSourceChange ? initialSource : uncontrolledSource;
+  const switchSource = onSourceChange ?? setSource;
+  return <><div className="mp-playlist-tabs mp-all-playlist-tabs" role="tablist" aria-label="歌单平台">
+    <button type="button" role="tab" aria-label="综合歌单" aria-selected={source === "combined"} data-platform="combined" className="music-source-pill" onClick={() => switchSource("combined")}>
+      <span className="music-local-icon" aria-hidden="true"><Icon name="plan" size={14} /></span><span>综合</span>
+    </button>
+    {playlistPlatforms.map(id => <button key={id} type="button" role="tab" aria-label={musicSourceLabels[id] + "歌单"}
+      aria-selected={source === id} data-platform={id} className="music-source-pill" onClick={() => switchSource(id)}>
+      <MusicSourceIcon source={id} /><span>{musicSourceLabels[id]}</span>
     </button>)}
-  </div>{source === "local" ? <LocalPlaylists showToast={showToast} onOpen={onOpenLocal} /> : <RemotePlaylists key={source} source={source} onOpen={onOpen} />}</>;
+  </div>{source === "combined" || source === "local"
+    ? <LocalPlaylists key={source} combined={source === "combined"} showToast={showToast} onOpen={onOpenLocal} />
+    : <RemotePlaylists key={source} source={source} onOpen={onOpen} />}</>;
 }
 
 function RemotePlaylists({ source, onOpen }: { source: Exclude<SourceId, "local">; onOpen: (playlist: Playlist) => void }) {

@@ -122,29 +122,48 @@ fn key_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     fs::create_dir_all(&dir).map_err(|_| "无法保存音频服务设置")?;
     Ok(dir.join("elevenlabs.key"))
 }
+fn audio_key(path: &Path, update: Option<&str>) -> Result<Option<String>, String> {
+    #[cfg(not(target_os = "macos"))]
+    const HEADER: &[u8] = b"\0Hourchord-DPAPI\0";
+    #[cfg(target_os = "macos")]
+    const HEADER: &[u8] = b"\0Hourchord-Keychain\0";
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().map_err(|_| "音频密钥暂不可用")?;
+    let key = match update.map(str::trim) {
+        Some("") => {
+            return match fs::remove_file(path) {
+                Ok(()) => Ok(None),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(_) => Err("删除密钥失败".into()),
+            };
+        }
+        Some(key) => key.to_owned(),
+        None => {
+            let bytes = match fs::read(path) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(_) => return Err("读取密钥失败".into()),
+            };
+            if let Some(cipher) = bytes.strip_prefix(HEADER) {
+                return String::from_utf8(crate::llm_providers::protect(cipher, false)?)
+                    .map(Some).map_err(|_| "音频密钥已损坏".into());
+            }
+            // Earlier versions stored the key directly. Replace it atomically on first use.
+            let legacy = std::str::from_utf8(&bytes).map_err(|_| "音频密钥已损坏")?.trim();
+            if legacy.is_empty() { return Ok(None); }
+            legacy.to_owned()
+        }
+    };
+    if key.len() > 512 || !key.bytes().all(|c| c.is_ascii_graphic()) {
+        return Err("密钥格式无效".into());
+    }
+    let cipher = crate::llm_providers::protect(key.as_bytes(), true)?;
+    crate::files::atomic_write(path, &[HEADER, cipher.as_slice()].concat())?;
+    Ok(Some(key))
+}
 #[tauri::command]
 pub fn agent_audio_key(app: tauri::AppHandle, key: Option<String>) -> Result<bool, String> {
-    let path = key_path(&app)?;
-    if let Some(key) = key {
-        let key = key.trim();
-        if key.is_empty() {
-            match fs::remove_file(&path) {
-                Ok(()) => (),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                Err(_) => return Err("删除密钥失败".into()),
-            }
-        } else {
-            if key.len() > 512 || !key.bytes().all(|c| c.is_ascii_graphic()) {
-                return Err("密钥格式无效".into());
-            }
-            crate::files::atomic_write(&path, key.as_bytes())?;
-        }
-    }
-    match fs::read_to_string(path) {
-        Ok(s) => Ok(!s.trim().is_empty()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Err("读取密钥失败".into()),
-    }
+    Ok(audio_key(&key_path(&app)?, key.as_deref())?.is_some())
 }
 fn music_body(prompt: &str, seconds: u32, instrumental: bool) -> Result<serde_json::Value, String> {
     if prompt.trim().is_empty() || prompt.chars().count() > 4100 || !(3..=600).contains(&seconds) {
@@ -187,8 +206,7 @@ pub async fn agent_audio_request(
 ) -> Result<serde_json::Value, String> {
     let app = window.app_handle().clone();
     requests.run(window.label(), Some(request_id), async move {
-        let key = fs::read_to_string(key_path(&app)?).map_err(|_| "请先在设置中填写 ElevenLabs API Key")?;
-        if key.trim().is_empty() { return Err("请先在设置中填写 ElevenLabs API Key".into()); }
+        let key = audio_key(&key_path(&app)?, None)?.ok_or("请先在设置中填写 ElevenLabs API Key")?;
         let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(600)).build().map_err(|_| "无法创建音频服务连接")?;
         let root = root(&app)?;
         if operation == "generate_music" {
@@ -214,6 +232,25 @@ pub async fn agent_audio_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn migrates_legacy_audio_keys_and_supports_replacement_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("elevenlabs.key");
+        let legacy = "synthetic-legacy-key";
+        fs::write(&path, legacy).unwrap();
+        assert_eq!(audio_key(&path, None).unwrap().as_deref(), Some(legacy));
+        let stored = fs::read(&path).unwrap();
+        assert!(!stored.windows(legacy.len()).any(|s| s == legacy.as_bytes()));
+        assert_eq!(audio_key(&path, None).unwrap().as_deref(), Some(legacy));
+        assert_eq!(fs::read(&path).unwrap(), stored);
+        audio_key(&path, Some("synthetic-new")).unwrap();
+        assert_eq!(audio_key(&path, None).unwrap().as_deref(), Some("synthetic-new"));
+        assert!(audio_key(&path, Some("bad key")).is_err());
+        assert_eq!(audio_key(&path, None).unwrap().as_deref(), Some("synthetic-new"));
+        audio_key(&path, Some("")).unwrap();
+        assert!(audio_key(&path, None).unwrap().is_none());
+    }
     #[test]
     fn blobs_roundtrip_deduplicate_and_reject_escape_or_corruption() {
         let dir = std::env::temp_dir().join(format!("wb-assets-{}", uuid::Uuid::new_v4()));

@@ -8,7 +8,7 @@ import { useToday } from "./hooks/useToday";
 import { Icon } from "./lib/icons";
 import { TopbarClock } from "./components/ui/TopbarClock";
 
-import { VIEW_TITLES } from "./lib/constants";
+import { useLocale, viewTitle } from "./lib/locale";
 import { parseDate } from "./lib/types";
 import { getLockConfig } from "./lib/lock";
 import { useAppState } from "./hooks/useAppState";
@@ -92,6 +92,8 @@ export default function App() {
   const { profile: agentProfile } = useAgentProfile(initializing);
 
   const navigation = useNavigation();
+  const { locale, t } = useLocale();
+  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   const { view, setView, calCursor, setCalCursor, calSelected, setCalSelected, todoFilter, setTodoFilter, txnCat, setTxnCat, qType, setQType, agentOpen, toggleAgent } = navigation;
   const [sideOpen, setSideOpen] = useState(false);
   const sideToggle = useRef<HTMLButtonElement>(null);
@@ -146,6 +148,11 @@ export default function App() {
   });
   const [darkMode, setDarkMode] = useState<boolean>(() => localStorage.getItem("wb_dark") === "1");
   const desktop: DesktopToolHost = {
+    plan: () => {
+      if (planNote) throw Error("任务计划读取失败，请在任务计划页重新加载。");
+      if (!plan) throw Error(planPath ? "任务计划尚未加载完成。" : "请先在任务计划页连接计划文件。");
+      return plan;
+    },
     settings: () => ({ theme: darkMode ? "dark" : "light", reduce_transparency: state.settings.reduceTransparency, player_dock: keepPlayerDock, music_rhythm: rhythmMode }),
     change: async (key, value) => {
       if (key === "theme") {
@@ -173,9 +180,22 @@ export default function App() {
   }, [darkMode]);
   const { plan, planPath, planNote, togglePlanTask, reloadPlan, choosePlanFile, selectingFile } = useTaskPlan(state.settings.taskFile, showToast, setTaskFile);
   const today = useToday();
-  const agentProps = { desktop, initializing, runAgentAction, undoAgentAction, state, createRecord, removeRecord, showToast };
+  const [localSettingsVisit, setLocalSettingsVisit] = useState(0);
+  const { setNavSection } = navigation;
+  const openLocalModelSettings = useCallback(() => {
+    setNavSection("设置");
+    setView("settings");
+    setLocalSettingsVisit(visit => visit + 1);
+  }, [setNavSection, setView]);
+  useLayoutEffect(() => {
+    if (!localSettingsVisit) return;
+    const card = document.getElementById("local-model-settings");
+    card?.scrollIntoView?.({ block: "nearest" });
+    card?.querySelector("h2")?.focus({ preventScroll: true });
+  }, [localSettingsVisit]);
+  const agentProps = { desktop, initializing, runAgentAction, undoAgentAction, state, createRecord, removeRecord, showToast, onOpenLocalModelSettings: openLocalModelSettings };
   const sidePanelToggle = <button ref={sideToggle} type="button" className="agent-side-toggle" onClick={() => setSideOpen(value => !value)}
-    title="Agent 侧边面板" aria-label="Agent 侧边面板" aria-expanded={sideOpen} aria-controls="agent-side-workspace">
+    title={t("Agent 侧边面板", "Agent side panel")} aria-label={t("Agent 侧边面板", "Agent side panel")} aria-expanded={sideOpen} aria-controls="agent-side-workspace">
     <Icon name="panel-right" size={17} />
   </button>;
 
@@ -189,13 +209,13 @@ export default function App() {
       <main className="main">
         <div className="topbar">
           <div className="topbar-identity chrome-surface">
-            <h1 title={VIEW_TITLES[view]}>{VIEW_TITLES[view]}</h1>
+            <h1 title={viewTitle(view, locale)}>{viewTitle(view, locale)}</h1>
             <TopbarClock />
           </div>
-          <div className="topbar-actions chrome-surface" role="group" aria-label="快捷操作">
-            <button className="icon-btn" onClick={() => openModal("todo")} title="快速添加待办"><Icon name="plus" size={20} /></button>
+          <div className="topbar-actions chrome-surface" role="group" aria-label={t("快捷操作", "Quick actions")}>
+            <button className="icon-btn" onClick={() => openModal("todo")} title={t("快速添加待办", "Quick add task")}><Icon name="plus" size={20} /></button>
             {view !== "agent" && (
-              <button className={"agent-toggle" + (agentOpen ? " on" : "")} onClick={toggleAgent} title="Agent 抽屉" aria-label="Agent 抽屉" aria-pressed={agentOpen}>
+              <button className={"agent-toggle" + (agentOpen ? " on" : "")} onClick={toggleAgent} title={t("Agent 抽屉", "Agent drawer")} aria-label={t("Agent 抽屉", "Agent drawer")} aria-pressed={agentOpen}>
                 <img src={agentProfile.avatar || "/whale/avatar.png"} alt={agentProfile.name} />
                 <Icon name="chat" size={16} />
               </button>

@@ -1,6 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { AppEntry, AppSortScope, DEFAULT_APPS, loadApps, reorderApps, saveApps } from "../lib/apps";
+import { AppEntry, AppSortScope, launchCatalogApp, loadApps, reorderApps, saveApps } from "../lib/apps";
 import { newId } from "../lib/constants";
 
 export function useApps(showToast: (message: string) => void) {
@@ -32,8 +31,7 @@ export function useApps(showToast: (message: string) => void) {
     return next.map((app, order) => affected.has(app.category) ? { ...app, appOrder: order } : app);
   }), [change]);
   const launch = useCallback((app: AppEntry) => {
-    const builtin = DEFAULT_APPS.some(item => item.id === app.id && item.target === app.target && item.name === app.name);
-    void invoke("launch_app", { target: app.target, localName: builtin ? app.name : null }).catch((error) => showToast("启动失败：" + String(error)));
+    void launchCatalogApp(app).catch((error) => showToast("启动失败：" + String(error)));
   }, [showToast]);
   return { apps, add, update, remove, toggleStar, move, reorder, resetOrder, launch };
 }

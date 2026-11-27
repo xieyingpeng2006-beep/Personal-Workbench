@@ -1,0 +1,175 @@
+name: Desktop release candidates
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["release/v0.1.2"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            rust: aarch64
+          - runner: macos-15-intel
+            arch: x86_64
+            rust: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+      HOURCHORD_EXPECTED_ARCH: ${{ matrix.arch }}
+      HOURCHORD_EXPECTED_RUST: ${{ matrix.rust }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install dependencies
+        run: |
+          rustup update stable
+          rustup default stable
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "$HOURCHORD_EXPECTED_RUST-apple-darwin"
+          test "$(uname -m)" = "$HOURCHORD_EXPECTED_ARCH"
+          npm ci
+      - name: Check source, frontend and runtime inputs
+        run: |
+          node scripts/check-release-privacy.mjs source
+          npm run build
+          npm run local-runtime
+          node scripts/check-release-privacy.mjs payload dist src-tauri/local-runtime/macos
+          printf "RUSTFLAGS=--remap-path-prefix=%s=/workspace --remap-path-prefix=%s=/cargo\n" "$GITHUB_WORKSPACE" "$HOME/.cargo" >> "$GITHUB_ENV"
+      - name: Run tests
+        run: |
+          npm test -- --maxWorkers=2 --testTimeout=60000
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build application and disk image
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+        run: npm run release -- --ci -- --locked
+      - name: Verify bundled inference and application architecture
+        shell: bash
+        run: |
+          shopt -s nullglob
+          bundles=(src-tauri/target/release/bundle/macos/*.app)
+          images=(src-tauri/target/release/bundle/dmg/*.dmg)
+          test "${#bundles[@]}" -eq 1
+          test "${#images[@]}" -eq 1
+          contents="${bundles[0]}/Contents"
+          test "$(lipo -archs "$contents/MacOS/workbench-tauri")" = "$HOURCHORD_EXPECTED_ARCH"
+          test "$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$contents/Info.plist")" = "14.0"
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print NSMicrophoneUsageDescription' "$contents/Info.plist")"
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print NSSpeechRecognitionUsageDescription' "$contents/Info.plist")"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSAppTransportSecurity:NSExceptionDomains:127.0.0.1:NSExceptionAllowsInsecureHTTPLoads' "$contents/Info.plist")" = "true"
+          runtime="$contents/MacOS/llama-server"
+          test -x "$runtime"
+          test "$(lipo -archs "$runtime")" = "$HOURCHORD_EXPECTED_ARCH"
+          test -f "$contents/Resources/local-runtime/macos/LICENSE-llama.cpp"
+          test -f "$contents/Frameworks/libllama.1.dylib"
+          codesign --verify --deep --strict "${bundles[0]}"
+          "$runtime" --version
+          if [ "$HOURCHORD_EXPECTED_ARCH" = arm64 ]; then
+            test -f "$contents/Frameworks/libggml-metal.1.dylib"
+          else
+            test ! -e "$contents/Frameworks/libggml-metal.1.dylib"
+          fi
+          model="$RUNNER_TEMP/hourchord-stories260K.gguf"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://huggingface.co/ggml-org/tiny-llamas/resolve/def3e2dd70df35ecbf6403ea347de4c5977220c1/stories260K.gguf \
+            --output "$model"
+          printf '%s  %s\n' '047bf46455a544931cff6fef14d7910154c56afbc23ab1c5e56a72e69912c04b' "$model" | shasum -a 256 --check
+          node scripts/local-runtime-smoke.mjs "$runtime" "$model"
+          if [ "$HOURCHORD_EXPECTED_ARCH" = arm64 ]; then
+            "$runtime" --list-devices > "$RUNNER_TEMP/hourchord-devices.txt"
+            if grep -Eq '^[[:space:]]*MTL[0-9]+:' "$RUNNER_TEMP/hourchord-devices.txt"; then
+              node scripts/local-runtime-smoke.mjs "$runtime" "$model" --metal
+            else
+              echo "::notice::Metal inference needs an Apple Silicon host that exposes a Metal device."
+            fi
+          fi
+          hdiutil verify "${images[0]}"
+      - name: Mount and audit the actual disk image
+        shell: bash
+        run: |
+          shopt -s nullglob
+          images=(src-tauri/target/release/bundle/dmg/*.dmg)
+          test "${#images[@]}" -eq 1
+          volume="$RUNNER_TEMP/hourchord-disk"
+          mkdir "$volume"
+          hdiutil attach -readonly -nobrowse -mountpoint "$volume" "${images[0]}"
+          trap 'hdiutil detach "$volume"' EXIT
+          apps=("$volume"/*.app)
+          test "${#apps[@]}" -eq 1
+          test "$(lipo -archs "${apps[0]}/Contents/MacOS/workbench-tauri")" = "$HOURCHORD_EXPECTED_ARCH"
+          codesign --verify --deep --strict "${apps[0]}"
+          node scripts/check-release-privacy.mjs payload "$volume"
+          mkdir verified
+          cp "${images[0]}" "verified/Hourchord_0.1.2_macos_$HOURCHORD_EXPECTED_ARCH.dmg"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: hourchord-macos-${{ matrix.arch }}
+          path: verified/*.dmg
+          compression-level: 0
+          if-no-files-found: error
+
+  windows:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Check source, frontend and runtime inputs
+        shell: pwsh
+        run: |
+          rustup update stable
+          rustup default stable
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/check-release-privacy.mjs source
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run local-runtime
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/check-release-privacy.mjs payload dist src-tauri/local-runtime
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "RUSTFLAGS=--remap-path-prefix=$env:GITHUB_WORKSPACE=/workspace --remap-path-prefix=$env:USERPROFILE\.cargo=/cargo" >> $env:GITHUB_ENV
+      - name: Build NSIS installer
+        run: npm run release -- --ci -- --locked
+      - name: Extract and audit the actual installer
+        shell: pwsh
+        run: |
+          $packages = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*-setup.exe')
+          if ($packages.Count -ne 1) { throw "Expected one NSIS installer" }
+          $extract = Join-Path $env:RUNNER_TEMP 'hourchord-nsis'
+          & "$env:ProgramFiles/7-Zip/7z.exe" x "-o$extract" -y $packages[0].FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Test-Path "$extract/workbench-tauri.exe")) { throw "Main executable missing" }
+          node scripts/check-release-privacy.mjs payload $extract $packages[0].FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory verified | Out-Null
+          Copy-Item -LiteralPath $packages[0].FullName -Destination 'verified/Hourchord_0.1.2_x64-setup.exe'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: hourchord-windows-x64
+          path: verified/*.exe
+          compression-level: 0
+          if-no-files-found: error

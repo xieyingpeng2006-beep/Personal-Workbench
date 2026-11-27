@@ -1,5 +1,6 @@
 /* 侧边栏「应用」启动器数据（Word APP3 · 需求3）：分类 + 子项，均可自定义增删 */
 import { validAppIcon } from "./appIconUpload";
+import { invoke } from "@tauri-apps/api/core";
 import Pinyin from "tiny-pinyin";
 
 /** Windows' Copy as path includes surrounding quotes; keep one canonical target. */
@@ -49,6 +50,15 @@ export const DEFAULT_APPS: AppEntry[] = [
   { id: "d10", name: "Kimi", category: "AI", target: "https://kimi.moonshot.cn" },
   { id: "d11", name: "豆包", category: "AI", target: "https://www.doubao.com" },
 ];
+
+export function installedAppName(app: AppEntry): string | undefined {
+  return DEFAULT_APPS.some(item => item.id === app.id && item.target === normalizeAppTarget(app.target) && item.name === app.name)
+    ? app.name : undefined;
+}
+
+export function launchCatalogApp(app: AppEntry) {
+  return invoke<void>("launch_app", { target: app.target, localName: installedAppName(app) ?? null });
+}
 
 export function loadApps(): AppEntry[] {
   try {

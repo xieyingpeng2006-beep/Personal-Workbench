@@ -1,11 +1,56 @@
-import { useEffect, useLayoutEffect, useState, type DOMAttributes } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DOMAttributes } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentProfile } from "../lib/agentProfile";
 import { petVisual } from "../lib/petModule";
 import { petAnim } from "../lib/petCatalog";
+import { isMacOS } from "../lib/platform";
+import webpDurations from "../lib/petWebpDurations.json";
 
 type PetEvents = Pick<DOMAttributes<HTMLElement>, "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onContextMenu">;
 const idleVideo = petAnim("idle");
+const durations: Readonly<Record<string, number>> = webpDurations;
+
+function BuiltInPetAnimation({ src, loop, className, onEnded, events }: {
+  src: string; loop: boolean; className: string; onEnded?: () => void; events: PetEvents;
+}) {
+  const name = src.slice("/whale/anim/".length, -".webm".length);
+  const requested = Object.prototype.hasOwnProperty.call(durations, name) ? name : "idle";
+  const [ready, setReady] = useState("");
+  const [failure, setFailure] = useState<{ request: string; sources: string[] }>();
+  const failed = failure?.request === requested ? failure.sources : [];
+  const requestFailed = failed.includes(requested);
+  const target = !requestFailed ? requested : !failed.includes("idle") ? "idle" : "";
+  const visible = ready && !failed.includes(ready) ? ready : "";
+  const sources = target && target !== visible ? [visible, target].filter(Boolean) : visible ? [visible] : [];
+  const onFinished = useRef(onEnded);
+  onFinished.current = onEnded;
+  useLayoutEffect(() => { setFailure(undefined); }, [requested]);
+  useEffect(() => {
+    if (loop || (!requestFailed && ready !== requested)) return;
+    const timer = window.setTimeout(() => onFinished.current?.(), requestFailed ? 150 : durations[requested]);
+    return () => window.clearTimeout(timer);
+  }, [loop, ready, requested, requestFailed]);
+  const frame = requested === "ws_think" ? "thinking" : requested === "ws_error" ? "error"
+    : requested === "ws_success" ? "success" : "stand";
+  return <>
+    {!visible && <img {...events} className={`${className} pet-builtin-image`} src={`/whale/${frame}.png`}
+      alt="鲸鱼娘" draggable={false}/>}
+    {sources.map(source => {
+      const pending = source !== visible;
+      return <img key={source} {...(pending ? {} : events)} className={className} src={`/whale/anim-webp/${source}.webp`}
+        data-pet-pending={pending ? "" : undefined} aria-hidden={pending || undefined}
+        alt={pending ? "" : "鲸鱼娘"} draggable={false}
+        onLoad={() => { if (source === target) setReady(source); }}
+        onError={() => {
+          setReady(current => current === source ? "" : current);
+          setFailure(current => ({
+            request: requested,
+            sources: current?.request === requested ? [...current.sources, source] : [source],
+          }));
+        }}/>;
+    })}
+  </>;
+}
 
 function BuiltInPetVideo({ src, loop, className, onEnded, events }: {
   src: string; loop: boolean; className: string; onEnded?: () => void; events: PetEvents;
@@ -70,7 +115,12 @@ export function PetVisual({profile,action="idle",loop=true,className="",onEnded,
     }).catch(()=>{if(active)setFailed(asset.id);});
     return ()=>{active=false;if(url)URL.revokeObjectURL(url);};
   },[visual.asset?.id,visual.asset?.mime,visual.asset?.bytes]);
-  if (!visual.custom) return <BuiltInPetVideo src={visual.src} className={className} loop={loop} onEnded={onEnded} events={events} />;
+  if (!visual.custom) {
+    // WKWebView can decode VP9 without preserving the alpha channel of WebM.
+    return isMacOS()
+      ? <BuiltInPetAnimation src={visual.src} className={className} loop={loop} onEnded={onEnded} events={events} />
+      : <BuiltInPetVideo src={visual.src} className={className} loop={loop} onEnded={onEnded} events={events} />;
+  }
   const src=visual.asset ? loaded.id===key ? loaded.url : "" : visual.src;
   const classes=`${className} pet-custom-visual`;
   if(failed===key) return <span {...events} className={`${classes} pet-media-placeholder`} role="img" aria-label="桌宠素材无法加载，请在设置中更换">形象暂不可用</span>;

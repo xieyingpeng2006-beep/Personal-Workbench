@@ -621,7 +621,7 @@ impl NativeStream {
     }
 }
 
-fn finish_tools(out: &mut Completion) -> Result<(), String> {
+pub(crate) fn finish_tools(out: &mut Completion) -> Result<(), String> {
     if matches!(
         out.finish_reason.as_deref(),
         Some("length" | "content_filter")

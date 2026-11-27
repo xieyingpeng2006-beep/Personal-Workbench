@@ -1,3 +1,4 @@
+import { transactionAccounts } from "./finance";
 import { newId } from "./constants";
 import { removeRecordState } from "./recordChanges";
 import { todayStr, type AppState, type Priority, type TxnKind } from "./types";
@@ -6,9 +7,15 @@ import { normalizeDate, validTime } from "./validation";
 
 export interface ToolExecution {
   result: string;
+  receipt?: string;
   undo_payload: UndoPayload | null;
   actionId?: string;
 }
+export function matchingAgentTodos(state: AppState, title: string, id: unknown, onlyOpen: boolean) {
+  return state.todo.filter(row => row.标题 === title && (id === undefined || row.id === id)
+    && (!onlyOpen || row.状态 === "待办" || row.状态 === "进行中"));
+}
+
 export function planAgentMutation(
   state: AppState,
   name: string,
@@ -16,7 +23,14 @@ export function planAgentMutation(
 ): ToolExecution & { next: AppState } {
   const text = (key: string) => String(args[key] ?? "").trim();
   const title = text("标题");
-  const amount = Number(args.金额);
+  const targetTodo = (onlyOpen: boolean) => {
+    const matches = matchingAgentTodos(state, title, args.id, onlyOpen);
+    if (matches.length > 1) throw Error(`有 ${matches.length} 条待办名为「${title}」，请先查询待办，再指定其中一条的 ID。`);
+    return matches[0];
+  };
+  const rawAmount = args.金额;
+  const amount = typeof rawAmount === "number" || (typeof rawAmount === "string" && rawAmount.trim())
+    ? Number(rawAmount) : NaN;
   let next = state,
     undo: UndoPayload | null = null,
     result = "";
@@ -49,9 +63,7 @@ export function planAgentMutation(
       break;
     }
     case "complete_todo": {
-      const item = state.todo.find(
-        (row) => row.标题 === title && row.状态 !== "已完成",
-      );
+      const item = targetTodo(true);
       if (!item)
         return {
           next,
@@ -74,7 +86,7 @@ export function planAgentMutation(
       break;
     }
     case "delete_todo": {
-      const item = state.todo.find((row) => row.标题 === title);
+      const item = targetTodo(false);
       if (!item)
         return { next, result: `未找到「${title}」`, undo_payload: null };
       next = removeRecordState(state, "todo", item.id);
@@ -94,6 +106,10 @@ export function planAgentMutation(
       if (!title) throw Error("日程标题不能为空");
       if (text("开始时间") && !validTime(text("开始时间")))
         throw Error("日程开始时间无效");
+      if (text("结束时间") && (!text("开始时间") || !validTime(text("结束时间"))))
+        throw Error("请提供有效的日程开始和结束时间");
+      if (args.全天 !== undefined && typeof args.全天 !== "boolean") throw Error("全天标记无效");
+      if (args.全天 && (text("开始时间") || text("结束时间"))) throw Error("全天日程不能同时指定时段");
       const id = newId();
       next = {
         ...state,
@@ -103,8 +119,8 @@ export function planAgentMutation(
             标题: title,
             日期: normalizeDate(text("日期") || todayStr()),
             开始时间: text("开始时间"),
-            结束时间: "",
-            全天: false,
+            结束时间: text("结束时间"),
+            全天: args.全天 === true,
             地点: text("地点"),
             备注: "",
             remind: false,
@@ -124,6 +140,9 @@ export function planAgentMutation(
         amount <= 0
       )
         throw Error("交易类型或金额无效");
+      const accounts = transactionAccounts(state.accounts);
+      const account = text("账户") || accounts[0];
+      if (!account || !accounts.includes(account)) throw Error("请选择账本中的可用账户");
       const id = newId();
       next = {
         ...state,
@@ -133,8 +152,8 @@ export function planAgentMutation(
             类型: kind,
             金额: amount,
             分类: text("分类") || "其他",
-            账户: "现金",
-            日期: todayStr(),
+            账户: account,
+            日期: normalizeDate(text("日期") || todayStr()),
             备注: text("备注"),
           },
           ...state.txn,

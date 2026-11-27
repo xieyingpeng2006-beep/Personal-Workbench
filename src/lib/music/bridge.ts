@@ -1,5 +1,6 @@
 import type { Song, SourceId, Track } from "./types";
 import { MusicError } from "./errors";
+import { neteaseArtworkUrl } from "./artwork";
 
 export function sourceId(source: string): SourceId {
   if (source === "netease" || source === "kugou" || source === "qqmusic" || source === "local") return source;
@@ -11,7 +12,7 @@ export function fromSong(song: Song & { duration_ms?: number }): Track {
   return {
     ref: source === "local" ? { source, libraryTrackId: song.id } : { source, sourceTrackId: song.id },
     title: song.name, artists: song.artist ? song.artist.split("/").map(x => x.trim()).filter(Boolean) : [],
-    album: song.album, coverUrl: song.pic, durationMs: duration > 0 ? duration : null,
+    album: song.album, coverUrl: neteaseArtworkUrl(song.pic ?? ""), durationMs: duration > 0 ? duration : null,
     access: song.fee === 1 ? "account_required" : "unknown", fee: song.fee, sessionUrl: song.localUrl,
   };
 }

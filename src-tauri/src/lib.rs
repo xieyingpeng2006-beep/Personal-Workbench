@@ -4,6 +4,12 @@ mod agent_excel;
 mod agent_media;
 mod agent_web;
 mod agent_harness;
+mod local_agent;
+mod local_gpu;
+#[cfg(any(target_os = "macos", test))]
+mod macos_apps;
+#[cfg(target_os = "macos")]
+mod macos_keychain;
 mod backgrounds;
 mod deepseek;
 mod agent_cli;
@@ -29,11 +35,15 @@ mod system_media;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    library::asset::register(tauri::Builder::default())
+    let builder = library::asset::register(tauri::Builder::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_permission_request(macos_permission);
+    builder
         .manage(agent_workspace::Workspaces::default())
         .manage(agent_excel::ExcelPreviews::default())
         .manage(agent_web::ChatWeb::default())
         .manage(agent_harness::Harness::default())
+        .manage(local_agent::LocalAgent::default())
         .manage(quota::QuotaRuntime::default())
         .manage(system_integration::SystemIntegration::default())
         .setup(|app| {
@@ -45,6 +55,7 @@ pub fn run() {
                     format!("系统托盘初始化失败（关闭窗口将退出）：{error}"),
                 );
             }
+            #[cfg(not(target_os = "macos"))]
             system_integration::setup_shortcuts(app);
             music::account::store::start_maintenance(app.handle().clone());
             quota::start(app.handle().clone());
@@ -141,6 +152,8 @@ pub fn run() {
             playlists::playlist_save,
             playlists::playlist_delete,
             playlists::playlist_remove,
+            playlists::playlist_move,
+            playlists::playlist_remove_many,
             playlists::playlist_add,
             playlists::playlist_pick_import,
             playlists::playlist_commit_import,
@@ -159,6 +172,7 @@ pub fn run() {
             library::library_import_files,
             library::library_pick_files,
             library::library_remove_track,
+            library::library_remove_tracks,
             library::library_reveal_track,
             library::library_update_metadata,
             library::library_pick_cover,
@@ -182,6 +196,17 @@ pub fn run() {
             launcher::open_windows_setting,
             launcher::windows_audio,
             deepseek::chat_stream,
+            local_agent::local_chat_stream,
+            local_agent::local_gpu_status,
+            local_agent::local_model_catalog,
+            local_agent::local_model_status,
+            local_agent::local_model_select,
+            local_agent::local_model_choose_directory,
+            local_agent::local_model_download,
+            local_agent::local_model_pause,
+            local_agent::local_model_import,
+            local_agent::local_model_import_custom,
+            local_agent::local_model_remove,
             deepseek::deepseek_research,
             deepseek::deepseek_speech,
             deepseek::deepseek_parse_document,
@@ -229,9 +254,43 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                agent_harness::shutdown(app);
-                system_integration::shutdown(app);
+            match event {
+                tauri::RunEvent::Exit => {
+                    agent_harness::shutdown(app);
+                    local_agent::shutdown(app);
+                    system_integration::shutdown(app);
+                }
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { has_visible_windows: false, .. } => {
+                    system_integration::reopen(app);
+                }
+                _ => {}
             }
         });
+}
+
+#[cfg(target_os = "macos")]
+fn macos_permission(
+    view: tauri::Webview,
+    kind: tauri::webview::PermissionKind,
+) -> tauri::webview::PermissionResponse {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+    use tauri::Manager;
+
+    if !matches!(kind, PermissionKind::Camera | PermissionKind::Microphone) {
+        return PermissionResponse::Default;
+    }
+    if matches!(kind, PermissionKind::Microphone)
+        && view.label() == "main"
+        && view.url().is_ok_and(|url| {
+            (url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none())
+                || (cfg!(debug_assertions)
+                    && view.app_handle().config().build.dev_url.as_ref()
+                        .is_some_and(|dev_url| dev_url.origin() == url.origin()))
+        })
+    {
+        PermissionResponse::Default
+    } else {
+        PermissionResponse::Deny
+    }
 }

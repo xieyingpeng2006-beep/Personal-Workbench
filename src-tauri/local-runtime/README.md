@@ -1,0 +1,3 @@
+`npm run local-runtime` prepares the pinned llama.cpp server, CPU libraries, Vulkan plugin and licenses before a Windows x64 Tauri build. The app loads the Vulkan plugin only to detect and run a supported discrete GPU. Model weights are downloaded and managed separately.
+
+The inference device setting applies to the local engine independently of the model catalog. Auto tries the detected discrete Vulkan GPU with the most free VRAM and retries on CPU if the model cannot start there. CPU mode never loads the Vulkan plugin for inference. Discrete GPU mode reports an error if the GPU is unavailable or the model fails to load.

@@ -101,8 +101,8 @@ fn v12_preserves_business_and_library_and_enforces_snapshot_lifecycle() {
                 .unwrap(),
             "原待办"
         );
-        sqlx::raw_sql("INSERT INTO playlists VALUES('p','歌单',1,1); INSERT INTO playlist_tracks VALUES('i','p','local','t','t','{\"title\":\"原歌曲\"}','C:/曲目.wav',0,1)").execute(&pool).await.unwrap();
-        for sql in ["INSERT INTO playlists VALUES('bad',' ',1,1)", "UPDATE playlist_tracks SET playlist_id='missing'", "UPDATE playlist_tracks SET source='bogus'", "UPDATE playlist_tracks SET position=-1", "UPDATE playlist_tracks SET source='netease'", "INSERT INTO music_lyric_overrides VALUES('netease','x','manual_search','x',NULL,'id',1)"] { assert!(sqlx::query(sql).execute(&pool).await.is_err(), "{sql}"); }
+        sqlx::raw_sql("INSERT INTO playlists(id,name,created_at,updated_at) VALUES('p','歌单',1,1); INSERT INTO playlist_tracks VALUES('i','p','local','t','t','{\"title\":\"原歌曲\"}','C:/曲目.wav',0,1)").execute(&pool).await.unwrap();
+        for sql in ["INSERT INTO playlists(id,name,created_at,updated_at) VALUES('bad',' ',1,1)", "UPDATE playlist_tracks SET playlist_id='missing'", "UPDATE playlist_tracks SET source='bogus'", "UPDATE playlist_tracks SET position=-1", "UPDATE playlist_tracks SET source='netease'", "INSERT INTO music_lyric_overrides VALUES('netease','x','manual_search','x',NULL,'id',1)"] { assert!(sqlx::query(sql).execute(&pool).await.is_err(), "{sql}"); }
         sqlx::query("DELETE FROM music_local_track")
             .execute(&pool)
             .await

@@ -24,6 +24,16 @@ fn user_home() -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
+pub(crate) fn executable_dirs() -> Vec<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&path).filter(|path| path.is_absolute());
+    #[cfg(target_os = "macos")]
+    let dirs = dirs
+        .chain(user_home().map(|home| home.join(".local/bin")))
+        .chain([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
+    dirs.collect()
+}
+
 pub(crate) fn auth_path(provider: ProviderId) -> Option<PathBuf> {
     let name = cli_name(provider).ok()?;
     let variable = if provider == ProviderId::Codex {
@@ -48,10 +58,7 @@ pub(crate) fn find_native_cli(provider: ProviderId) -> Option<PathBuf> {
 
 fn find_cli_with_shim(provider: ProviderId, allow_shim: bool) -> Option<PathBuf> {
     let name = cli_name(provider).ok()?;
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut dirs: Vec<_> = std::env::split_paths(&path)
-        .filter(|path| path.is_absolute())
-        .collect();
+    let mut dirs = executable_dirs();
     if cfg!(windows) {
         if let Some(dir) = std::env::var_os("APPDATA")
             .map(PathBuf::from)
@@ -115,21 +122,29 @@ pub struct CliStatus {
 #[tauri::command]
 pub async fn quota_cli_status(provider: String) -> Result<CliStatus, AppError> {
     if provider == "grok-cursor" {
+        let installed = crate::cursor_cli::find().is_some();
         return Ok(CliStatus {
-            installed: crate::cursor_cli::find().is_some(),
+            installed,
             auth_file: crate::agent_cli::AgentCli::Cursor.ready().await,
-            can_launch: cfg!(windows),
+            can_launch: can_launch(installed),
         });
     }
     let provider = ProviderId::parse(&provider)?;
     cli_name(provider)?;
-    tauri::async_runtime::spawn_blocking(move || CliStatus {
-        installed: find_cli(provider).is_some(),
-        auth_file: auth_path(provider).is_some_and(|path| path.is_file()),
-        can_launch: cfg!(windows),
+    tauri::async_runtime::spawn_blocking(move || {
+        let installed = find_cli(provider).is_some();
+        CliStatus {
+            installed,
+            auth_file: auth_path(provider).is_some_and(|path| path.is_file()),
+            can_launch: can_launch(installed),
+        }
     })
     .await
     .map_err(|_| AppError::internal("读取本机 CLI 状态失败"))
+}
+
+fn can_launch(installed: bool) -> bool {
+    cfg!(windows) || (cfg!(target_os = "macos") && installed)
 }
 
 #[cfg(windows)]
@@ -142,7 +157,9 @@ pub fn quota_cli_login(provider: String) -> Result<bool, AppError> {
         .then(|| ProviderId::parse(&provider))
         .transpose()?;
     let name = provider.map(cli_name).transpose()?.unwrap_or("agent");
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return terminal_login(provider, cursor, name);
+    #[cfg(not(any(windows, target_os = "macos")))]
     return Err(AppError::new(
         "CLI_TERMINAL",
         format!("请在终端中运行 {name} login"),
@@ -207,6 +224,72 @@ pub fn quota_cli_login(provider: String) -> Result<bool, AppError> {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn shell_literal(value: &std::ffi::OsStr) -> Result<String, AppError> {
+    let value = value.to_str().ok_or_else(|| AppError::internal("CLI 路径无法转换为文本"))?;
+    Ok(format!("'{}'", value.replace('\'', "'\"'\"'")))
+}
+
+#[cfg(target_os = "macos")]
+fn terminal_login(provider: Option<ProviderId>, cursor: bool, name: &str) -> Result<bool, AppError> {
+    use std::{io::Write, os::unix::fs::PermissionsExt, process::Command, time::Duration};
+
+    let program = if cursor {
+        crate::cursor_cli::find().map(|program| program.command())
+    } else {
+        provider.and_then(find_cli).map(Command::new)
+    };
+    let mut program = program.ok_or_else(|| AppError::new("CLI_MISSING", format!("未检测到 {name}，请先按安装指南安装")))?;
+    program.arg("login");
+    if provider == Some(ProviderId::Grok) {
+        program.arg("--oauth");
+    }
+    // Terminal starts an interactive session. Preserve the app's resolved CLI lookup
+    // and credential-file directory without exporting credentials into the launcher.
+    let paths = std::env::join_paths(executable_dirs()).map_err(|_| AppError::internal("本机 CLI 搜索路径无效"))?;
+    program.env("PATH", paths);
+    for key in ["CODEX_HOME", "GROK_HOME"] {
+        if let Some(path) = std::env::var_os(key).filter(|path| std::path::Path::new(path).is_absolute()) {
+            program.env(key, path);
+        }
+    }
+    let mut script = String::from("#!/bin/sh\n/bin/rm -f -- \"$0\"\n");
+    if let Some(home) = user_home() {
+        script.push_str(&format!("cd {} || exit 1\n", shell_literal(home.as_os_str())?));
+    }
+    for (key, value) in program.get_envs() {
+        let key = key.to_str().ok_or_else(|| AppError::internal("CLI 环境变量名无效"))?;
+        if let Some(value) = value {
+            script.push_str(&format!("export {key}={}\n", shell_literal(value)?));
+        } else {
+            script.push_str(&format!("unset {key}\n"));
+        }
+    }
+    script.push_str("exec ");
+    script.push_str(&shell_literal(program.get_program())?);
+    for arg in program.get_args() {
+        script.push(' ');
+        script.push_str(&shell_literal(arg)?);
+    }
+    script.push('\n');
+    let error = || AppError::internal("无法打开登录终端，请复制命令手动运行");
+    let mut file = tempfile::Builder::new().prefix("hourchord-cli-login-").suffix(".command")
+        .tempfile().map_err(|_| error())?;
+    file.write_all(script.as_bytes()).map_err(|_| error())?;
+    file.as_file().set_permissions(std::fs::Permissions::from_mode(0o700)).map_err(|_| error())?;
+    let path = file.into_temp_path();
+    let status = Command::new("/usr/bin/open").args(["-b", "com.apple.Terminal"])
+        .arg(&path).status().map_err(|_| error())?;
+    if !status.success() {
+        return Err(error());
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        drop(path);
+    });
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +307,15 @@ mod tests {
         assert!(!supported_path(std::path::Path::new(
             r"C:\unsafe%name\grok.cmd"
         )));
+    }
+
+    #[test]
+    fn mac_terminal_quotes_paths_as_data() {
+        use std::ffi::OsStr;
+        assert_eq!(
+            shell_literal(OsStr::new("/Users/Name's folder/$(literal)")).unwrap(),
+            "'/Users/Name'\"'\"'s folder/$(literal)'",
+        );
+        assert_eq!(shell_literal(OsStr::new("--oauth")).unwrap(), "'--oauth'");
     }
 }

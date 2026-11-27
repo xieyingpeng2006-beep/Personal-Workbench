@@ -8,6 +8,8 @@ mod experience_tests;
 mod file_import_tests;
 mod lyrics;
 mod metadata;
+#[cfg(any(target_os = "macos", test))]
+mod ogg_compat;
 #[cfg(test)]
 mod recovery_tests;
 mod scan;
@@ -26,6 +28,8 @@ pub struct LibraryState {
     mutation: tokio::sync::Mutex<()>,
     pub grants: asset::AssetGrants,
     pending_covers: std::sync::Mutex<std::collections::HashMap<String, PendingCover>>,
+    #[cfg(target_os = "macos")]
+    ogg_cache: tokio::sync::Mutex<Option<ogg_compat::CachedAudio>>,
 }
 
 struct PendingCover {
@@ -589,6 +593,22 @@ pub async fn library_remove_track(
 }
 
 #[tauri::command]
+pub async fn library_remove_tracks(
+    app: tauri::AppHandle,
+    databases: tauri::State<'_, DbInstances>,
+    state: tauri::State<'_, LibraryState>,
+    track_ids: Vec<String>,
+) -> Result<(), String> {
+    let _guard = state.mutation.lock().await;
+    let pool = database_pool(&databases).await?;
+    store::remove_tracks(&pool, &track_ids).await?;
+    for id in &track_ids {
+        report_cleanup(state.grants.revoke(id));
+    }
+    report_cleanup(collect_covers(&app, &pool, &state).await);
+    Ok(())
+}
+#[tauri::command]
 pub async fn library_remove_root(
     databases: tauri::State<'_, DbInstances>,
     state: tauri::State<'_, LibraryState>,
@@ -612,9 +632,20 @@ pub async fn library_resolve_playback(
     requests: tauri::State<'_, crate::requests::Requests>,
     track_id: String,
     request_id: String,
+    ogg_compatibility: Option<bool>,
 ) -> Result<LocalPlayback, String> {
     requests
         .run(window.label(), Some(request_id), async {
+            #[cfg(target_os = "macos")]
+            if ogg_compatibility.unwrap_or(true) {
+                let pool = database_pool(&databases).await?;
+                let track = store::find(&pool, &track_id).await?;
+                if ogg_compat::is_ogg(&track.canonical_path) {
+                    return ogg_compat::resolve(&window, &pool, &state, track).await;
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = ogg_compatibility;
             let _guard = state.mutation.lock().await;
             let track = store::find(&database_pool(&databases).await?, &track_id).await?;
             if !scan::audio_extension(std::path::Path::new(&track.canonical_path)) {
