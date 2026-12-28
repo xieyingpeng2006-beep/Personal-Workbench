@@ -115,7 +115,11 @@ async fn fetch_models(app: &tauri::AppHandle, provider: &str) -> Result<Vec<Valu
         return docs(provider, config["region"] == "global").await;
     }
     let (base, key, protocol) = crate::llm_providers::api_connection(app, provider)?;
-    let http = client(base.starts_with("http://"))?;
+    let http = if provider == "custom" {
+        crate::llm_providers::resolved_client(&base, Duration::from_secs(15)).await?
+    } else {
+        client(base.starts_with("http://"))?
+    };
     let url = format!("{base}/models");
     if protocol == Protocol::Messages {
         let mut all = Vec::new();

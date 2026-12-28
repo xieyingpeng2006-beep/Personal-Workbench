@@ -56,16 +56,40 @@ fn allowed_blob(url: &Url) -> bool {
     url.scheme() == "blob" && Url::parse(url.path()).is_ok_and(|origin| allowed(&origin))
 }
 fn export_link(url: &Url) -> bool {
-    secure_https(url)
-        && (url.path().to_ascii_lowercase().ends_with(".zip")
-            || url.query_pairs().any(|(key, value)| {
-                matches!(key.as_ref(), "filename" | "response-content-disposition")
-                    && value.to_ascii_lowercase().contains("deepseek_data")
-                    && value.to_ascii_lowercase().contains(".zip")
-            }))
+    if !secure_https(url) {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let bare = host.trim_matches(['[', ']']);
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        if !crate::public_web::public_ip(ip) {
+            return false;
+        }
+    } else {
+        let lower = bare.trim_end_matches('.').to_ascii_lowercase();
+        if !lower.contains('.')
+            || lower == "localhost"
+            || [".local", ".localhost", ".internal", ".home.arpa"]
+                .iter()
+                .any(|tail| lower.ends_with(tail))
+        {
+            return false;
+        }
+    }
+    url.path().to_ascii_lowercase().ends_with(".zip")
+        || url.query_pairs().any(|(key, value)| {
+            matches!(key.as_ref(), "filename" | "response-content-disposition")
+                && value.to_ascii_lowercase().contains("deepseek_data")
+                && value.to_ascii_lowercase().contains(".zip")
+        })
 }
-fn web_navigation(url: &Url) -> bool {
-    allowed(url) || allowed_blob(url) || export_link(url)
+fn page_navigation(url: &Url) -> bool {
+    allowed(url) || allowed_blob(url)
+}
+fn download_allowed(url: &Url) -> bool {
+    page_navigation(url) || export_link(url)
 }
 
 fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -156,7 +180,7 @@ fn handle_download(webview: Webview, event: DownloadEvent<'_>) -> bool {
     match event {
         DownloadEvent::Requested { url, destination } => {
             let name = download_name(destination);
-            if !(web_navigation(&url) || secure_https(&url) && is_deepseek_archive(&name)) {
+            if !(download_allowed(&url) || secure_https(&url) && is_deepseek_archive(&name)) {
                 notify("无法确认官网文件的下载来源。");
                 return false;
             }
@@ -208,7 +232,7 @@ fn download_popup(
     url: Url,
     features: NewWindowFeatures,
 ) -> NewWindowResponse<tauri::Wry> {
-    if url.as_str() != "about:blank" && !web_navigation(&url) {
+    if url.as_str() != "about:blank" && !download_allowed(&url) {
         return NewWindowResponse::Deny;
     }
     let started = Arc::new(AtomicBool::new(false));
@@ -221,7 +245,7 @@ fn download_popup(
     )
     .window_features(features)
     .visible(false)
-    .on_navigation(|url| url.as_str() == "about:blank" || web_navigation(url))
+    .on_navigation(|url| url.as_str() == "about:blank" || page_navigation(url))
     .on_new_window(|_, _| NewWindowResponse::Deny)
     .on_download(move |webview, event| {
         let finished = matches!(event, DownloadEvent::Finished { .. });
@@ -300,7 +324,7 @@ pub async fn agent_web_show(webview: Webview, owner: String, bounds: Bounds) -> 
             WebviewUrl::External("https://chat.deepseek.com/".parse().expect("constant URL")),
         )
         .disable_drag_drop_handler()
-        .on_navigation(web_navigation)
+        .on_navigation(page_navigation)
         .on_new_window(move |url, features| download_popup(&opener, url, features))
         .on_download(handle_download);
         #[cfg(target_os = "macos")]
@@ -497,16 +521,21 @@ mod tests {
             "https://cdn.deepseek.com/deepseek_data-test.zip",
             "https://storage.example/archive?response-content-disposition=attachment%3Bfilename%3Ddeepseek_data-test.zip",
         ] {
-            assert!(web_navigation(&Url::parse(value).unwrap()));
+            assert!(download_allowed(&Url::parse(value).unwrap()));
         }
         for value in [
             "blob:https://chat.deepseek.com.evil.test/123",
             "http://storage.example/archive.zip",
             "https://storage.example/other",
+            "https://127.0.0.1/deepseek_data-test.zip",
+            "https://internal.local/deepseek_data-test.zip",
             "file:///C:/archive.zip",
         ] {
-            assert!(!web_navigation(&Url::parse(value).unwrap()));
+            assert!(!download_allowed(&Url::parse(value).unwrap()));
         }
+        assert!(!page_navigation(&Url::parse("https://attacker.example/login.zip").unwrap()));
+        assert!(page_navigation(&Url::parse("https://chat.deepseek.com/").unwrap()));
+        assert!(page_navigation(&Url::parse("blob:https://chat.deepseek.com/123").unwrap()));
     }
 
     #[test]

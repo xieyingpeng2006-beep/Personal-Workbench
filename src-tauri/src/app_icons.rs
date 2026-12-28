@@ -99,33 +99,16 @@ fn normalise_target(target: &str) -> &str {
 }
 
 fn public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            !ip.is_private()
-                && !ip.is_loopback()
-                && !ip.is_link_local()
-                && !ip.is_broadcast()
-                && !ip.is_documentation()
-                && !ip.is_unspecified()
-                && !ip.is_multicast()
-                && !matches!(
-                    ip.octets(),
-                    [0, _, _, _]
-                        | [100, 64..=127, _, _]
-                        | [198, 18..=19, _, _]
-                        | [240..=255, _, _, _]
-                )
-        }
-        IpAddr::V6(ip) => {
-            let segments = ip.segments();
-            segments[0] & 0xe000 == 0x2000
-                && !(segments[0] == 0x2001 && segments[1] == 0x0db8)
-                && segments[0] != 0x2002
-        }
-    }
+    crate::public_web::public_ip(ip)
 }
 fn valid_url(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
+    let default_port = match url.scheme() {
+        "http" => Some(80),
+        "https" => Some(443),
+        _ => None,
+    };
+    default_port.is_some()
+        && url.port_or_known_default() == default_port
         && url.username().is_empty()
         && url.password().is_none()
         && url.host_str().is_some()
@@ -978,5 +961,27 @@ mod tests {
                 .unwrap();
             std::fs::write(path, bytes).unwrap();
         }
+    }
+
+    #[test]
+    fn public_ip_and_default_port_guards_reject_reserved_and_custom_ports() {
+        for blocked in [
+            "192.0.0.1",
+            "192.88.99.1",
+            "168.63.129.16",
+            "100.64.0.1",
+            "198.18.0.1",
+            "2001::1",
+            "3fff::1",
+        ] {
+            let ip: IpAddr = blocked.parse().unwrap();
+            assert!(!public(ip), "expected reserved IP {blocked} to be rejected");
+        }
+        assert!(public("1.1.1.1".parse().unwrap()));
+        assert!(valid_url(&Url::parse("https://example.com/favicon.ico").unwrap()));
+        assert!(valid_url(&Url::parse("http://example.com:80/favicon.ico").unwrap()));
+        assert!(valid_url(&Url::parse("https://example.com:443/favicon.ico").unwrap()));
+        assert!(!valid_url(&Url::parse("https://example.com:8443/favicon.ico").unwrap()));
+        assert!(!valid_url(&Url::parse("http://example.com:8080/favicon.ico").unwrap()));
     }
 }

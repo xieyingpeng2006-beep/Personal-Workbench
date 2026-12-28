@@ -69,7 +69,7 @@ export function verifiedWeatherReply(text: string, sources: WebReference[], expe
 }
 
 export const asksToStayOffline = (text: string) =>
-  /(?:不要|无需|不用|禁止|别)\s*(?:联网|打开|阅读|访问|抓取|读网[页站]|搜索网[页络])|\b(?:do not|don't)\s+(?:browse|open|fetch|visit|search the web)\b/i.test(text);
+  /(?:不要|无需|不用|禁止|别)\s*(?:联网|打开|阅读|访问|抓取|读网[页站]|搜索网[页络])|仅本地|只用本地|离线回答|\b(?:do not|don't)\s+(?:browse|open|fetch|visit|search the web)\b/i.test(text);
 
 export function publicLinks(text: string) {
   const links = new Set<string>();

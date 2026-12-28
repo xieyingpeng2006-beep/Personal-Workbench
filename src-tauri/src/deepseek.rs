@@ -236,6 +236,25 @@ fn protocol_request(base: &str, key: &str, protocol: Protocol, body: &serde_json
         .json(body))
 }
 
+async fn provider_protocol_request(
+    provider: &str,
+    base: &str,
+    key: &str,
+    protocol: Protocol,
+    body: &serde_json::Value,
+    timeout: std::time::Duration,
+) -> Result<reqwest::RequestBuilder, String> {
+    let client = if provider == "custom" {
+        crate::llm_providers::resolved_client(base, timeout).await?
+    } else {
+        build_client(base.starts_with("http://"))?
+    };
+    Ok(protocol
+        .authenticate(client.post(format!("{base}/{}", protocol.path())), key)
+        .timeout(timeout)
+        .json(body))
+}
+
 #[tauri::command]
 pub fn save_api_key(
     app: tauri::AppHandle,
@@ -313,14 +332,22 @@ pub async fn test_connection(
         None => crate::llm_providers::api_connection(&app, provider)?,
     };
     let body = protocol.body(body, &protocol.route(&base, options.model_id()))?;
-    let resp = protocol_request(&base, &key, protocol, &body)?
-        .timeout(std::time::Duration::from_secs(60))
-        .send()
-        .await
-        .map_err(|e| format!("网络错误: {}", e.without_url()))?;
+    let resp = provider_protocol_request(
+        provider,
+        &base,
+        &key,
+        protocol,
+        &body,
+        std::time::Duration::from_secs(60),
+    )
+    .await?
+    .send()
+    .await
+    .map_err(|e| format!("网络错误: {}", e.without_url()))?;
     let status = resp.status();
     if status.is_success() {
-        let data: serde_json::Value = resp.json().await.map_err(|_| "连接响应解析失败")?;
+        let data: serde_json::Value =
+            crate::requests::read_limited_json(resp, 8 * 1024 * 1024, "连接响应解析失败").await?;
         let reply = protocol.parse_reply(&data)?;
         let usage = reply.usage_received.then_some(reply.usage);
         let warning = record_usage(&app, &options, usage, started.elapsed()).await;
@@ -350,7 +377,8 @@ async fn get_balance_impl(app: tauri::AppHandle) -> Result<String, String> {
     if !status.is_success() {
         return Err(format!("HTTP {}", status.as_u16()));
     }
-    let data: serde_json::Value = resp.json().await.map_err(|_| "响应解析失败")?;
+    let data: serde_json::Value =
+        crate::requests::read_limited_json(resp, 8 * 1024 * 1024, "响应解析失败").await?;
     let info = data["balance_infos"]
         .as_array()
         .and_then(|a| a.first())
@@ -374,24 +402,31 @@ pub async fn chat(
     let started = std::time::Instant::now();
     let options = options.unwrap_or_default();
     options.validate()?;
-    let (base, key, protocol) = crate::llm_providers::api_connection(
-        &app,
-        crate::llm_providers::provider(options.provider.as_deref())?,
-    )?;
+    let p = crate::llm_providers::provider(options.provider.as_deref())?;
+    let (base, key, protocol) = crate::llm_providers::api_connection(&app, p)?;
     let msgs: Vec<serde_json::Value> = messages
         .iter()
         .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
         .collect();
     let body = protocol.body(options.body(msgs)?, &protocol.route(&base, options.model_id()))?;
-    let resp = protocol_request(&base, &key, protocol, &body)?
-        .send()
-        .await
-        .map_err(|e| format!("网络错误: {}", e.without_url()))?;
+    let resp = provider_protocol_request(
+        p,
+        &base,
+        &key,
+        protocol,
+        &body,
+        std::time::Duration::from_secs(600),
+    )
+    .await?
+    .send()
+    .await
+    .map_err(|e| format!("网络错误: {}", e.without_url()))?;
     let status = resp.status();
     if !status.is_success() {
         return Err(format!("HTTP {}", status.as_u16()));
     }
-    let data: serde_json::Value = resp.json().await.map_err(|_| "响应解析失败")?;
+    let data: serde_json::Value =
+        crate::requests::read_limited_json(resp, 8 * 1024 * 1024, "响应解析失败").await?;
     let reply = protocol.parse_reply(&data)?;
     let usage_warning = record_usage(
         &app,
@@ -455,10 +490,29 @@ pub struct ResearchOptions {
 
 impl ResearchOptions {
     fn apply(&self, body: &mut serde_json::Value, options: &ChatOptions) -> Result<(), String> {
+        if self.mode == "search" {
+            let model = options.model.to_ascii_lowercase();
+            match options.provider.as_deref() {
+                Some("qwen") if model.starts_with("qwen") && !model.starts_with("qwen3.8") && !model.starts_with("qwen4") => {
+                    body["enable_search"] = true.into();
+                    body["search_options"] = serde_json::json!({"forced_search":true,"enable_source":true});
+                    return Ok(());
+                }
+                Some("glm") if model.starts_with("glm-4") || model.starts_with("glm-5") => {
+                    body["tools"] = serde_json::json!([{"type":"web_search","web_search":{"enable":true,"search_result":true}}]);
+                    return Ok(());
+                }
+                Some("openai") if model == "gpt-5-search-api" => {
+                    body["web_search_options"] = serde_json::json!({});
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
         if !matches!(options.provider.as_deref(), None | Some("deepseek"))
             || options.model != MODEL
         {
-            return Err("联网工具需要官方 DeepSeek Flash 模型".into());
+            return Err("此模型不支持该联网方式，可输入「公共搜索 关键词」".into());
         }
         let mut tools = vec![serde_json::json!({"type":"deepseek_read_url","name":"deepseek_read_url"})];
         match self.mode.as_str() {
@@ -477,6 +531,45 @@ impl ResearchOptions {
 
 #[cfg(test)]
 mod hosted_research_tests {
+    #[test]
+    fn qwen_and_glm_search_do_not_send_desktop_tools() {
+        for (provider, model) in [("qwen","qwen-plus"), ("glm","glm-5.3-flash")] {
+            let options=ChatOptions{provider:Some(provider.into()),model:model.into(),..Default::default()};
+            let mut body=serde_json::json!({});
+            ResearchOptions {mode:"search".into(),title:false}.apply(&mut body,&options).unwrap();
+            if provider=="qwen" {assert_eq!(body["enable_search"],true)} else {assert_eq!(body["tools"][0]["type"],"web_search")}
+            assert!(body.get("tool_choice").is_none());
+        }
+    }
+    #[test]
+    fn hosted_search_appends_valid_citations() {
+        let mut stream=crate::sse::Completion{keep_deepseek_extension:true,..Default::default()};
+        stream.accept(r#"{"web_search":[{"link":"https://example.org","title":"GLM"}],"choices":[{"delta":{}}]}"#).unwrap();
+        stream.accept(r#"{"search_info":{"search_results":[{"url":"https://example.com","title":"Qwen"}]},"choices":[{"delta":{}}]}"#).unwrap();
+        assert_eq!(stream.annotations.as_array().unwrap().len(),2);
+    }
+    #[test]
+    fn openai_search_api_uses_web_search_options_and_annotations() {
+        let options = ChatOptions {
+            provider: Some("openai".into()),
+            model: "gpt-5-search-api".into(),
+            effort: "none".into(),
+        };
+        let config = ResearchOptions { mode: "search".into(), title: false };
+        let mut body = options
+            .stream_body(vec![serde_json::json!({"role":"user","content":"查资料"})], vec![])
+            .unwrap();
+        config.apply(&mut body, &options).unwrap();
+        assert_eq!(body["web_search_options"], serde_json::json!({}));
+        assert!(body.get("tools").is_none() || body["tools"].as_array().is_none_or(|a| a.is_empty()));
+        let wrong = ChatOptions { model: "gpt-5.4-mini".into(), ..options };
+        assert!(config.apply(&mut body.clone(), &wrong).is_err());
+        let mut stream = crate::sse::Completion { keep_deepseek_extension: true, ..Default::default() };
+        stream
+            .accept(r#"{"choices":[{"delta":{"annotations":[{"type":"url_citation","url_citation":{"url":"https://example.org/a","title":"OpenAI Search"}}]}}]}"#)
+            .unwrap();
+        assert_eq!(stream.annotations[0]["url_citation"]["url"], "https://example.org/a");
+    }
     use super::*;
 
     #[test]
@@ -524,7 +617,8 @@ pub async fn deepseek_research(
         if !response.status().is_success() {
             return Err(format!("联网请求失败 HTTP {}", response.status().as_u16()));
         }
-        let data: serde_json::Value = response.json().await.map_err(|_| "联网响应无效")?;
+        let data: serde_json::Value =
+            crate::requests::read_limited_json(response, 8 * 1024 * 1024, "联网响应无效").await?;
         let usage_warning = record_usage(&app, &options, crate::sse::parse_usage(&data["usage"]), started.elapsed()).await;
         let choice = &data["choices"][0];
         if choice["finish_reason"] == "content_filter" {
@@ -612,7 +706,9 @@ pub async fn deepseek_parse_document(
         if !response.status().is_success() {
             return Err(format!("文档解析失败 HTTP {}", response.status().as_u16()));
         }
-        let result: serde_json::Value = response.json().await.map_err(|_| "文档解析响应无效")?;
+        let result: serde_json::Value =
+            crate::requests::read_limited_json(response, 16 * 1024 * 1024, "文档解析响应无效")
+                .await?;
         result["id"].as_str().filter(|id| id.starts_with("file-") && id.len() <= 128 &&
             id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'))
             .map(str::to_owned).ok_or_else(|| "文档解析未返回有效文件编号".into())
@@ -641,7 +737,9 @@ pub async fn deepseek_transcribe(
         if !response.status().is_success() {
             return Err(format!("语音转写失败 HTTP {}", response.status().as_u16()));
         }
-        let result: serde_json::Value = response.json().await.map_err(|_| "语音转写响应无效")?;
+        let result: serde_json::Value =
+            crate::requests::read_limited_json(response, 8 * 1024 * 1024, "语音转写响应无效")
+                .await?;
         result["text"].as_str().filter(|value| !value.trim().is_empty() && value.len() <= 40000)
             .map(str::to_owned).ok_or_else(|| "语音转写未返回有效文本".into())
     }).await
@@ -697,10 +795,18 @@ async fn stream(
     let (base, key, protocol) = crate::llm_providers::api_connection(app, p)?;
     let route = protocol.route(&base, options.model_id());
     let body = protocol.body(body, &route)?;
-    let mut response = protocol_request(&base, &key, protocol, &body)?
-        .send()
-        .await
-        .map_err(|e| format!("网络错误: {}", e.without_url()))?;
+    let mut response = provider_protocol_request(
+        p,
+        &base,
+        &key,
+        protocol,
+        &body,
+        std::time::Duration::from_secs(600),
+    )
+    .await?
+    .send()
+    .await
+    .map_err(|e| format!("网络错误: {}", e.without_url()))?;
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
     }

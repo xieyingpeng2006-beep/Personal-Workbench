@@ -15,7 +15,7 @@ pub struct Metadata {
 }
 impl Metadata {
     pub fn validate(&self) -> Result<(), String> {
-        if !["local", "netease"].contains(&self.source.as_str())
+        if !["local", "netease", "kugou", "qqmusic"].contains(&self.source.as_str())
             || self.id.is_empty()
             || self.id.len() > 512
             || [&self.title, &self.artist, &self.album]
@@ -35,11 +35,15 @@ impl Metadata {
 
 pub fn online_url(value: &str) -> Result<reqwest::Url, String> {
     let mut url = reqwest::Url::parse(value).map_err(|_| "无效的在线封面地址")?;
-    let host = url.host_str().ok_or("在线封面缺少域名")?;
+    let host = url.host_str().ok_or("在线封面缺少域名")?.to_ascii_lowercase();
     if !(host.ends_with(".music.126.net")
         || host == "music.126.net"
         || host == "y.gtimg.cn"
-        || host == "qpic.y.qq.com")
+        || host == "qpic.y.qq.com"
+        || host == "kugou.com"
+        || host.ends_with(".kugou.com")
+        || host == "kgimg.com"
+        || host.ends_with(".kgimg.com"))
         || !["http", "https"].contains(&url.scheme())
         || !url.username().is_empty()
         || url.password().is_some()
@@ -281,14 +285,36 @@ mod tests {
                 .scheme(),
             "https"
         );
+        assert_eq!(
+            online_url("http://imge.kugou.com/stdmusic/480/cover.jpg")
+                .unwrap()
+                .as_str(),
+            "https://imge.kugou.com/stdmusic/480/cover.jpg"
+        );
+        assert_eq!(
+            online_url("https://c1.kgimg.com/custom/480/cover.jpg")
+                .unwrap()
+                .as_str(),
+            "https://c1.kgimg.com/custom/480/cover.jpg"
+        );
+        assert!(online_url("https://kgimg.com/custom/480/cover.jpg").is_ok());
+        assert!(online_url("https://kugou.com/custom/480/cover.jpg").is_ok());
         for url in [
             "file:///C:/secret.png",
             "http://127.0.0.1/a",
             "https://p1.music.126.net.evil.com/a",
+            "https://imge.kugou.com.evil.test/a",
+            "https://c1.kgimg.com.evil.test/a",
+            "https://evil-kugou.com/a",
+            "https://evilkgimg.com/a",
             "https://evil.com/a",
             "https://user:pass@p1.music.126.net/a",
             "https://p1.music.126.net:999/a",
             "https://music.126.net@evil.com/a",
+            "https://user:pass@imge.kugou.com/a",
+            "https://imge.kugou.com:999/a",
+            "https://imge.kugou.com@evil.com/a",
+            "https://www.kugou.com.evil.test/a",
         ] {
             assert!(online_url(url).is_err(), "{url}");
         }
@@ -305,6 +331,10 @@ mod tests {
         };
         assert!(metadata.validate().is_ok());
         metadata.source = "netease".into();
+        assert!(metadata.validate().is_ok());
+        metadata.source = "kugou".into();
+        assert!(metadata.validate().is_ok());
+        metadata.source = "qqmusic".into();
         assert!(metadata.validate().is_ok());
         metadata.source = "file".into();
         assert!(metadata.validate().is_err());

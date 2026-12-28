@@ -1,3 +1,4 @@
+import { changeTodo } from "./todoTiming";
 import { transactionAccounts } from "./finance";
 import { newId } from "./constants";
 import { removeRecordState } from "./recordChanges";
@@ -70,17 +71,14 @@ export function planAgentMutation(
           result: `未找到「${title}」或已完成`,
           undo_payload: null,
         };
-      next = {
-        ...state,
-        todo: state.todo.map((row) =>
-          row.id === item.id ? { ...row, 状态: "已完成" } : row,
-        ),
-      };
+      const change = changeTodo(state, { ...item, 状态: "已完成" });
+      next = change.next;
       undo = {
         kind: "todo",
         op: "update",
         id: item.id,
         before: { 状态: item.状态 },
+        ...(change.successor ? { successor: change.successor } : {}),
       };
       result = `已完成「${title}」`;
       break;

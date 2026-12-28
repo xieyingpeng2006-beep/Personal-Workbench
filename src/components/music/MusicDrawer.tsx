@@ -15,7 +15,7 @@ export function MusicDrawer({ open, side, title, children, onClose, onExited, re
     if (!open) {
       if (wasOpen.current && actions.current.restoreFocus) {
         const trigger = actions.current.returnFocus;
-        const fallback = document.querySelector<HTMLButtonElement>('.mp-mask:not(.hidden) .mp-bar [title="列表"]');
+        const fallback = document.querySelector<HTMLButtonElement>('.mp-mask:not(.hidden) .mp-bar [title="播放队列"]');
         (trigger?.isConnected && !trigger.closest('.mp-pure .mp-tabs') ? trigger : fallback)?.focus({ preventScroll: true });
       }
       wasOpen.current = false;

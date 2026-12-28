@@ -4,10 +4,12 @@ import { AppState, todayStr, monthStr } from "../../lib/types";
 import { Icon } from "../../lib/icons";
 import type { OpenModal } from "../../lib/constants";
 import { Checkbox, Tag, prioTag, Empty, FinanceSummary } from "../ui";
+import { BriefingPanel } from "../BriefingPanel";
+import type { BriefReport } from "../../lib/briefings";
 
-export function TodayView(props: { state: AppState; toggleTodo: (id: string) => void; openModal: OpenModal }) {
+export function TodayView(props: { state: AppState; toggleTodo: (id: string) => void; openModal: OpenModal; onAskBrief?: (report: BriefReport) => void; showToast?: (msg: string) => void }) {
   const { t: ui } = useLocale();
-  const { state, toggleTodo, openModal } = props;
+  const { state, toggleTodo, openModal, onAskBrief, showToast } = props;
   const today = todayStr();
   const overdue = useMemo(() => state.todo.filter((x) => x.状态 !== "已完成" && x.状态 !== "已取消" && x.截止日期 && x.截止日期 < today), [state.todo, today]);
   const todayTodos = useMemo(() => state.todo.filter((x) => x.状态 !== "已取消" && x.截止日期 === today), [state.todo, today]);
@@ -33,6 +35,8 @@ export function TodayView(props: { state: AppState; toggleTodo: (id: string) => 
         <div className="sub">{overdue.length} {ui("项逾期 ·", " overdue ·")} {pendingTodos.length} {ui("项今日待办 ·", " tasks today ·")} {todayEvents.length} {ui("个日程", " events")}</div>
         <div className="big-num">{overdue.length + pendingTodos.length + todayEvents.length} {ui("件事", " items")}</div>
       </div>
+
+      <BriefingPanel state={state} openModal={openModal} onAskBrief={onAskBrief} showToast={showToast} />
 
       <div className="card">
         <div className="card-h"><h2><Icon name="star" size={20} />{ui("今日聚焦", "Today's focus")}</h2><span className="muted" style={{ fontSize: 12 }}>{ui("每天只挑最重要的事", "Pick the most important things for today.")}</span></div>

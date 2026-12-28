@@ -1,3 +1,4 @@
+import { changeTodo } from "../lib/todoTiming";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -8,40 +9,43 @@ import { LS_KEY, newId } from "../lib/constants";
 import { planAgentMutation } from "../lib/agentMutations";
 import { removeRecordState, restoreUndo } from "../lib/recordChanges";
 import { toolPreview, type UndoPayload } from "../lib/tools";
-import { decodeBackup, encodeBackup } from "../lib/backup";
+import { decodeBackup, encodeBackup, type BusinessBackupExtras } from "../lib/backup";
 import { previewLegacyRepair } from "../lib/legacyRepair";
 import {
   initDb, loadAllFromDb, bulkWrite, saveSettingsToDb, hasStoredState, appendRecords, clearAllDb, commitStateChange,
   upsertSchedule, deleteSchedule, upsertTodo, deleteTodo, upsertTxn, deleteTxn, upsertAccount, deleteAccount,
+  commitFinanceImportBatch, undoFinanceImportBatch, type FinanceImportBatch,
 } from "../lib/db";
 
 function seedExamples(): AppState {
   const t = todayStr();
   const y = addDays(t, -1);
+  const nextDay = addDays(t, 1);
   return {
     schedule: [
-      { id: "ex-s1", 标题: "项目评审会", 日期: t, 开始时间: "10:00", 结束时间: "11:00", 全天: false, 地点: "线上会议", 备注: "", remind: false },
-      { id: "ex-s2", 标题: "周会", 日期: t, 开始时间: "15:00", 结束时间: "15:30", 全天: false, 地点: "会议室 A", 备注: "", remind: false },
+      { id: "ex-s1", 标题: "软件工程实践课堂答辩", 日期: t, 开始时间: "09:00", 结束时间: "10:00", 全天: false, 地点: "实验楼 B302", 备注: "重叠日程 1（09:00-10:00）", remind: true },
+      { id: "ex-s2", 标题: "代码走查与架构答疑", 日期: t, 开始时间: "09:30", 结束时间: "10:30", 全天: false, 地点: "线上会议", 备注: "重叠日程 2（09:30-10:30，24h 页并列）", remind: false },
+      { id: "ex-s3", 标题: "需求与测试复盘评审", 日期: t, 开始时间: "14:00", 结束时间: "15:00", 全天: false, 地点: "研讨室 A", 备注: "", remind: false },
+      { id: "ex-s4", 标题: "个人工作台结课演示日", 日期: t, 开始时间: "", 结束时间: "", 全天: true, 地点: "计算机工程学院", 备注: "全天独立区演示项", remind: false },
+      { id: "ex-s5", 标题: "项目文档与代码归档整理", 日期: nextDay, 开始时间: "10:00", 结束时间: "11:00", 全天: false, 地点: "图书馆研讨室", 备注: "", remind: false },
     ],
     todo: [
-      { id: "ex-t1", 标题: "交房租", 优先级: "P0", 截止日期: y, 状态: "待办", 备注: "逾期示例", parent_id: "", focus: true },
-      { id: "ex-t2", 标题: "写本周周报", 优先级: "P1", 截止日期: t, 状态: "待办", 备注: "", parent_id: "", focus: true },
-      { id: "ex-t3", 标题: "预约牙科检查", 优先级: "P2", 截止日期: t, 状态: "进行中", 备注: "", parent_id: "", focus: false },
-      { id: "ex-t3-1", 标题: "查保险公司报销范围", 优先级: "P3", 截止日期: "", 状态: "待办", 备注: "", parent_id: "ex-t3", focus: false },
+      { id: "ex-t1", 标题: "核对一对一答辩演示重点（日程/音乐/Agent）", 优先级: "P0", 截止日期: t, 状态: "待办", 备注: "今日聚焦演示项", parent_id: "", focus: true },
+      { id: "ex-t2", 标题: "整理阶段④测试日志与边界用例归档", 优先级: "P1", 截止日期: y, 状态: "待办", 备注: "昨日逾期待办", parent_id: "", focus: false },
+      { id: "ex-t3", 标题: "完成课程设计结课演示准备", 优先级: "P1", 截止日期: t, 状态: "进行中", 备注: "P1 父待办", parent_id: "", focus: false },
+      { id: "ex-t3-1", 标题: "梳理 SQLite 单连接事务与 Work 防线要点", 优先级: "P2", 截止日期: t, 状态: "待办", 备注: "P2 子待办", parent_id: "ex-t3", focus: false },
     ],
     txn: [
-      { id: "ex-f1", 类型: "收入", 金额: 12000, 分类: "工资", 账户: "借记卡", 日期: t, 备注: "本月工资" },
-      { id: "ex-f2", 类型: "支出", 金额: 32, 分类: "吃饭", 账户: "微信", 日期: t, 备注: "午饭" },
-      { id: "ex-f3", 类型: "支出", 金额: 158, 分类: "购物", 账户: "支付宝", 日期: y, 备注: "生活用品" },
+      { id: "ex-f1", 类型: "收入", 金额: 300, 分类: "兼职", 账户: "饭卡", 日期: t, 备注: "本月课程演示收入 ¥300" },
+      { id: "ex-f2", 类型: "支出", 金额: 50, 分类: "吃饭", 账户: "饭卡", 日期: t, 备注: "本月课程演示支出 ¥50（占预算 25%）" },
     ],
     accounts: [
-      { id: "acc-1", name: "现金", type: "现金", balance: 500, archived: false },
-      { id: "acc-2", name: "借记卡", type: "借记卡", balance: 8000, archived: false },
-      { id: "acc-3", name: "信用卡", type: "信用卡", balance: -1200, archived: false },
-      { id: "acc-4", name: "微信", type: "电子钱包", balance: 320, archived: false },
-      { id: "acc-5", name: "支付宝", type: "电子钱包", balance: 600, archived: false },
+      { id: "acc-1", name: "饭卡", type: "现金", balance: 250, archived: false },
+      { id: "acc-2", name: "招行储蓄卡", type: "借记卡", balance: 5000, archived: false },
+      { id: "acc-3", name: "支付宝", type: "电子钱包", balance: 420, archived: false },
+      { id: "acc-4", name: "微信", type: "电子钱包", balance: 310, archived: false },
     ],
-    settings: { budget: 5000, reduceTransparency: false, taskFile: "" },
+    settings: { budget: 200, reduceTransparency: false, taskFile: "" },
   };
 }
 
@@ -169,6 +173,13 @@ export function useAppState() {
     const found = s[kind].find((x) => x.id === id);
     if (!found) throw new Error("记录不存在");
     const updated = { ...found, ...patch } as ScheduleEvent | TodoItem | Txn;
+    if (kind === "todo") {
+      const { next, successor } = changeTodo(s, updated as TodoItem);
+      if (successor) await commitStateChange(s, next);
+      else await upsertTodo(updated as TodoItem);
+      commit(next);
+      return;
+    }
     await persistUpsert(kind, updated);
     commit({ ...s, [kind]: s[kind].map((x) => x.id === id ? updated : x) } as AppState);
   }), [commit, mutate]);
@@ -214,8 +225,11 @@ export function useAppState() {
     const cur = s.todo.find((x) => x.id === id);
     if (!cur) throw new Error("待办不存在");
     const status: TodoStatus = cur.状态 === "已完成" ? "待办" : "已完成";
-    await upsertTodo({ ...cur, 状态: status });
-    commit({ ...s, todo: s.todo.map((x) => x.id === id ? { ...x, 状态: status } : x) });
+    const updated = { ...cur, 状态: status };
+    const { next, successor } = changeTodo(s, updated);
+    if (successor) await commitStateChange(s, next);
+    else await upsertTodo(updated);
+    commit(next);
   }), [commit, mutate]);
 
   const setTodoStatus = useCallback((id: string, status: TodoStatus) => updateRecord("todo", id, { 状态: status }), [updateRecord]);
@@ -284,10 +298,43 @@ export function useAppState() {
     commit({ ...s, schedule: [...batch.schedule, ...s.schedule], todo: [...batch.todo, ...s.todo], txn: [...batch.txn, ...s.txn] });
   }), [commit, mutate]);
 
+  const commitCsvImport = useCallback((txnsInput: import("../lib/types").TxnInput[], newAccountsInput: AccountInput[], sourceName: string): Promise<FinanceImportBatch> => mutate(async () => {
+    const txns: Txn[] = txnsInput.map((input) => ({ ...input, id: newId() }));
+    const newAccounts: Account[] = newAccountsInput.map((input) => ({ ...input, id: newId() }));
+    const batch = await commitFinanceImportBatch(txns, newAccounts, sourceName);
+    const s = stateRef.current;
+    commit({ ...s, accounts: [...newAccounts, ...s.accounts], txn: [...txns, ...s.txn] });
+    return batch;
+  }), [commit, mutate]);
+
+  const undoCsvImportBatch = useCallback((
+    batchId: string,
+    deleteTxnIds: string[],
+    confirmedSnapshots?: Txn[],
+    expected?: { expectedAbsentIds?: string[]; expectedModifiedSnapshots?: Txn[] },
+  ) => mutate(async () => {
+    const unique = new Set(deleteTxnIds);
+    await undoFinanceImportBatch(
+      batchId,
+      [...unique],
+      confirmedSnapshots || expected
+        ? { ...(confirmedSnapshots ? { confirmedSnapshots } : {}), ...(expected ?? {}) }
+        : undefined,
+    );
+    const s = stateRef.current;
+    commit({ ...s, txn: s.txn.filter((t) => !unique.has(t.id)) });
+  }), [commit, mutate]);
+
   const clearData = useCallback(() => {
     const task = mutate(async () => {
-      await clearAllDb();
+      const result = await clearAllDb();
       commit({ ...stateRef.current, schedule: [], todo: [], txn: [], accounts: [] });
+      if (result?.failedAudioFiles) {
+        // 清空的数据库提交已经成功，提示失败也不能阻断空状态提交和随后的刷新。
+        try {
+          window.alert("业务记录已清空。仍有 " + result.failedAudioFiles + " 个录音未能清理，可在设置中重试。");
+        } catch { /* ignore */ }
+      }
     });
     clearing.current = true;
     // Successful clearing is followed by a reload. Block new writes until then.
@@ -295,11 +342,11 @@ export function useAppState() {
     return task;
   }, [commit, mutate]);
 
-  const restoreBackup = useCallback((candidate: AppState) => mutate(async () => {
-    const next = decodeBackup(encodeBackup(candidate), stateRef.current).state;
-    await bulkWrite(next);
-    commit(next);
-    showToast("业务备份已恢复");
+  const restoreBackup = useCallback((candidate: AppState, extras?: BusinessBackupExtras) => mutate(async () => {
+    const decoded = decodeBackup(encodeBackup(candidate, extras), stateRef.current);
+    await bulkWrite(decoded.state, decoded.extras);
+    commit(decoded.state);
+    showToast(decoded.extras ? "完整业务备份已恢复" : "业务备份已恢复");
   }), [commit, mutate, showToast]);
 
   const repairLegacyData = useCallback((expected: AppState) => mutate(async () => {
@@ -316,6 +363,6 @@ export function useAppState() {
     createRecord, updateRecord, removeRecord,
     toggleTodo, setTodoStatus, moveEvent, toggleFocus,
     createAccount, updateAccount, removeAccount,
-    setBudget, setTaskFile, toggleReduce, changeTransparency, importRecords, clearData, runAgentAction, undoAgentAction, restoreBackup,
+    setBudget, setTaskFile, toggleReduce, changeTransparency, importRecords, commitCsvImport, undoCsvImportBatch, clearData, runAgentAction, undoAgentAction, restoreBackup,
   };
 }

@@ -62,8 +62,10 @@ it("does not announce import success when the batch fails", async () => {
   const importRecords = vi.fn().mockRejectedValue(new Error("locked"));
   const { container } = render(<SettingsView keepPlayerDock onChangePlayerDock={vi.fn()} rhythmMode="album" onChangeRhythmMode={vi.fn()} state={state} setBudget={() => {}} toggleReduce={() => {}}
     showToast={toast} importRecords={importRecords} clearData={vi.fn()} darkMode={false} setDarkMode={() => {}} restoreBackup={vi.fn()} repairLegacyData={vi.fn()} />);
-  const file = { text: async () => '日期,金额,类型\n2026-10-06,10,支出\n2026-10-06,20,收入' };
+  const file = { name: "bill.csv", text: async () => '日期,金额,类型\n2026-10-06,10,支出\n2026-10-06,20,收入' };
   fireEvent.change(container.querySelector("#csvImportFile")!, { target: { files: [file] } });
+  const confirmBtn = await screen.findByRole("button", { name: /确认导入 2 条流水/ });
+  fireEvent.click(confirmBtn);
   await waitFor(() => expect(toast).toHaveBeenCalled());
   expect(importRecords).toHaveBeenCalledOnce();
   expect(importRecords.mock.calls[0][0]).toHaveLength(2);

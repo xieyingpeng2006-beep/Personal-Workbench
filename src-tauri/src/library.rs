@@ -12,6 +12,7 @@ mod metadata;
 mod ogg_compat;
 #[cfg(test)]
 mod recovery_tests;
+pub mod refresh;
 mod scan;
 mod store;
 mod tasks;
@@ -300,6 +301,7 @@ pub async fn library_pick_folder(app: tauri::AppHandle) -> Result<Option<String>
 
 #[tauri::command]
 pub async fn library_list(
+    verify_ids: Option<Vec<String>>,
     app: tauri::AppHandle,
     state: tauri::State<'_, LibraryState>,
     databases: tauri::State<'_, DbInstances>,
@@ -307,7 +309,42 @@ pub async fn library_list(
     let _guard = state.mutation.lock().await;
     let pool = database_pool(&databases).await?;
     report_cleanup(collect_covers(&app, &pool, &state).await);
-    store::list(&pool).await
+    let mut snapshot = store::list(&pool).await?;
+    drop(_guard);
+    let Some(ids) = verify_ids else {
+        return Ok(snapshot);
+    };
+    let ids: std::collections::HashSet<_> = ids.into_iter().collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        verify_availability(&mut snapshot, &ids);
+        snapshot
+    })
+    .await
+    .map_err(store::storage)
+}
+
+/// Re-check the real file for every explicitly requested track. The stored
+/// availability can be stale in both directions: a file may have moved away
+/// while the database still says available, or come back after a rescan marked
+/// it missing. Only the requested ids are touched so a favorites/queue check
+/// never has to touch the whole library.
+fn verify_availability(
+    snapshot: &mut store::LibrarySnapshot,
+    ids: &std::collections::HashSet<String>,
+) {
+    for track in &mut snapshot.tracks {
+        if !ids.contains(&track.id) {
+            continue;
+        }
+        track.availability = match std::fs::metadata(&track.canonical_path) {
+            Ok(meta) if meta.is_file() && std::fs::File::open(&track.canonical_path).is_ok() => {
+                "available"
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing",
+            _ => "unreadable",
+        }
+        .into();
+    }
 }
 
 #[tauri::command]
@@ -825,12 +862,70 @@ mod tests {
             artists: Vec::new(),
             album: None,
             duration_ms: Some(1000),
+            added_at: 1,
             availability: "available".into(),
             lyric_path: Some(scan::canonical(&folder.0.join("中文.lrc")).unwrap().1),
             cover_key: None,
             cover_source: "none".into(),
             cover_edited: false,
         }
+    }
+    fn verified_track(id: &str, canonical_path: &str, availability: &str) -> store::LibraryTrack {
+        store::LibraryTrack {
+            id: id.into(),
+            canonical_path: canonical_path.into(),
+            title: id.into(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: Some(1000),
+            added_at: 1,
+            availability: availability.into(),
+            lyric_path: None,
+            cover_key: None,
+            cover_source: "none".into(),
+            cover_edited: false,
+        }
+    }
+    #[test]
+    fn verify_ids_recheck_real_files_and_heal_missing_rows() {
+        use std::collections::HashSet;
+        let folder = Folder::new();
+        let audio = folder.0.join("song.wav");
+        wav(&audio);
+        let canonical = scan::canonical(&audio).unwrap().1;
+        let missing_path = folder.0.join("gone.wav").to_string_lossy().into_owned();
+        let mut snapshot = store::LibrarySnapshot {
+            roots: Vec::new(),
+            tracks: vec![
+                verified_track("audio", &canonical, "available"),
+                verified_track("untouched", &canonical, "missing"),
+                verified_track("gone", &missing_path, "available"),
+            ],
+        };
+        let ids: HashSet<String> = ["audio".to_string(), "gone".to_string(), "absent".to_string()]
+            .into_iter()
+            .collect();
+        verify_availability(&mut snapshot, &ids);
+        assert_eq!(snapshot.tracks[0].availability, "available");
+        // 未请求的条目保留数据库状态：核验不会顺带扫描整个曲库。
+        assert_eq!(snapshot.tracks[1].availability, "missing");
+        assert_eq!(snapshot.tracks[2].availability, "missing");
+
+        std::fs::remove_file(&audio).unwrap();
+        verify_availability(&mut snapshot, &ids);
+        assert_eq!(snapshot.tracks[0].availability, "missing");
+
+        // 数据库中已记为 missing 的曲目，在文件被外部移回后也能于核验时恢复。
+        snapshot.tracks[0].availability = "missing".into();
+        wav(&audio);
+        verify_availability(&mut snapshot, &ids);
+        assert_eq!(snapshot.tracks[0].availability, "available");
+
+        // 目录或不可打开的目标不能冒充可播文件。
+        std::fs::remove_file(&audio).unwrap();
+        std::fs::create_dir(&audio).unwrap();
+        verify_availability(&mut snapshot, &ids);
+        assert_eq!(snapshot.tracks[0].availability, "unreadable");
     }
     #[test]
     fn registered_sibling_lyrics_load_and_missing_lyrics_are_graceful() {

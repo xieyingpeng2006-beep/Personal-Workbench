@@ -186,15 +186,38 @@ fn validated_target(value: &str) -> Result<String, String> {
     #[cfg(not(target_os = "macos"))]
     {
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or_default();
-        if !path.is_absolute()
-            || !path.is_file()
-            || !["exe", "lnk"]
-                .iter()
-                .any(|ext| extension.eq_ignore_ascii_case(ext))
+        if !["exe", "lnk"]
+            .iter()
+            .any(|ext| extension.eq_ignore_ascii_case(ext))
         {
             return Err("请选择有效的 HTTP(S) 链接、EXE 程序或 LNK 快捷方式".into());
         }
-        Ok(value.to_string())
+        #[cfg(target_os = "windows")]
+        {
+            let resolved = local_app_file(path)
+                .ok_or_else(|| "请选择本机磁盘上有效的 EXE 程序或 LNK 快捷方式".to_string())?;
+            let resolved_ext = resolved
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default();
+            if !["exe", "lnk"]
+                .iter()
+                .any(|ext| resolved_ext.eq_ignore_ascii_case(ext))
+            {
+                return Err("请选择有效的 HTTP(S) 链接、EXE 程序或 LNK 快捷方式".into());
+            }
+            resolved
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "启动路径格式无效".into())
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if !path.is_absolute() || !path.is_file() {
+                return Err("请选择有效的 HTTP(S) 链接、EXE 程序或 LNK 快捷方式".into());
+            }
+            Ok(value.to_string())
+        }
     }
 }
 
@@ -474,6 +497,12 @@ mod tests {
             "https://example.invalid/\nver",
         ] {
             assert!(validated_target(value).is_err());
+        }
+        #[cfg(target_os = "windows")]
+        {
+            assert!(validated_target(r"\\attacker\share\evil.exe").is_err());
+            assert!(validated_target(r"\\attacker\share\evil.lnk").is_err());
+            assert!(validated_target(r"\\?\UNC\attacker\share\evil.exe").is_err());
         }
     }
 }

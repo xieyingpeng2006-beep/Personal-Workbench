@@ -20,6 +20,7 @@ export type Priority = "P0" | "P1" | "P2" | "P3";
 export type TodoStatus = "待办" | "进行中" | "已完成" | "已取消";
 
 export interface TodoItem {
+  timing?: import("./todoTiming").Timing;
   id: string;
   标题: string;
   优先级: Priority;
@@ -65,12 +66,28 @@ export interface AppState {
   settings: Settings;
 }
 
-export type ViewKey = "today" | "schedule" | "timeline" | "todo" | "finance" | "plan" | "review" | "agent" | "usage" | "settings";
+export type ViewKey = "today" | "schedule" | "timeline" | "todo" | "finance" | "journal" | "plan" | "review" | "agent" | "usage" | "settings";
 
 export interface ScheduleDraft {
   date: string;
   start?: string;
   end?: string;
+  allDay?: boolean;
+  title?: string;
+  location?: string;
+  note?: string;
+  attachments?: AttachmentMeta[];
+}
+
+export interface TodoDraft {
+  date?: string;
+  start?: string;
+  dueTime?: string;
+  title?: string;
+  location?: string;
+  note?: string;
+  priority?: Priority;
+  attachments?: AttachmentMeta[];
 }
 
 /* 新增/写入时不含 id 的输入类型 */

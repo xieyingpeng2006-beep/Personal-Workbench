@@ -711,3 +711,28 @@ fn reveal_uses_registered_canonical_file_and_rejects_removed_missing_and_directo
             .starts_with("[file_missing]"));
     });
 }
+
+#[test]
+fn refresh_existing_track_preserves_edits_unless_explicitly_replaced() {
+    tauri::async_runtime::block_on(async {
+        let folder = Folder::new();
+        let path = folder.0.join("sample.wav");
+        tagged_audio(&path, "old", 1);
+        let pool = database().await;
+        import(&pool, &folder.0).await;
+        let id = store::list(&pool).await.unwrap().tracks[0].id.clone();
+        sqlx::query("UPDATE music_local_track SET title='manual',metadata_edited=1")
+            .execute(&pool).await.unwrap();
+        tagged_audio(&path, "new", 2);
+        std::fs::write(folder.0.join("sample.lrc"), "[00:00]歌词").unwrap();
+        let read = |apply, keep| super::refresh::read_tags(&pool, &id, apply, keep);
+        assert_eq!(read(false, false).await.unwrap().track.title, "manual");
+        let saved = read(true, true).await.unwrap().track;
+        assert_eq!(saved.title, "manual");
+        assert!(saved.lyric_path.is_some());
+        let replaced = read(true, false).await.unwrap().track;
+        assert_eq!(replaced.album.as_deref(), Some("new"));
+        assert_eq!(replaced.id, id);
+        assert_eq!(replaced.title, "同一首歌");
+    });
+}

@@ -1,9 +1,10 @@
 //! Official web requests only. Never resolve through another source or log credentials/URLs.
 mod cloud;
 use super::{account::read_cookie, http::mclient, netease::artist::Artist, MusicItem};
+use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::OnceLock, time::Duration};
+use std::{collections::{BTreeMap, HashSet}, sync::OnceLock, time::Duration};
 
 const WEB_SIGNING_SALT: &str = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"; // Public infSign.min.js protocol constant, not an account secret.
 static MID: OnceLock<String> = OnceLock::new();
@@ -38,21 +39,136 @@ fn input(value: &str) -> Result<&str, String> {
     Ok(value)
 }
 fn image(v: &Value) -> String {
-    let raw = text(v).replace("{size}", "480");
+    // Kugou artwork templates use both the literal and URL-encoded size marker.
+    // Port of Android OnlineImageCache.sanitizeImageUrl + coverCandidates sizing.
+    static SIZE: OnceLock<regex::Regex> = OnceLock::new();
+    let source = text(v);
+    let sized = SIZE
+        .get_or_init(|| regex::Regex::new(r"(?i)\{size\}|%7Bsize%7D").expect("valid artwork size pattern"))
+        .replace_all(source.trim(), "480")
+        .into_owned();
+    let raw = sized
+        .strip_prefix("//")
+        .map(|rest| format!("https://{rest}"))
+        .unwrap_or(sized);
     let Ok(mut url) = reqwest::Url::parse(&raw) else {
         return String::new();
     };
+    let host = url.host_str().map(str::to_ascii_lowercase).unwrap_or_default();
+    let trusted = host == "kugou.com"
+        || host.ends_with(".kugou.com")
+        || host == "kgimg.com"
+        || host.ends_with(".kgimg.com");
     if !matches!(url.scheme(), "http" | "https")
-        || !url
-            .host_str()
-            .is_some_and(|h| {
-                h == "kugou.com" || h.ends_with(".kugou.com") || h == "c1.kgimg.com"
-            })
+        || !trusted
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
     {
         return String::new();
     }
     let _ = url.set_scheme("https");
     url.into()
+}
+fn push_cover(out: &mut Vec<String>, value: Option<&Value>) {
+    if out.len() >= 4 {
+        return;
+    }
+    let Some(url) = value.map(image).filter(|url| !url.is_empty()) else {
+        return;
+    };
+    if !out.contains(&url) {
+        out.push(url);
+    }
+}
+/// Port of Android `kugouCovers` + `coverCandidates`: safe, deduplicated, first four.
+fn cover_candidates(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for field in ["cover", "Image", "image", "img", "album_cover", "album_img"] {
+        push_cover(&mut out, v.get(field));
+    }
+    for album in ["albuminfo", "album"] {
+        if let Some(row) = v.get(album).filter(|row| row.is_object()) {
+            for field in ["cover", "pic", "picUrl", "image", "img", "sizable_cover"] {
+                push_cover(&mut out, row.get(field));
+            }
+        }
+    }
+    if let Some(row) = v.get("trans_param") {
+        push_cover(&mut out, row.get("union_cover"));
+    }
+    out.truncate(4);
+    out
+}
+fn order_key(row: &Value, field: &str) -> Option<i64> {
+    row.get(field)
+        .and_then(number)
+        .and_then(|value| i64::try_from(value).ok())
+}
+/// Port of Android `orderKugouPlaylistRows`. Applied only after every page is
+/// collected: unique `sort`/`position` ascending, otherwise cloud-only
+/// `addtime`/`add_time` descending, otherwise the official response order.
+fn order_kugou_rows(rows: Vec<Value>, cloud: bool) -> Vec<Value> {
+    for field in ["sort", "position"] {
+        let Some(keys) = rows.iter().map(|row| order_key(row, field)).collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        if keys.iter().all(|key| *key >= 0) && keys.iter().collect::<HashSet<_>>().len() == rows.len() {
+            let mut order: Vec<usize> = (0..rows.len()).collect();
+            order.sort_by_key(|index| keys[*index]);
+            return order.into_iter().map(|index| rows[index].clone()).collect();
+        }
+    }
+    if cloud {
+        for field in ["addtime", "add_time"] {
+            let Some(keys) = rows.iter().map(|row| order_key(row, field)).collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            if keys.iter().all(|key| *key > 0) && keys.iter().collect::<HashSet<_>>().len() > 1 {
+                let mut order: Vec<usize> = (0..rows.len()).collect();
+                order.sort_by(|a, b| keys[*b].cmp(&keys[*a]));
+                return order.into_iter().map(|index| rows[index].clone()).collect();
+            }
+        }
+    }
+    rows
+}
+const MAX_COVER_LOOKUPS: usize = 12;
+/// Bounded, best-effort artwork lookup for Kugou snapshots saved without a pic.
+/// Uses the existing signed songinfo request; individual failures are silent.
+pub(super) async fn resolve_covers(
+    app: &tauri::AppHandle,
+    ids: Vec<String>,
+) -> Vec<super::ResolvedArtwork> {
+    let mut seen = HashSet::new();
+    let ids: Vec<String> = ids
+        .into_iter()
+        .filter(|id| input(id).is_ok() && seen.insert(id.clone()))
+        .take(MAX_COVER_LOOKUPS)
+        .collect();
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let lookups = ids.into_iter().map(|id| {
+        let app = app.clone();
+        async move {
+            let data = tokio::time::timeout(Duration::from_secs(6), info(&app, &id))
+                .await
+                .ok()?
+                .ok()?;
+            let pic = cover_candidates(&data["data"]).into_iter().next()?;
+            Some(super::ResolvedArtwork { id, pic })
+        }
+    });
+    let found: Vec<Option<super::ResolvedArtwork>> = tokio::time::timeout(
+        Duration::from_secs(12),
+        futures_util::stream::iter(lookups).buffer_unordered(4).collect(),
+    )
+    .await
+    .unwrap_or_default();
+    found.into_iter().flatten().collect()
 }
 pub(super) fn cookie_fields(cookie: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -252,7 +368,7 @@ fn song(v: &Value) -> Result<MusicItem, String> {
                 .or_else(|| v.get("album_name"))
                 .unwrap_or(&Value::Null),
         ),
-        pic: image(v.get("Image").unwrap_or(&v["trans_param"]["union_cover"])),
+        pic: cover_candidates(v).into_iter().next().unwrap_or_default(),
         duration_ms: number(&v["Duration"])
             .map(|n| n.saturating_mul(1000))
             .or_else(|| number(&v["timelength"]))
@@ -463,12 +579,8 @@ pub(super) async fn playlist_detail(id: &str, total: u64) -> Result<Detail, Stri
     if text(&meta["id"]) != id {
         return Err(invalid());
     }
-    let songs: Vec<MusicItem> = data
-        .as_array()
-        .ok_or_else(invalid)?
-        .iter()
-        .map(song)
-        .collect::<Result<_, _>>()?;
+    let ordered = order_kugou_rows(data.as_array().ok_or_else(invalid)?.clone(), false);
+    let songs: Vec<MusicItem> = ordered.iter().map(song).collect::<Result<_, _>>()?;
     let complete = songs.len() as u64 == total;
     Ok(Detail {
         id: id.into(),
@@ -534,5 +646,169 @@ mod tests {
         assert!(image(&Value::String("https://kugou.com.evil.test/x".into())).is_empty());
         assert_eq!(image(&Value::String("http://c1.kgimg.com/custom/{size}/cover.jpg".into())), "https://c1.kgimg.com/custom/480/cover.jpg");
         assert!(image(&Value::String("https://c1.kgimg.com.evil.test/x".into())).is_empty());
+    }
+    #[test]
+    fn kugou_artwork_accepts_trusted_hosts_sizes_and_rejects_forgeries() {
+        assert_eq!(
+            image(&Value::String("http://imge.kugou.com/stdmusic/%7Bsize%7D/cover.jpg".into())),
+            "https://imge.kugou.com/stdmusic/480/cover.jpg"
+        );
+        assert_eq!(
+            image(&Value::String("//c1.kgimg.com/custom/{size}/cover.jpg".into())),
+            "https://c1.kgimg.com/custom/480/cover.jpg"
+        );
+        assert_eq!(
+            image(&Value::String("https://kgimg.com/custom/{size}/cover.jpg".into())),
+            "https://kgimg.com/custom/480/cover.jpg"
+        );
+        assert_eq!(
+            image(&Value::String("https://kugou.com/custom/{size}/cover.jpg".into())),
+            "https://kugou.com/custom/480/cover.jpg"
+        );
+        for value in [
+            "https://imge.kugou.com.evil.test/x.jpg",
+            "https://c1.kgimg.com.evil.test/x.jpg",
+            "https://evil-kugou.com/x.jpg",
+            "https://evilkgimg.com/x.jpg",
+            "https://user:pass@imge.kugou.com/x.jpg",
+            "https://imge.kugou.com:8443/x.jpg",
+            "https://imge.kugou.com@evil.test/x.jpg",
+            "ftp://imge.kugou.com/x.jpg",
+            "file:///C:/cover.jpg",
+            "javascript:alert(1)",
+        ] {
+            assert!(image(&Value::String(value.into())).is_empty(), "{value}");
+        }
+    }
+    #[test]
+    fn kugou_cover_candidates_follow_android_field_order_dedupe_and_cap() {
+        let official = "https://imge.kugou.com/stdmusic/480/20261030/cover.jpg";
+        let row = serde_json::json!({
+            "cover": "https://imge.kugou.com.evil.test/x.jpg",
+            "album_cover": "http://imge.kugou.com/stdmusic/%7Bsize%7D/20261030/cover.jpg",
+            "albuminfo": {
+                "cover": official,
+                "pic": "https://imge.kugou.com/stdmusic/{size}/pic.jpg",
+                "picUrl": "https://imge.kugou.com/stdmusic/{size}/pic-url.jpg",
+                "image": "https://imge.kugou.com/stdmusic/{size}/image.jpg",
+                "img": "https://imge.kugou.com/stdmusic/{size}/img.jpg",
+                "sizable_cover": "https://imge.kugou.com/stdmusic/{size}/sizable.jpg"
+            },
+            "album": { "cover": "https://imge.kugou.com/stdmusic/{size}/album.jpg" },
+            "trans_param": { "union_cover": "https://c1.kgimg.com/custom/{size}/union.jpg" }
+        });
+        assert_eq!(
+            cover_candidates(&row),
+            vec![
+                official.to_string(),
+                "https://imge.kugou.com/stdmusic/480/pic.jpg".to_string(),
+                "https://imge.kugou.com/stdmusic/480/pic-url.jpg".to_string(),
+                "https://imge.kugou.com/stdmusic/480/image.jpg".to_string(),
+            ]
+        );
+        let fallback = cover_candidates(&serde_json::json!({
+            "Image": "https://bad.test/x.jpg",
+            "album": { "cover": "https://c1.kgimg.com/{size}/album.jpg" },
+            "trans_param": { "union_cover": "https://imge.kugou.com/stdmusic/{size}/union.jpg" }
+        }));
+        assert_eq!(
+            fallback,
+            vec![
+                "https://c1.kgimg.com/480/album.jpg".to_string(),
+                "https://imge.kugou.com/stdmusic/480/union.jpg".to_string(),
+            ]
+        );
+        let s = song(&serde_json::json!({
+            "EMixSongID": "abc12", "SongName": "歌",
+            "cover": "https://bad.test/x.jpg",
+            "albuminfo": { "cover": official }
+        }))
+        .unwrap();
+        assert_eq!(s.pic, official);
+    }
+    fn named(rows: &[Value]) -> Vec<&str> {
+        rows.iter().map(|row| row["name"].as_str().unwrap()).collect()
+    }
+    #[test]
+    fn order_kugou_rows_uses_unique_sort_or_position_across_pages() {
+        // Two pages shuffled together: ordering is applied after all rows exist.
+        let rows = vec![
+            serde_json::json!({"name": "p1-3", "sort": 3}),
+            serde_json::json!({"name": "p1-1", "sort": 1}),
+            serde_json::json!({"name": "p2-2", "sort": 2}),
+            serde_json::json!({"name": "p2-0", "sort": 0}),
+        ];
+        assert_eq!(
+            named(&order_kugou_rows(rows.clone(), true)),
+            ["p2-0", "p1-1", "p2-2", "p1-3"]
+        );
+        assert_eq!(
+            named(&order_kugou_rows(rows, false)),
+            ["p2-0", "p1-1", "p2-2", "p1-3"]
+        );
+        // Duplicate sort is not a usable position; unique `position` takes over.
+        let by_position = vec![
+            serde_json::json!({"name": "c", "sort": 1, "position": 2}),
+            serde_json::json!({"name": "a", "sort": 1, "position": 0}),
+            serde_json::json!({"name": "b", "sort": 0, "position": 1}),
+        ];
+        assert_eq!(named(&order_kugou_rows(by_position, true)), ["a", "b", "c"]);
+        // Position-only rows still order; negative or repeated positions fall back to input.
+        let by_position_only = vec![
+            serde_json::json!({"name": "second", "position": 1}),
+            serde_json::json!({"name": "first", "position": 0}),
+        ];
+        assert_eq!(named(&order_kugou_rows(by_position_only, false)), ["first", "second"]);
+        let repeated = vec![
+            serde_json::json!({"name": "x", "position": 1}),
+            serde_json::json!({"name": "y", "position": 1}),
+        ];
+        assert_eq!(named(&order_kugou_rows(repeated, false)), ["x", "y"]);
+        let negative = vec![
+            serde_json::json!({"name": "x", "sort": 1}),
+            serde_json::json!({"name": "y", "sort": -1}),
+        ];
+        assert_eq!(named(&order_kugou_rows(negative, false)), ["x", "y"]);
+    }
+    #[test]
+    fn order_kugou_rows_cloud_uses_complete_addition_times_descending() {
+        let rows = vec![
+            serde_json::json!({"name": "old", "sort": 0, "addtime": 100}),
+            serde_json::json!({"name": "new", "sort": 0, "addtime": 200}),
+        ];
+        assert_eq!(named(&order_kugou_rows(rows.clone(), true)), ["new", "old"]);
+        // Public playlists never reorder by addtime.
+        assert_eq!(named(&order_kugou_rows(rows.clone(), false)), ["old", "new"]);
+        let same_time = vec![
+            serde_json::json!({"name": "a", "addtime": 200}),
+            serde_json::json!({"name": "b", "addtime": 200}),
+        ];
+        assert_eq!(named(&order_kugou_rows(same_time, true)), ["a", "b"]);
+        let fallback_field = vec![
+            serde_json::json!({"name": "older", "add_time": 10}),
+            serde_json::json!({"name": "newer", "add_time": 20}),
+        ];
+        assert_eq!(named(&order_kugou_rows(fallback_field, true)), ["newer", "older"]);
+        let incomplete = vec![
+            serde_json::json!({"name": "missing", "addtime": 50}),
+            serde_json::json!({"name": "zero", "addtime": 0}),
+        ];
+        assert_eq!(named(&order_kugou_rows(incomplete, true)), ["missing", "zero"]);
+    }
+    #[test]
+    fn order_kugou_rows_keeps_official_order_without_complete_keys() {
+        let rows = vec![
+            serde_json::json!({"name": "first"}),
+            serde_json::json!({"name": "second"}),
+            serde_json::json!({"name": "third"}),
+        ];
+        assert_eq!(named(&order_kugou_rows(rows.clone(), true)), ["first", "second", "third"]);
+        assert_eq!(named(&order_kugou_rows(rows, false)), ["first", "second", "third"]);
+        // Valid sort wins over addtime even on cloud lists.
+        let mixed = vec![
+            serde_json::json!({"name": "later-sort", "sort": 1, "addtime": 100}),
+            serde_json::json!({"name": "earlier-sort", "sort": 0, "addtime": 200}),
+        ];
+        assert_eq!(named(&order_kugou_rows(mixed, true)), ["earlier-sort", "later-sort"]);
     }
 }

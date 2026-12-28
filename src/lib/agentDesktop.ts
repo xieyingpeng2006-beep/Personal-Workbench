@@ -1,3 +1,4 @@
+import { orderedPlaylist } from "./music/playlistOrder";
 import { indexLibraryTrack, libraryQuery, musicSearchKey, playbackMatches } from "./music/librarySearch";
 import { invoke } from "@tauri-apps/api/core";
 import { launchCatalogApp, loadApps } from "./apps";
@@ -207,7 +208,7 @@ export async function runDesktopTool(host: DesktopToolHost, cache: Map<string, S
   };
   const playlistItems = async (platform: SourceId, id: string) => {
     if (platform === "local") {
-      const items = await playlists.items(id, ctx);
+      const items = orderedPlaylist(await playlists.items(id, ctx), id);
       return { items, complete: true, total: items.length };
     }
     const detail = await musicService.playlistDetail(id, ctx, platform);
@@ -302,7 +303,7 @@ export async function runDesktopTool(host: DesktopToolHost, cache: Map<string, S
       }
       const status = verifyPlaying(songs[0]);
       const changedLoop = songs.length > 1 && player.mode === "one";
-      if (changedLoop) player.toggleMode();
+      if (changedLoop) player.setMode("all");
       const upcoming = player.queue.slice(1).map(songSummary);
       const receipt = [
         "正在播放" + trackLabel(status.song ?? songSummary(songs[0])) + (songs[0].source === "local" ? "" : "（" + musicSourceName[songs[0].source as SourceId] + "）") + "。",
@@ -315,7 +316,7 @@ export async function runDesktopTool(host: DesktopToolHost, cache: Map<string, S
       const action = choice(args, "action", playbackActions);
       if (action === "volume") player.setVolume(numeric(args.value, 100) / 100);
       else if (action === "loop_all" || action === "loop_one") {
-        if (player.mode !== (action === "loop_all" ? "all" : "one")) player.toggleMode();
+        player.setMode(action === "loop_all" ? "all" : "one");
       } else {
         if (!player.song) throw Error("尚未选择歌曲");
         if (action === "pause") {
@@ -399,17 +400,17 @@ export async function runDesktopTool(host: DesktopToolHost, cache: Map<string, S
       if (!songs.length) throw Error("歌单里没有可播放的歌曲");
       if (name === "copy_online_playlist") {
         if (!complete) throw Error(`平台只返回 ${items.length}/${total} 首，未保存不完整的副本`);
-        const committed = await playlists.add(null, songs, field(args, "name", 80));
+        const committed = await playlists.add(null, songs, field(args, "name", 80), true);
         if (!committed.persisted) throw Error("后端未确认歌单保存");
         window.dispatchEvent(new Event("wb-playlists-changed"));
         return committed;
       }
       if (offline && songs.some(song => song.source !== "local")) throw Error("歌单含在线歌曲，请选择仅含本地歌曲的歌单。");
-      await player.playPlaylist(songs, 0, combined);
+      await player.playPlaylist(songs, 0, combined, platform === "local" ? id : null);
       check();
       const status = verifyPlaying(songs[0]);
       const changedLoop = songs.length > 1 && player.mode === "one";
-      if (changedLoop) player.toggleMode();
+      if (changedLoop) player.setMode("all");
       return { ...playbackStatus(), selected: songs.length, total, complete, receipt: "正在播放" + trackLabel(status.song ?? songSummary(songs[0])) + "。已排入 " + songs.length + " 首。" + (changedLoop ? "已切换为列表循环。" : "") + (!complete ? "平台仅返回了部分曲目。" : "") };
     }
     case "edit_music_playlist": {

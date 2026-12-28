@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, ViewKey, money, type ScheduleDraft } from "../lib/types";
+import { AppState, ViewKey, money, type ScheduleDraft, type TodoDraft } from "../lib/types";
+import { todoLocation } from "../lib/todoTiming";
 
 export function useAppDialogs(state: AppState, setView: (view: ViewKey) => void) {
-  const [modal, setModal] = useState<{ type: "schedule" | "todo" | "txn"; id?: string; parentId?: string; scheduleDraft?: ScheduleDraft } | null>(null);
+  const [modal, setModal] = useState<{ type: "schedule" | "todo" | "txn"; id?: string; parentId?: string; scheduleDraft?: ScheduleDraft; todoDraft?: TodoDraft } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
@@ -34,6 +35,7 @@ export function useAppDialogs(state: AppState, setView: (view: ViewKey) => void)
 
   const openModal = useCallback((type: "schedule" | "todo" | "txn", id?: string, parentId?: string) => setModal({ type, id, parentId }), []);
   const openSchedule = useCallback((scheduleDraft: ScheduleDraft) => setModal({ type: "schedule", scheduleDraft }), []);
+  const openTodo = useCallback((todoDraft: TodoDraft) => setModal({ type: "todo", todoDraft }), []);
   const closeModal = useCallback(() => setModal(null), []);
   /* 全局搜索结果 */
   const searchResults = useMemo(() => {
@@ -43,7 +45,8 @@ export function useAppDialogs(state: AppState, setView: (view: ViewKey) => void)
     const out: { type: string; icon: string; title: string; sub: string; action: () => void }[] = [];
     for (const x of state.todo) {
       if (out.length === 40) break;
-      if (hit(x.标题, x.备注, x.优先级)) out.push({ type: "待办", icon: "check", title: x.标题, sub: `${x.状态} · ${x.优先级} · ${x.截止日期 || "无截止"}`, action: () => { setView("todo"); setSearchOpen(false); } });
+      const loc = todoLocation(x);
+      if (hit(x.标题, x.备注, x.优先级, loc)) out.push({ type: "待办", icon: "check", title: x.标题, sub: `${x.状态} · ${x.优先级} · ${x.截止日期 || "无截止"}${loc ? " · " + loc : ""}`, action: () => { setView("todo"); setSearchOpen(false); } });
     }
     for (const x of state.schedule) {
       if (out.length === 40) break;
@@ -56,5 +59,5 @@ export function useAppDialogs(state: AppState, setView: (view: ViewKey) => void)
     return out;
   }, [searchQuery, state.todo, state.schedule, state.txn, setView]);
 
-  return { modal, openModal, openSchedule, closeModal, appsManage, setAppsManage, searchOpen, setSearchOpen, searchQuery, setSearchQuery, searchResults, searchInputRef, helpOpen, setHelpOpen };
+  return { modal, openModal, openSchedule, openTodo, closeModal, appsManage, setAppsManage, searchOpen, setSearchOpen, searchQuery, setSearchQuery, searchResults, searchInputRef, helpOpen, setHelpOpen };
 }

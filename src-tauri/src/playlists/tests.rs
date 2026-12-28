@@ -119,6 +119,102 @@ fn qqmusic_snapshots_roundtrip_with_artwork() {
 }
 
 #[test]
+fn kugou_snapshots_roundtrip_with_artwork() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        let mut value = entry("mix_123_0123456789ABCDEF0123456789ABCDEF");
+        value.song.source = "kugou".into();
+        value.song.pic = "http://imge.kugou.com/stdmusic/480/cover.jpg".into();
+        let saved = commit(&pool, None, Some("酷狗歌单".into()), vec![value], 0, false)
+            .await
+            .unwrap();
+        let rows = items(&pool, &saved.id).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].song.source, "kugou");
+        assert_eq!(
+            rows[0].song.pic,
+            "https://imge.kugou.com/stdmusic/480/cover.jpg"
+        );
+        let summaries = list(&pool).await.unwrap();
+        assert_eq!(summaries[0].track_count, 1);
+        assert_eq!(
+            summaries[0].artwork.as_ref().unwrap().pic,
+            "https://imge.kugou.com/stdmusic/480/cover.jpg"
+        );
+        pool.close().await;
+    });
+}
+
+#[test]
+fn kugou_artwork_repair_only_fills_matching_empty_snapshots() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        let mut kugou = entry("mix_123_0123456789ABCDEF0123456789ABCDEF");
+        kugou.song.source = "kugou".into();
+        kugou.song.pic = String::new();
+        let mut other = entry("456");
+        other.song.pic = String::new();
+        let saved = commit(
+            &pool,
+            None,
+            Some("旧快照歌单".into()),
+            vec![kugou, other],
+            0,
+            false,
+        )
+        .await
+        .unwrap();
+        let repairs = vec![
+            ArtworkRepair {
+                song_id: "mix_123_0123456789ABCDEF0123456789ABCDEF".into(),
+                pic: "http://imge.kugou.com/stdmusic/480/one.jpg".into(),
+            },
+            ArtworkRepair {
+                song_id: "456".into(),
+                pic: "https://imge.kugou.com/stdmusic/480/wrong-source.jpg".into(),
+            },
+            ArtworkRepair {
+                song_id: "mix_123_0123456789ABCDEF0123456789ABCDEF".into(),
+                pic: "https://imge.kugou.com.evil.test/forged.jpg".into(),
+            },
+        ];
+        assert_eq!(update_artwork(&pool, &saved.id, &repairs).await.unwrap(), 1);
+        let rows = items(&pool, &saved.id).await.unwrap();
+        assert_eq!(
+            rows[0].song.pic,
+            "https://imge.kugou.com/stdmusic/480/one.jpg"
+        );
+        assert_eq!(rows[0].song.name, "歌曲");
+        assert!(rows[1].song.pic.is_empty());
+        assert_eq!(
+            list(&pool).await.unwrap()[0].artwork.as_ref().unwrap().pic,
+            "https://imge.kugou.com/stdmusic/480/one.jpg"
+        );
+        // Repairing is idempotent and never overwrites an existing cover.
+        let again = vec![ArtworkRepair {
+            song_id: "mix_123_0123456789ABCDEF0123456789ABCDEF".into(),
+            pic: "https://imge.kugou.com/stdmusic/480/two.jpg".into(),
+        }];
+        assert_eq!(update_artwork(&pool, &saved.id, &again).await.unwrap(), 0);
+        assert_eq!(
+            items(&pool, &saved.id).await.unwrap()[0].song.pic,
+            "https://imge.kugou.com/stdmusic/480/one.jpg"
+        );
+        let many: Vec<_> = (0..=MAX_ARTWORK_REPAIRS)
+            .map(|_| ArtworkRepair {
+                song_id: "mix_123_0123456789ABCDEF0123456789ABCDEF".into(),
+                pic: "https://imge.kugou.com/stdmusic/480/x.jpg".into(),
+            })
+            .collect();
+        assert!(update_artwork(&pool, &saved.id, &many)
+            .await
+            .unwrap_err()
+            .contains("过多"));
+        pool.close().await;
+    });
+}
+
+#[test]
 fn m3u_folder_picker_reports_audio_only_folder_and_accepts_one_playlist() {
     let folder = Folder::new();
     fs::write(folder.0.join("song.mp3"), "audio").unwrap();
@@ -195,6 +291,69 @@ fn crud_deduplicates_and_keeps_order_without_persisting_urls() {
                 .unwrap(),
             0
         );
+    });
+}
+#[test]
+fn new_additions_prepend_in_batch_order_without_disturbing_manual_order() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool().await;
+        let created = commit(
+            &pool,
+            None,
+            Some("新歌在前".into()),
+            vec![entry("a"), entry("b")],
+            0,
+            false,
+        )
+        .await
+        .unwrap();
+        let initial = items(&pool, &created.id).await.unwrap();
+        assert_eq!(
+            initial.iter().map(|row| row.song.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        assert!(initial[0].added_at > initial[1].added_at);
+        let original_b = initial[1].added_at;
+
+        // A new batch is placed above the existing order as a block.
+        let second = commit(
+            &pool,
+            Some(created.id.clone()),
+            None,
+            vec![entry("c"), entry("d")],
+            0,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.added, 2);
+        let rows = items(&pool, &created.id).await.unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.song.id.as_str()).collect::<Vec<_>>(),
+            ["c", "d", "a", "b"]
+        );
+        assert!(rows[1].added_at > rows[2].added_at);
+        assert_eq!(rows[3].added_at, original_b);
+
+        // Existing and in-batch duplicates do not move rows or duplicate work.
+        let third = commit(
+            &pool,
+            Some(created.id.clone()),
+            None,
+            vec![entry("d"), entry("e"), entry("e")],
+            0,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!((third.added, third.duplicates), (1, 2));
+        let rows = items(&pool, &created.id).await.unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.song.id.as_str()).collect::<Vec<_>>(),
+            ["e", "c", "d", "a", "b"]
+        );
+        assert!(rows[0].added_at > rows[1].added_at);
+        assert_eq!(list(&pool).await.unwrap()[0].track_count, 5);
     });
 }
 #[test]
@@ -429,6 +588,74 @@ fn combined_playlist_persists_track_sources_artwork_and_batch_order() {
             ["qqmusic", "kugou", "netease", "netease"]);
         assert_eq!(reordered[0].song.pic, "https://y.gtimg.cn/music/cover.jpg");
         assert_eq!(reordered[0].song.id, reordered[2].song.id);
+        let summary = summaries.iter().find(|row| row.id == saved.id).unwrap();
+        assert!(summary.sources.contains(&"netease".to_string()));
+        assert!(summary.sources.contains(&"qqmusic".to_string()));
+        assert!(summary.sources.contains(&"kugou".to_string()));
+        // 原子全量重排：忽略重复与未知 ID，未列出的自动接在末尾
+        let desired = vec![
+            reordered[3].id.clone(),
+            "non-existent-id".into(),
+            reordered[3].id.clone(),
+            reordered[1].id.clone(),
+        ];
+        reorder_items(&pool, &saved.id, &desired).await.unwrap();
+        let after_reorder = items(&pool, &saved.id).await.unwrap();
+        assert_eq!(
+            after_reorder.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            [
+                reordered[3].id.as_str(),
+                reordered[1].id.as_str(),
+                reordered[0].id.as_str(),
+                reordered[2].id.as_str()
+            ]
+        );
         pool.close().await;
+    });
+}
+
+#[test]
+fn upgrade_preserves_identity_and_track_order() {
+    tauri::async_runtime::block_on(async {
+        let db = pool().await;
+        let folder = Folder::new();
+        let p1 = folder.0.join("one.wav");
+        let p2 = folder.0.join("two.wav");
+        std::fs::write(&p1, b"1").unwrap();
+        std::fs::write(&p2, b"2").unwrap();
+        let p1 = std::fs::canonicalize(&p1).unwrap().to_str().unwrap().to_string();
+        let p2 = std::fs::canonicalize(&p2).unwrap().to_str().unwrap().to_string();
+        sqlx::query("INSERT INTO music_local_track(id,canonical_path,path_key,title,file_size,mtime,added_at,last_seen_at) VALUES('l1',?,?,'本地一',1,1,1,1),('l2',?,?,'本地二',1,1,1,1)")
+            .bind(&p1).bind(&p1).bind(&p2).bind(&p2).execute(&db).await.unwrap();
+        let local_entries = vec![
+            Entry { song: Song { source: "local".into(), id: "l1".into(), ..song("0") }, path: Some(p1) },
+            Entry { song: Song { source: "local".into(), id: "l2".into(), ..song("0") }, path: Some(p2) },
+        ];
+        let saved = commit(&db, None, Some("原歌单".into()), local_entries, 0, false).await.unwrap();
+        assert!(!list(&db).await.unwrap()[0].combined);
+        let ids = |rows: Vec<Item>| rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
+        let before = ids(items(&db, &saved.id).await.unwrap());
+        upgrade(&db, &saved.id).await.unwrap();
+        let lists = list(&db).await.unwrap();
+        assert!(lists[0].combined);
+        assert_eq!(lists[0].name, "原歌单");
+        assert_eq!(lists[0].id, saved.id);
+        assert!(upgrade(&db, &saved.id).await.is_err());
+        assert_eq!(before, ids(items(&db, &saved.id).await.unwrap()));
+    });
+}
+
+#[test]
+fn adding_online_track_to_local_playlist_auto_upgrades_combined_flag() {
+    tauri::async_runtime::block_on(async {
+        let db = pool().await;
+        let id = save(&db, None, "纯本地歌单".into(), false).await.unwrap();
+        assert!(!list(&db).await.unwrap().iter().find(|p| p.id == id).unwrap().combined);
+        let added = commit(&db, Some(id.clone()), None, vec![entry("online-1")], 0, false)
+            .await
+            .unwrap();
+        assert_eq!(added.added, 1);
+        assert!(list(&db).await.unwrap().iter().find(|p| p.id == id).unwrap().combined);
+        db.close().await;
     });
 }

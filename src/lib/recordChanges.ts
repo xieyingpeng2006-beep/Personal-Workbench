@@ -27,6 +27,18 @@ export function restoreUndo(state: AppState, undo: UndoPayload): AppState {
   const kind = undo.kind;
   if (undo.op === "create") return removeRecordState(state, kind, undo.id);
   if (undo.op === "update") {
+    if (undo.kind === "todo" && undo.successor) {
+      const row = state.todo.find(t => t.id === undo.successor!.id);
+      // Database hydration can reorder properties and normalize empty attachment lists.
+      const signature = (t: TodoItem) => JSON.stringify([
+        t.id, t.标题, t.状态, t.优先级, t.截止日期, t.备注, t.focus, t.parent_id,
+        t.timing?.time, t.timing?.start, t.timing?.remindAtStart, t.timing?.advance, t.timing?.repeat, t.timing?.anchor, t.timing?.previous,
+        (t.attachments ?? []).map(a => [a.name, a.dataUrl]),
+      ]);
+      if (row && (signature(row) !== signature(undo.successor) || state.todo.some(t => t.parent_id === row.id)))
+        throw Error("下一期待办已更改，未自动撤销");
+      state = removeRecordState(state, "todo", undo.successor.id);
+    }
     if (!state[kind].some((item) => item.id === undo.id))
       throw Error("原记录已删除，无法撤销修改");
     return {

@@ -167,7 +167,7 @@ fn sync_window_label(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_window(MAIN) {
         let visible = window.is_visible()? && !window.is_minimized()?;
         let state = app.state::<SystemIntegration>();
-        let inner = state.inner.lock().expect("system integration poisoned");
+        let inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(tray) = &inner.tray {
             tray.window.set_text(if visible {
                 "隐藏窗口"
@@ -347,7 +347,7 @@ pub fn shutdown(app: &AppHandle) {
     #[cfg(windows)]
     {
         let state = app.state::<SystemIntegration>();
-        let mut inner = state.inner.lock().expect("system integration poisoned");
+        let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(task) = inner.media_task.take() {
             task.abort();
         }

@@ -44,20 +44,20 @@ it("manual binding is used after a fresh local lookup finds no lyrics", async ()
   expect((await service.lyrics(wanted,ctx())).lrc).toBe(lrc);
   expect(local.lyrics).toHaveBeenCalledOnce(); expect(netease.search).not.toHaveBeenCalled();
 });
-it("fresh local lyrics bypass stale manual bindings and database cache on every reload", async () => {
+it("fresh local lyrics remain available when binding storage is unavailable", async () => {
   const {service,local,netease}=adapters();
   vi.mocked(invoke).mockRejectedValue(Error("cache unavailable"));
   vi.mocked(local.lyrics).mockResolvedValueOnce({status:"available",lrc:"[00:00]新外挂"}).mockResolvedValueOnce({status:"available",lrc:"[00:00]修改后"});
   expect((await service.lyrics(wanted,ctx())).lrc).toContain("新外挂");
   expect((await service.lyrics(wanted,ctx(),{force:true})).lrc).toContain("修改后");
-  expect(local.lyrics).toHaveBeenCalledTimes(2); expect(invoke).not.toHaveBeenCalled(); expect(netease.search).not.toHaveBeenCalled();
+  expect(local.lyrics).toHaveBeenCalledTimes(2); expect(invoke).toHaveBeenCalledTimes(2); expect(netease.search).not.toHaveBeenCalled();
 });
 it("same-name local LRC wins over SQLite automatic cache and metadata changes are sent to storage", async () => {
   const {service,local,netease}=adapters();
   vi.mocked(local.lyrics).mockResolvedValue({status:"available",lrc:"[00:00]本地"});
   vi.mocked(invoke).mockResolvedValue({binding:null,cache:{lrc,expires_at:Date.now()+1000},generation:0});
   expect((await service.lyrics(wanted,ctx())).lrc).toContain("本地"); expect(netease.search).not.toHaveBeenCalled();
-  expect(invoke).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenCalledWith("lyric_state", expect.anything());
   vi.mocked(local.lyrics).mockResolvedValue(none);
   await service.lyrics(wanted,ctx());
   expect(invoke).toHaveBeenCalledWith("lyric_state",expect.objectContaining({metadataKey:JSON.stringify([wanted.title,wanted.artists,wanted.durationMs])}));
@@ -117,4 +117,13 @@ it("cancellation before cache submission sends no write and explicit bindings ar
   expect(vi.mocked(invoke).mock.calls.some(([command])=>command==="lyric_cache_put")).toBe(false);
   await lyricStore.bind(wanted.ref,{kind:"imported_lrc",lrc,selected_source:null,selected_id:null});
   expect(invoke).toHaveBeenCalledWith("lyric_bind",expect.objectContaining({target:{source:"local",id:"local"}}));
+});
+
+it("uses a manual binding even with a local LRC and falls back after reset", async () => {
+  const {service,local}=adapters();
+  vi.mocked(local.lyrics).mockResolvedValue({status:"available",lrc:"[00:00]磁盘"});
+  vi.mocked(invoke).mockResolvedValueOnce({binding:{kind:"imported_lrc",lrc},cache:null,generation:1})
+    .mockResolvedValue({binding:null,cache:null,generation:2});
+  expect((await service.lyrics(wanted,ctx(),{force:true})).lrc).toBe(lrc);
+  expect((await service.lyrics(wanted,ctx())).lrc).toContain("磁盘");
 });

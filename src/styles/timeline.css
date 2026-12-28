@@ -257,3 +257,44 @@
   .timeline-date { min-height: 36px; }
   .timeline-strip-cell { max-height: 48px; }
 }
+
+/* 日程 ⇄ 24h 表待办融合与实时角标 */
+.timeline-date-dots { display:inline-flex; gap:3px; margin-top:2px; }
+.timeline-date-dots i { width:4px; height:4px; border-radius:50%; display:block; }
+.timeline-date-dots .dot-schedule { background:var(--timeline-blue); }
+.timeline-date-dots .dot-todo { background:#d47a1c; }
+
+.timeline-chip {
+  display:flex; align-items:center; gap:5px;
+}
+.timeline-chip-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.timeline-event-head {
+  display:flex; align-items:center; gap:4px; width:100%; min-width:0;
+}
+.timeline-event-head strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.timeline-todo-check {
+  flex:none; width:15px; height:15px; padding:0; border-radius:50%;
+  border:1.5px solid currentColor; background:transparent; color:inherit;
+  display:inline-grid; place-items:center; cursor:pointer;
+}
+.timeline-todo-check svg { opacity:0; transition:opacity .12s; }
+.timeline-todo-check.done { background:#2b9e5b; border-color:#2b9e5b; color:#fff; }
+.timeline-todo-check.done svg { opacity:1; }
+.timeline-badge {
+  flex:none; font-size:10px; font-weight:650; line-height:1;
+  padding:2px 5px; border-radius:999px;
+  background:color-mix(in srgb, var(--block-color) 20%, transparent);
+  color:var(--block-text);
+}
+.timeline-badge.done {
+  background:rgba(43,158,91,.18);
+  color:#1f7a44;
+}
+[data-theme="dark"] .timeline-badge.done {
+  background:rgba(82,214,138,.22);
+  color:#8ff0b8;
+}
+.timeline-chip.is-completed, .timeline-event.is-completed { opacity:.72; }
+.timeline-chip.is-completed .timeline-chip-title,
+.timeline-event.is-completed .timeline-event-head strong { text-decoration:line-through; }
+.timeline-event-location { display:inline-flex; align-items:center; gap:3px; opacity:.86; }

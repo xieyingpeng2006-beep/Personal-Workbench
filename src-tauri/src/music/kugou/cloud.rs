@@ -212,7 +212,7 @@ fn track(v: &Value) -> Result<MusicItem, String> {
         name,
         artist,
         album: clean(&v["albuminfo"]["name"]),
-        pic: image(&v["cover"]),
+        pic: cover_candidates(v).into_iter().next().unwrap_or_default(),
         duration_ms: number(&v["timelen"])
             .filter(|n| *n <= i64::MAX as u64)
             .ok_or_else(invalid)? as i64,
@@ -260,9 +260,15 @@ pub(super) async fn detail(app: &tauri::AppHandle, pid: &str) -> Result<Detail, 
             for row in rows {
                 let file_id = text(&row["fileid"]);
                 if file_id.is_empty() || !seen.insert(file_id) { return Err("[invalid_response] 酷狗歌曲分页重复，暂不替换播放队列".into()); }
-                all.push(track(row)?);
+                all.push(row.clone());
             }
-            if all.len() as u64 == meta.track_count { return Ok(Detail { id: meta.id, name: meta.name, track_count: meta.track_count, cover_img_url: meta.cover_img_url, creator: meta.creator, play_count: None, songs: all, complete: true, notice: String::new() }); }
+            if all.len() as u64 == meta.track_count {
+                // Official parallel-save order is not guaranteed across pages; sort the
+                // complete set exactly like Android before exposing page/queue order.
+                let ordered = order_kugou_rows(all, true);
+                let songs = ordered.iter().map(track).collect::<Result<Vec<_>, _>>()?;
+                return Ok(Detail { id: meta.id, name: meta.name, track_count: meta.track_count, cover_img_url: meta.cover_img_url, creator: meta.creator, play_count: None, songs, complete: true, notice: String::new() });
+            }
             if empty || all.len() as u64 > meta.track_count { return Err("[unavailable] 酷狗未返回完整歌单，请刷新后重试".into()); }
         }
         Err(invalid())
@@ -304,5 +310,34 @@ mod tests {
                 .1,
             0
         );
+    }
+    #[test]
+    fn cloud_pages_are_ordered_after_collection_and_use_album_or_union_artwork() {
+        let row = |file: &str, mix: u64, name: &str, sort: i64| json!({
+            "fileid": file, "mixsongid": mix, "hash": "0123456789abcdef0123456789abcdef",
+            "name": format!("歌手 - {name}"), "singerinfo": [{"name": "歌手"}],
+            "albuminfo": {"name": "专辑"}, "timelen": 1000, "sort": sort
+        });
+        let mut first = row("f1", 11, "一", 1);
+        first["albuminfo"]["cover"] = json!("http://imge.kugou.com/stdmusic/{size}/one.jpg");
+        let mut third = row("f3", 31, "三", 3);
+        third["cover"] = json!("https://imge.kugou.com.evil.test/x.jpg");
+        let mut second = row("f2", 21, "二", 2);
+        second["cover"] = json!("https://bad.test/x.jpg");
+        second["trans_param"] = json!({"union_cover": "https://c1.kgimg.com/{size}/union.jpg"});
+        let mut fourth = row("f4", 41, "四", 4);
+        fourth["album"] = json!({"sizable_cover": "https://kgimg.com/custom/%7Bsize%7D/four.jpg"});
+        // Page one arrives as sort 3,1 and page two as sort 4,2.
+        let rows: Vec<Value> = [third, first, fourth, second].into_iter().collect();
+        let ordered = order_kugou_rows(rows, true);
+        let songs = ordered.iter().map(track).collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(
+            songs.iter().map(|song| song.name.as_str()).collect::<Vec<_>>(),
+            ["一", "二", "三", "四"]
+        );
+        assert_eq!(songs[0].pic, "https://imge.kugou.com/stdmusic/480/one.jpg");
+        assert_eq!(songs[1].pic, "https://c1.kgimg.com/480/union.jpg");
+        assert!(songs[2].pic.is_empty());
+        assert_eq!(songs[3].pic, "https://kgimg.com/custom/480/four.jpg");
     }
 }

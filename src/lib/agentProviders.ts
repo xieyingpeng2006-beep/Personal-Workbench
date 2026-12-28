@@ -15,12 +15,12 @@ export const AGENT_PROVIDERS = [
   { id: "kimi", model: "kimi-k3.1-pro" },
   { id: "glm", model: "glm-5.3-flash" },
   { id: "qwen", model: "qwen3.8-flash" },
-  { id: "custom", model: "" },
   { id: "codex", model: "gpt-6.1-sol" },
   { id: "grok", model: "grok-4.7" },
   { id: "openai", model: "gpt-5.4-mini" },
   { id: "xai", model: "grok-4.7" },
   { id: "gemini", model: "gemini-3.8-flash" },
+  { id: "custom", model: "" },
 ] as const;
 export type AgentProvider = typeof AGENT_PROVIDERS[number]["id"];
 export function isAgentProvider(value: unknown): value is AgentProvider {

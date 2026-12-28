@@ -50,9 +50,14 @@ export function AgentQuoteActions({ transcript, session, disabled, add, askSide 
       const offset = original.content.indexOf(text);
       const excerpt = offset >= 0 ? { messageIndex, start: offset, length: text.length } : { messageIndex, renderedText: text };
       const box = range.getBoundingClientRect();
+      // Capture the provenance recorded on the source message. User-authored text is always
+      // safe to quote (no permission scope); an assistant reply without `permScope` is legacy
+      // unknown provenance and the send path will refuse to forward it to a remote model.
+      // Imported website chats never contained workbench data; treat them as explicit no-scope.
+      const permScope = original.permScope ?? (original.role === "user" || session.origin === "deepseek-web" ? [] : undefined);
       setSelection({
         quote: { id: crypto.randomUUID(), sessionId: session.id, title: session.title, mode: session.mode, role: original.role, text,
-          excerpt },
+          ...(permScope ? { permScope } : {}), memoryGrant: original.memoryGrant, excerpt },
         x: Math.max(8, Math.min(box.left, window.innerWidth - Math.min(316, window.innerWidth - 8))),
         y: box.top >= 54 ? box.top - 46 : Math.min(box.bottom + 6, window.innerHeight - 46),
       });

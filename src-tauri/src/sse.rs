@@ -107,6 +107,20 @@ impl Completion {
             if let Some(annotations) = delta.get("annotations").filter(|value| value.is_array()) {
                 self.annotations = annotations.clone();
             }
+            for results in [&json["web_search"], &delta["web_search"], &json["search_info"]["search_results"],
+                            &json["output"]["search_info"]["search_results"], &delta["search_info"]["search_results"]] {
+                let Some(items) = results.as_array() else { continue };
+                if self.annotations.is_null() { self.annotations = serde_json::json!([]); }
+                if let Some(out) = self.annotations.as_array_mut() {
+                    for item in items.iter().take(12) {
+                        let Some(url) = item["url"].as_str().or_else(||item["link"].as_str()) else { continue };
+                        if out.len() >= 12 || url.len() > 2048 || !url.starts_with("https://")
+                            || out.iter().any(|v| v["url_citation"]["url"] == url) { continue; }
+                        let title: String = item["title"].as_str().unwrap_or(url).chars().take(180).collect();
+                        out.push(serde_json::json!({"type":"url_citation","url_citation":{"url":url,"title":title}}));
+                    }
+                }
+            }
             if let Some(title) = delta["title"].as_str().filter(|title| !title.trim().is_empty()) {
                 self.title = Some(title.chars().take(80).collect());
             }

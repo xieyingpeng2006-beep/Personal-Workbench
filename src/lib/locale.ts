@@ -32,7 +32,7 @@ export function useLocale() {
 
 const titlesEn: Record<ViewKey, string> = {
   today: "Today", schedule: "Calendar", timeline: "Timeline", todo: "Tasks", finance: "Finances",
-  plan: "Plan", review: "Review", agent: "Agent", usage: "Usage Center", settings: "Settings",
+  journal: "Journal", plan: "Task Center", review: "Review", agent: "Agent", usage: "Usage Center", settings: "Settings",
 };
 
 export function viewTitle(view: ViewKey, locale: UiLocale) {

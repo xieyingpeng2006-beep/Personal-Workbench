@@ -23,6 +23,8 @@ vi.mock("../src/lib/db", () => ({
   upsertTxn: vi.fn(), deleteTxn: vi.fn(), upsertAccount: vi.fn(), deleteAccount: vi.fn(),
   getUsageDashboard: vi.fn().mockResolvedValue({ total: { calls: 0, token_in: 0, token_out: 0 }, week: { calls: 0, token_in: 0, token_out: 0 }, month: { calls: 0, token_in: 0, token_out: 0 }, days: [] }), getUsageStats: vi.fn().mockResolvedValue({ calls: 0, token_in: 0, token_out: 0 }),
   listReports: vi.fn(), saveReport: vi.fn(), updateReport: vi.fn(), deleteReport: vi.fn(),
+  pendingJournalDeletes: vi.fn(async () => [] as string[]),
+  retryJournalDeletes: vi.fn(async () => ({ deletedAudioFiles: 0, failedAudioFiles: 0 })),
 }));
 const state: AppState = {
   schedule: [{ id: "event", 标题: "全天事项", 日期: "2026-10-26", 开始时间: "", 结束时间: "", 全天: true, 地点: "", 备注: "", remind: false }],
@@ -152,6 +154,14 @@ it("recovers from a report read failure without treating the archive as empty", 
 
 it("keeps generated week and month reports after reopening the view", async () => {
   localStorage.setItem("wb_agent_options_v1", JSON.stringify({ provider: "kimi", model: "kimi-k3.1-pro", effort: "low" }));
+  const { defaultAgentPermissions, saveAgentPermissions, updateCategoryPermission } = await import("../src/lib/agentPermissions");
+  const perms = updateCategoryPermission(
+    defaultAgentPermissions(),
+    "finance",
+    { remote: true },
+    { provider: "kimi", model: "kimi-k3.1-pro" },
+  );
+  await saveAgentPermissions(perms);
   const saved: db.Report[] = [];
   vi.mocked(db.listReports).mockImplementation(async () => [...saved]);
   vi.mocked(db.saveReport).mockImplementation(async draft => {
@@ -159,9 +169,13 @@ it("keeps generated week and month reports after reopening the view", async () =
     saved.push(row);
     return row;
   });
-  vi.mocked(invoke)
-    .mockResolvedValueOnce(true).mockResolvedValueOnce({ content: "本周复盘正文" })
-    .mockResolvedValueOnce(true).mockResolvedValueOnce({ content: "本月复盘正文" });
+  let chatCount = 0;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "llm_provider_config") return null;
+    if (cmd === "has_api_key") return true;
+    if (cmd === "chat") return { content: chatCount++ === 0 ? "本周复盘正文" : "本月复盘正文" };
+    return false;
+  });
   const view = render(<ReviewView state={state} showToast={vi.fn()} />);
   await waitFor(() => expect(screen.getByRole("button", { name: "生成周报" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "生成周报" }));
@@ -174,4 +188,17 @@ it("keeps generated week and month reports after reopening the view", async () =
   render(<ReviewView state={state} showToast={vi.fn()} />);
   await screen.findByText(/^月报 · /, { selector: ".item-title" });
   expect([...document.querySelectorAll(".review-report .item-title")].map(node => node.textContent?.slice(0, 2))).toEqual(["月报", "周报"]);
+});
+
+it("R05: keeps pending audio cleanup visible for retry and clears it after a successful retry", async () => {
+  const audio = "a".repeat(64);
+  vi.mocked(db.pendingJournalDeletes).mockResolvedValueOnce([audio]);
+  vi.mocked(db.retryJournalDeletes).mockResolvedValueOnce({ deletedAudioFiles: 1, failedAudioFiles: 0 });
+  const toast = vi.fn();
+  render(<SettingsView keepPlayerDock onChangePlayerDock={vi.fn()} rhythmMode="album" onChangeRhythmMode={vi.fn()} state={state} setBudget={vi.fn()} toggleReduce={vi.fn()} showToast={toast} importRecords={vi.fn()} clearData={vi.fn()} darkMode={false} setDarkMode={vi.fn()} restoreBackup={vi.fn()} repairLegacyData={vi.fn()} />);
+  const retry = await screen.findByRole("button", { name: /重试清理录音（1）/ });
+  fireEvent.click(retry);
+  await waitFor(() => expect(db.retryJournalDeletes).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(toast).toHaveBeenCalledWith("清理完成，仍有引用的录音已保留"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: /重试清理录音/ })).toBeNull());
 });

@@ -331,3 +331,4 @@ export function ContinueSession({ title, initial, messages, draft, hasAttachment
       <button className="btn btn-primary" disabled={saving} onClick={() => void submit()}>{ui("创建并继续", "Create and continue")}</button></div>
   </dialog>;
 }
+

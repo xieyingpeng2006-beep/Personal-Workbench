@@ -208,7 +208,7 @@ it("real focused player buttons toggle/switch the singleton on the first press a
   const { player } = await import("../src/lib/player"); const { MusicPlayer } = await import("../src/components/MusicPlayer");
   await player.setQueue([song("a"), song("b")], 0); player.seek(42); const audio = player.audio;
   render(<MusicPlayer open onClose={vi.fn()} />); await act(flush);
-  const target = screen.getByTitle("列表"); target.focus();
+  const target = screen.getByTitle("播放队列"); target.focus();
   await act(async () => { press(target, " "); });
   expect(player.playing).toBe(false); expect(audio.currentTime).toBe(42); expect(document.activeElement).toBe(target);
   expect(document.querySelector(".mp-list")).toBeNull();

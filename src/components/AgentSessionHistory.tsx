@@ -2,6 +2,8 @@ import { useLocale } from "../lib/locale";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
 import type { AgentSessionSummary } from "../lib/agentConversation";
+import * as db from "../lib/db";
+import type { MemoryRow } from "../lib/db";
 
 function group(session: AgentSessionSummary) {
   if (session.pinned) return "置顶";
@@ -14,16 +16,58 @@ export function AgentSessionHistory({ current, sessions, disabled, refresh, sele
   current: AgentSessionSummary; sessions: AgentSessionSummary[]; disabled: boolean;
   refresh: () => Promise<void>; select: (s: AgentSessionSummary) => Promise<void>; create: () => Promise<void>;
   edit: (id: string, patch: { title?: string; pinned?: boolean }) => Promise<void>;
-  remove: (ids: string[]) => Promise<void>; copy: (id: string) => Promise<void>;
+  remove: (ids: string[], memoryMode?: "keep" | "delete", keepSharedIds?: string[]) => Promise<void>; copy: (id: string) => Promise<void>;
 }) {
   const { t: ui } = useLocale();
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
   const [menu, setMenu] = useState<string | null>(null), [rename, setRename] = useState<string | null>(null), [name, setName] = useState("");
   const [multi, setMulti] = useState(false), [selected, setSelected] = useState<string[]>([]), [confirm, setConfirm] = useState<string[]>([]);
+  const [linkedMemories, setLinkedMemories] = useState<MemoryRow[]>([]);
+  const [loadingLinked, setLoadingLinked] = useState(false);
+  const [linkedError, setLinkedError] = useState("");
+  const [linkedRetry, setLinkedRetry] = useState(0);
+  const [memoryMode, setMemoryMode] = useState<"keep" | "delete">("keep");
+  const [keepShared, setKeepShared] = useState<Record<string, boolean>>({});
+  const [showLinked, setShowLinked] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), search = useRef<HTMLInputElement>(null);
   const locked = disabled || busy;
-  const close = () => { setOpen(false); setMenu(null); setRename(null); setConfirm([]); setError(""); setMulti(false); setSelected([]); };
+  const close = () => {
+    setOpen(false); setMenu(null); setRename(null); setConfirm([]); setLinkedMemories([]);
+    setLoadingLinked(false); setLinkedError("");
+    setMemoryMode("keep"); setKeepShared({}); setShowLinked(false); setError(""); setMulti(false); setSelected([]);
+  };
+  useEffect(() => {
+    if (!confirm.length) {
+      setLinkedMemories([]);
+      setLoadingLinked(false);
+      setLinkedError("");
+      setMemoryMode("keep");
+      setKeepShared({});
+      setShowLinked(false);
+      return;
+    }
+    let active = true;
+    setMemoryMode("keep");
+    setKeepShared({});
+    setShowLinked(false);
+    setLinkedError("");
+    let listLinked: typeof db.listSessionMemoriesByIds | undefined;
+    try {
+      if ("listSessionMemoriesByIds" in db && typeof db.listSessionMemoriesByIds === "function") listLinked = db.listSessionMemoriesByIds;
+    } catch { /* mocked db */ }
+    if (listLinked) {
+      setLoadingLinked(true);
+      void listLinked(confirm)
+        .then((rows) => { if (active) { setLinkedMemories(rows); setLinkedError(""); } })
+        .catch((err) => { if (active) { setLinkedMemories([]); setLinkedError(String(err)); } })
+        .finally(() => { if (active) setLoadingLinked(false); });
+    } else {
+      setLoadingLinked(false);
+      setLinkedMemories([]);
+    }
+    return () => { active = false; };
+  }, [confirm, linkedRetry]);
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => { if (!busy && !root.current?.contains(e.target as Node)) close(); };
@@ -68,7 +112,50 @@ export function AgentSessionHistory({ current, sessions, disabled, refresh, sele
         <div><button type="button" disabled={locked} onClick={() => setRename(null)}>{ui("取消", "Cancel")}</button><button disabled={locked || !name.trim()} type="submit">{ui("保存名称", "Save name")}</button></div>
       </form>}
       {multi && !confirm.length && <footer className="agent-history-batch"><button disabled={locked} onClick={() => setSelected(values.map(s => s.id))}>{ui("全选结果", "Select all results")}</button><button disabled={locked} onClick={() => { setMulti(false); setSelected([]); }}>{ui("取消多选", "Clear selection")}</button><button className="agent-danger" disabled={locked || !selected.length} onClick={() => setConfirm(selected)}>{ui("删除所选 (", "Delete selected (")}{selected.length})</button></footer>}
-      {!!confirm.length && <div className="agent-history-confirm" role="alertdialog" aria-label={ui("确认删除会话", "Confirm chat deletion")}><strong>{ui("删除", "Delete")} {confirm.length} {ui("个会话？", " chats?")}</strong><p>{ui("删除本地对话与附件记录，无法撤销。已保存到工作区的文件会保留。", "Permanently delete local chats and attachment records. Files saved to a workspace are kept.")}</p><div><button disabled={locked} onClick={() => setConfirm([])}>{ui("取消", "Cancel")}</button><button className="agent-danger" disabled={locked} onClick={() => void run(() => remove(confirm), () => { setConfirm([]); setSelected([]); setMulti(false); })}>{ui("确认删除", "Confirm deletion")}</button></div></div>}
+      {!!confirm.length && <div className="agent-history-confirm" role="alertdialog" aria-label={ui("确认删除会话", "Confirm chat deletion")}>
+        <strong>{ui("删除", "Delete")} {confirm.length} {ui("个会话？", " chats?")}</strong>
+        <p>{ui("删除本地对话与附件记录，无法撤销。已保存到工作区的文件和手动添加的独立记忆会保留。", "Permanently delete local chats and attachment records. Saved workspace files and manual memories are kept.")}</p>
+        {linkedMemories.length > 0 && <div className="agent-history-memories">
+          <div className="agent-history-memories-head">
+            <span>{ui(`关联 ${linkedMemories.length} 条会话记忆`, `${linkedMemories.length} linked session memories`)}</span>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowLinked(v => !v)}>{showLinked ? ui("收起", "Hide") : ui("查看关联记忆", "View linked")}</button>
+          </div>
+          {showLinked && <ul className="agent-history-memory-list">{linkedMemories.map((m) => <li key={m.id}>{m.content.slice(0, 120)}</li>)}</ul>}
+          <label className="agent-history-memory-option">
+            <input type="radio" name="session-memory-delete-mode" checked={memoryMode === "keep"} onChange={() => setMemoryMode("keep")} />
+            {ui("保留独立记忆（默认）：解除与该会话绑定，成为当前模式（Chat / Work）下所有新会话都可读取的独立记忆，可在记忆管理中继续查看或单独删除", "Keep memories independently (default): detach from this chat and make them readable by future chats in this mode")}
+          </label>
+          <label className="agent-history-memory-option">
+            <input type="radio" name="session-memory-delete-mode" checked={memoryMode === "delete"} onChange={() => setMemoryMode("delete")} />
+            {ui(`同时删除这 ${linkedMemories.length} 条关联会话记忆（不影响手动保存的独立记忆）`, `Also delete these ${linkedMemories.length} linked session memories`)}
+          </label>
+          {memoryMode === "keep" && linkedMemories.some((m) => !!m.share_remote) && <div className="agent-history-share-confirm">
+            <p>{ui("以下记忆此前获准向某个模型远程共享。保留记忆后，请逐条确认是否继续共享；未勾选的会在删除会话前自动撤回远程共享。", "These memories were shared remotely. Confirm each one you want to keep sharing after the chat is deleted; unchecked items will be revoked first.")}</p>
+            {linkedMemories.filter((m) => !!m.share_remote).map((m) => <label key={m.id} className="agent-history-memory-option">
+              <input type="checkbox" checked={!!keepShared[m.id]} onChange={(e) => setKeepShared((v) => ({ ...v, [m.id]: e.target.checked }))} />
+              {ui(`继续允许远程共享：${m.content.slice(0, 60)}`, `Keep remote sharing: ${m.content.slice(0, 60)}`)}
+            </label>)}
+          </div>}
+        </div>}
+        {loadingLinked && <p role="status" className="muted">{ui("正在核查关联记忆…", "Checking linked memories…")}</p>}
+        {linkedError && <div role="alert" className="agent-picker-error">
+          {ui("无法读取关联记忆，为防止误放行共享已阻止删除：", "Could not load linked memories; deletion is blocked: ")}{linkedError}
+          <button type="button" className="btn btn-sm btn-ghost" disabled={locked} onClick={() => setLinkedRetry(n => n + 1)}>{ui("重试读取", "Retry")}</button>
+        </div>}
+        <div><button disabled={locked} onClick={() => setConfirm([])}>{ui("取消", "Cancel")}</button><button className="agent-danger" disabled={locked || loadingLinked || !!linkedError} onClick={() => void run(async () => {
+          const keepIds = memoryMode === "keep"
+            ? linkedMemories.filter((m) => !!m.share_remote && !!keepShared[m.id]).map((m) => m.id)
+            : [];
+          if (memoryMode === "keep") {
+            for (const m of linkedMemories) {
+              if (m.share_remote && !keepShared[m.id]) {
+                await db.setMemoryRemoteShare(m.id, m.scope ?? current.mode, false, null);
+              }
+            }
+          }
+          await remove(confirm, linkedMemories.length ? memoryMode : "keep", keepIds);
+        }, () => { setConfirm([]); setSelected([]); setMulti(false); })}>{ui("确认删除", "Confirm deletion")}</button></div>
+      </div>}
       {error && <p role="alert" className="agent-picker-error">{ui("操作失败，记录已保留：", "Action failed. Records were kept:")}{error}</p>}
     </section>}
   </div>;

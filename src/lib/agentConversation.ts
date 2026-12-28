@@ -5,8 +5,11 @@ import type { LocalPlaybackChoice } from "./agentDesktop";
 import type { AgentMode, WorkArtifact, WorkStep } from "./agentWork";
 import type { WebReference } from "./agentResearch";
 import type { SessionReference } from "./agentSessionReferences";
+import type { PermissionCategory } from "./agentPermissions";
 export type ModelMessage = Record<string, unknown>;
 export interface MessageQuote {
+  permScope?: PermissionCategory[];
+  memoryGrant?: string;
   id: string; sessionId: string; title: string; mode: AgentMode; role: ChatMessage["role"]; text: string;
   excerpt?: { messageIndex: number } & ({ start: number; length: number } | { renderedText: string });
 }
@@ -15,6 +18,8 @@ export interface ChatMessage {
   role: "user" | "assistant"; content: string; id?: string; sentAt?: number; durationMs?: number;
   attachments?: ChatAttachment[]; img?: string; sources?: WebReference[]; references?: SessionReference[];
   quotes?: MessageQuoteSource[]; webSearch?: boolean; musicChoices?: LocalPlaybackChoice[]; musicRequest?: string;
+  permScope?: PermissionCategory[];
+  memoryGrant?: string;
 }
 export type FollowUpMode = "steer" | "queue";
 export interface AgentFollowUp { id: string; text: string; mode: FollowUpMode }
@@ -137,10 +142,12 @@ export function editSession(id: string, patch: { title?: string; pinned?: boolea
   queue = task;
   return task.then(value => { notifySessions([id]); return value; });
 }
-export function removeSessions(ids: string[]): Promise<void> {
+export function removeSessions(ids: string[], memoryMode?: "keep" | "delete", keepSharedIds?: string[]): Promise<void> {
   const unique = [...new Set(ids)];
   const task = queue.catch(() => {}).then(async () => {
-    await deleteAgentSessions(unique);
+    await (keepSharedIds !== undefined
+      ? deleteAgentSessions(unique, memoryMode ?? "keep", keepSharedIds)
+      : memoryMode ? deleteAgentSessions(unique, memoryMode) : deleteAgentSessions(unique));
     for (const id of unique) { deleted.add(id); unsaved.delete(id); metadata.delete(id); }
   });
   queue = task;

@@ -4,11 +4,14 @@
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/xieyingpeng2006-beep/Personal-Workbench/releases/latest) 或 [Gitee 发行版](https://gitee.com/xie-ying-peng/personal-workbench/releases) 下载安装包，并用随包的 SHA-256 文件核对。
+[Windows v0.2.0 预发布版](https://github.com/xieyingpeng2006-beep/Personal-Workbench/releases/tag/v0.2.0) 重点改进助手授权与撤销、账单导入、录音草稿、任务提醒及跨平台歌单。请先导出重要数据，并用对应版本的 SHA256SUMS.txt 核对安装包。此轮仅更新 Windows。
+
+[桌面稳定版 v0.1.2](https://github.com/xieyingpeng2006-beep/Personal-Workbench/releases/tag/v0.1.2) 仍提供 Windows 和两种 Mac 安装包，也可查看 [Gitee 历史发行版](https://gitee.com/xie-ying-peng/personal-workbench/releases)。
 
 | 平台 | 安装包 |
 | --- | --- |
-| Windows x64 | `Hourchord_0.1.2_x64-setup.exe`，需要 Microsoft Edge WebView2 |
+| Windows x64 预发布版 | `Hourchord_0.2.0_x64-setup.exe`，需要 Microsoft Edge WebView2 |
+| Windows x64 稳定版 | `Hourchord_0.1.2_x64-setup.exe`，需要 Microsoft Edge WebView2 |
 | macOS 14+ · Apple Silicon | `Hourchord_0.1.2_macos_arm64.dmg`，适用于 M 系列芯片 |
 | macOS 14+ · Intel | `Hourchord_0.1.2_macos_x86_64.dmg`，适用于 Intel 芯片 |
 

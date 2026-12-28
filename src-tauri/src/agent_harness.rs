@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, Url, Webview, WebviewBuilder, WebviewUrl, Webvie
 use tauri_plugin_opener::OpenerExt;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{Child, Command},
+    process::Command,
     sync::Mutex,
     time::timeout,
 };
@@ -23,10 +23,13 @@ const PACKAGE: &str = "@deepseek-ai/dsh";
 const START_PREFIX: &str = "dsh web:";
 
 #[derive(Default)]
-pub struct Harness(Mutex<Option<Server>>);
+pub struct Harness {
+    server: Mutex<Option<Server>>,
+    child_slot: crate::managed_child::ChildSlot,
+}
 
 struct Server {
-    child: Child,
+    child: crate::managed_child::ManagedChild,
     entry: Url,
     owner: Option<String>,
     #[cfg(windows)]
@@ -147,7 +150,7 @@ fn npm(_node: &Path) -> Result<Command, String> {
 }
 
 #[cfg(windows)]
-pub(crate) fn process_job(child: &Child) -> Result<std::os::windows::io::OwnedHandle, String> {
+pub(crate) fn process_job(child: &tokio::process::Child) -> Result<std::os::windows::io::OwnedHandle, String> {
     use std::os::windows::io::FromRawHandle;
     use windows::{
         core::PCWSTR,
@@ -237,7 +240,7 @@ fn startup_entry(line: &str) -> Option<Url> {
     Some(url)
 }
 
-async fn launch(root: &Path, node: &Path) -> Result<Server, String> {
+async fn launch(root: &Path, node: &Path, slot: &crate::managed_child::ChildSlot) -> Result<Server, String> {
     let home = root.join("profile");
     let startup_dir = root.join("workspace");
     for directory in [&home, &startup_dir] {
@@ -256,7 +259,7 @@ async fn launch(root: &Path, node: &Path) -> Result<Server, String> {
     )
     .await
     .map_err(|_| "无法配置 Harness 工作区")?;
-    let mut child = command(node)
+    let child = slot.spawn(command(node)
         .arg(package_dir(root).join("lib/bin.js"))
         .args(["--profile", "web", "--patch"])
         .arg(overlay)
@@ -264,12 +267,11 @@ async fn launch(root: &Path, node: &Path) -> Result<Server, String> {
         .env("DSH_HOME", &home)
         .current_dir(&startup_dir)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null()))
         .map_err(|_| "无法启动 DeepSeek Harness")?;
     #[cfg(windows)]
-    let job = process_job(&child)?;
-    let stdout = child.stdout.take().ok_or("无法读取 Harness 启动状态")?;
+    let job = process_job(&child.lock())?;
+    let stdout = child.lock().stdout.take().ok_or("无法读取 Harness 启动状态")?;
     let mut output = BufReader::new(stdout);
     let entry = timeout(Duration::from_secs(45), async {
         // The upstream process prints a tokenized URL only to our private pipe.
@@ -304,7 +306,7 @@ pub async fn agent_harness_status(webview: Webview) -> Result<Status, String> {
     main_only(&webview)?;
     let app = webview.app_handle();
     let state = app.state::<Harness>();
-    let running = state.0.lock().await.as_mut().is_some_and(Server::running);
+    let running = state.server.lock().await.as_mut().is_some_and(Server::running);
     Ok(Status {
         installed: installed(&data_dir(app)?).await,
         running,
@@ -316,7 +318,7 @@ pub async fn agent_harness_start(webview: Webview) -> Result<(), String> {
     main_only(&webview)?;
     let app = webview.app_handle();
     let state = app.state::<Harness>();
-    let mut server = state.0.lock().await;
+    let mut server = state.server.lock().await;
     if server.as_mut().is_some_and(Server::running) {
         return Ok(());
     }
@@ -329,7 +331,8 @@ pub async fn agent_harness_start(webview: Webview) -> Result<(), String> {
     if !installed(&root).await {
         install(&root, &node).await?;
     }
-    *server = Some(launch(&root, &node).await?);
+    let launched = launch(&root, &node, &state.child_slot).await?;
+    *server = Some(launched);
     Ok(())
 }
 
@@ -356,7 +359,7 @@ pub async fn agent_harness_show(
     let (position, size) = bounds.geometry(&webview)?;
     let app = webview.app_handle();
     let state = app.state::<Harness>();
-    let mut running = state.0.lock().await;
+    let mut running = state.server.lock().await;
     let server = running.as_mut().ok_or("请先启动 Harness")?;
     if !server.running() {
         return Err("Harness 已退出，请重新连接。".into());
@@ -435,7 +438,7 @@ pub async fn agent_harness_hide(webview: Webview, owner: String) -> Result<(), S
     main_only(&webview)?;
     let app = webview.app_handle();
     let state = app.state::<Harness>();
-    let mut running = state.0.lock().await;
+    let mut running = state.server.lock().await;
     if let Some(server) = running
         .as_mut()
         .filter(|server| server.owner.as_deref() == Some(&owner))
@@ -453,7 +456,7 @@ pub async fn agent_harness_open_browser(webview: Webview) -> Result<(), String> 
     main_only(&webview)?;
     let app = webview.app_handle();
     let state = app.state::<Harness>();
-    let mut running = state.0.lock().await;
+    let mut running = state.server.lock().await;
     let server = running.as_mut().ok_or("请先启动 Harness")?;
     if !server.running() {
         return Err("Harness 已退出，请重新连接。".into());
@@ -464,9 +467,10 @@ pub async fn agent_harness_open_browser(webview: Webview) -> Result<(), String> 
 }
 
 pub fn shutdown(app: &AppHandle) {
-    if let Ok(mut running) = app.state::<Harness>().0.try_lock() {
-        if let Some(mut server) = running.take() {
-            let _ = server.child.start_kill();
+    if let Some(state) = app.try_state::<Harness>() {
+        state.child_slot.shutdown();
+        if let Ok(mut running) = state.server.try_lock() {
+            running.take();
         }
     }
 }

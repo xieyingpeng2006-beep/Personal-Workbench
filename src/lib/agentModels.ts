@@ -95,7 +95,7 @@ export function parseAgentModels(value: unknown, provider: AgentProvider = "deep
     const v = provider === "gemini" && typeof row?.id === "string" ? { ...row, id: row.id.replace(/^models\//, "") } : row;
     if (!v || !validModelId(v.id, provider) || result.some(m=>m.id===v.id)) continue;
     if (/embed|rerank|tts|asr|image|video|audio|omni/i.test(v.id)) continue;
-    if (provider === "openai" && /realtime|instruct|(^|-)codex($|-)|-search-|deep-research/.test(v.id)) continue;
+    if (provider === "openai" && /realtime|instruct|(^|-)codex($|-)|-search-|deep-research/.test(v.id) && v.id.toLowerCase() !== "gpt-5-search-api") continue;
     if (provider === "gemini" && /-live-|^gemini-live-/.test(v.id)) continue;
     if(Array.isArray(v.output_modalities) && !v.output_modalities.includes("text")) continue;
     const fallback=knownModel(v.id,provider), context=Number(v.context_length ?? v.context_window);

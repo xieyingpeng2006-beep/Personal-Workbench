@@ -42,8 +42,13 @@ it("clears all business tables atomically and records intentional emptiness", as
   expect(invoke).toHaveBeenCalledOnce();
   expect(execute).not.toHaveBeenCalled();
   const args = vi.mocked(invoke).mock.calls[0][1] as { statements: { query: string }[] };
-  expect(args.statements).toHaveLength(5);
-  expect(args.statements[4].query).toContain("initialized");
+  expect(args.statements).toHaveLength(10);
+  expect(args.statements[4].query).toContain("UPDATE task_center");
+  expect(args.statements[5].query).toContain("DELETE FROM finance_import_batch");
+  expect(args.statements[6].query).toContain("DELETE FROM brief_report");
+  expect(args.statements[7].query).toContain("pending_journal_delete:");
+  expect(args.statements[8].query).toContain("DELETE FROM journal_entry");
+  expect(args.statements[9].query).toContain("initialized");
 });
 
 it("business mutation and Agent audit share one transaction; undo shares its status write", async () => {

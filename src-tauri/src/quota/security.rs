@@ -310,6 +310,7 @@ mod dpapi {
                 return Err(AppError::new("DPAPI", "Windows DPAPI 返回空结果"));
             }
             let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+            std::ptr::write_bytes(output.pbData, 0, output.cbData as usize);
             let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
             let _ = &mut source;
             Ok(bytes)

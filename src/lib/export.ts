@@ -17,6 +17,13 @@ export function exportUsageCsv(filename: string, rows: (string | number)[][]) {
   download(filename, rows.map(row => row.map(value => escCsv(safe(value))).join(",")).join("\r\n"), "text/csv");
 }
 
+/* 记账 → CSV 字符串（带 UTF-8 BOM） */
+export function buildTxnCsv(txns: readonly Txn[]): string {
+  const rows: string[][] = [["类型", "金额", "分类", "账户", "日期", "备注"]];
+  for (const t of txns) rows.push([t.类型, String(t.金额), t.分类, t.账户, t.日期, t.备注]);
+  return "\ufeff" + rows.map((r) => r.map(escCsv).join(",")).join("\r\n");
+}
+
 /* 记账 → CSV */
 export function exportCsv(txns: Txn[], filename: string): void {
   const rows: string[][] = [["类型", "金额", "分类", "账户", "日期", "备注"]];

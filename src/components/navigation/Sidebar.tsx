@@ -4,11 +4,12 @@ import { useLocale, viewTitle } from "../../lib/locale";
 import { appCategories, categoryApps, favoriteApps } from "../../lib/apps";
 import { categoryIcon } from "../../lib/appIcons";
 import { SortableApps } from "./SortableApps";
+import { TodaySkyIcon } from "./TodaySkyIcon";
 import { AppsController } from "../../hooks/useApps";
 import { useNavigation } from "../../hooks/useNavigation";
 
 const ICON_OF: Record<string, string> = {
-  today: "today", schedule: "cal", timeline: "clock", todo: "check", finance: "wallet", plan: "plan", review: FEATURE_ICONS.review,
+  today: "today", schedule: "cal", timeline: "clock", todo: "check", finance: "wallet", journal: "book", plan: "plan", review: FEATURE_ICONS.review,
 };
 
 export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }: {
@@ -35,7 +36,7 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
         <Icon name={group.icon} size={23} /><span className="visually-hidden">{groupTitle(group.label)}</span>
       </button>)}
       <button className="rail-entry" title="Agent" aria-label="Agent" aria-current={view === "agent" ? "page" : undefined}
-        onClick={() => { setNavSection("Agent"); setView("agent"); setAgentOpen(false); }}>
+        onClick={() => { if (setView("agent")) { setNavSection("Agent"); setAgentOpen(false); } }}>
         <img src="/whale/avatar.png" alt="" /><span className="visually-hidden">Agent</span>
       </button>
       <button className="rail-entry" title={viewTitle("usage", locale)} aria-label={viewTitle("usage", locale)} aria-current={view === "usage" ? "page" : undefined}
@@ -46,7 +47,7 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
         <Icon name={FEATURE_ICONS.music} size={23} /><span className="visually-hidden">{t("音乐播放器", "Music player")}</span>
       </button>
       <button className="rail-entry" title={viewTitle("settings", locale)} aria-label={viewTitle("settings", locale)} aria-current={view === "settings" ? "page" : undefined}
-        onClick={() => { setNavSection("设置"); setView("settings"); }}>
+        onClick={() => { if (setView("settings")) setNavSection("设置"); }}>
         <Icon name="gear" size={23} /><span className="visually-hidden">{viewTitle("settings", locale)}</span>
       </button>
       <div className="rail-storage" title={t("本地存储", "Local storage")}><span className="sync-dot ok" /><span className="visually-hidden">{t("本地存储", "Local storage")}</span></div>
@@ -64,7 +65,7 @@ export function Sidebar({ navigation, applications, onManageApps, onOpenPlayer }
         {navSection === "工作台" && NAV_GROUPS[0].items.map(key => <button key={key}
           className={"nav-item" + (view === key ? " active" : "")} aria-current={view === key ? "page" : undefined}
           onClick={() => { setView(key); if (compactNav) setCompactExpanded(false); }}>
-          <Icon name={ICON_OF[key]} size={19} />{viewTitle(key, locale)}
+          {key === "today" ? <TodaySkyIcon size={19} active={view === key} /> : <Icon name={ICON_OF[key]} size={19} />}{viewTitle(key, locale)}
         </button>)}
         {navSection === "常用应用" && (apps.some(app => app.star) ? <SortableApps items={favoriteApps(apps)} favorites
           onLaunch={launch} onReorder={(id, overId) => applications.reorder(id, overId, "favorites")} />

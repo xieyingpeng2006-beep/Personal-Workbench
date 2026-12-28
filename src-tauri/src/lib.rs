@@ -5,6 +5,7 @@ mod agent_media;
 mod agent_web;
 mod agent_harness;
 mod local_agent;
+mod managed_child;
 mod local_gpu;
 #[cfg(any(target_os = "macos", test))]
 mod macos_apps;
@@ -28,6 +29,8 @@ mod music;
 mod persistence;
 mod playlists;
 mod requests;
+mod public_web;
+mod os_calendar;
 mod snapshot;
 mod sse;
 mod system_integration;
@@ -59,6 +62,16 @@ pub fn run() {
             system_integration::setup_shortcuts(app);
             music::account::store::start_maintenance(app.handle().clone());
             quota::start(app.handle().clone());
+            agent_media::cleanup_stale_audio_uploads(app.handle());
+            #[cfg(windows)]
+            {
+                use tauri::Emitter;
+                let handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                    let _ = handle.emit_to("main", "task-tick", ());
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -80,6 +93,7 @@ pub fn run() {
         .manage(library::LibraryState::default())
         .manage(backgrounds::BackgroundState::default())
         .manage(playlists::Drafts::default())
+        .manage(agent_media::AudioUploads::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -131,9 +145,19 @@ pub fn run() {
             agent_excel::agent_excel_discard,
             agent_media::agent_file_store,
             agent_media::agent_file_read,
+            agent_media::agent_file_delete,
+            agent_media::agent_journal_audio_begin,
+            agent_media::agent_journal_audio_append,
+            agent_media::agent_journal_audio_finish,
+            agent_media::agent_journal_audio_abort,
+            agent_media::agent_journal_audio_export,
             agent_media::agent_audio_key,
             agent_media::agent_audio_request,
             agent_media::agent_audio_info,
+            agent_media::offline_asr_config,
+            agent_media::pick_offline_asr_file,
+            agent_media::offline_transcribe_status,
+            agent_media::offline_transcribe_audio,
             backgrounds::backgrounds_read,
             backgrounds::backgrounds_pick,
             backgrounds::backgrounds_revisit,
@@ -146,13 +170,19 @@ pub fn run() {
             system_integration::system_player_disconnect,
             system_integration::system_media_metadata,
             requests::cancel_request,
+            public_web::public_lookup,
+            public_web::calendar_weather,
+            os_calendar::calendar_request,
             persistence::execute_transaction,
             playlists::playlist_list,
             playlists::playlist_items,
+            playlists::playlist_update_artwork,
             playlists::playlist_save,
+            playlists::playlist_upgrade,
             playlists::playlist_delete,
             playlists::playlist_remove,
             playlists::playlist_move,
+            playlists::playlist_reorder,
             playlists::playlist_remove_many,
             playlists::playlist_add,
             playlists::playlist_pick_import,
@@ -175,6 +205,7 @@ pub fn run() {
             library::library_remove_tracks,
             library::library_reveal_track,
             library::library_update_metadata,
+            library::refresh::library_read_tags,
             library::library_pick_cover,
             library::library_discard_cover,
             library::library_resolve_cover,
@@ -228,6 +259,7 @@ pub fn run() {
             music::kugou_get_artist_songs,
             music::kugou_search_playlists,
             music::kugou_get_playlist_detail,
+            music::music_resolve_kugou_covers,
             music::kugou_login::open_kugou_login_webview,
             music::kugou_login::kugou_login_status,
             music::kugou_login::cancel_kugou_login,
@@ -235,6 +267,7 @@ pub fn run() {
             music::netease_get_artist_detail,
             music::netease_get_artist_songs,
             music::music_play_url,
+            music::media_session::cache::music_cache,
             music::media_session::music_release_session,
             music::media_session::music_suspend_session,
             music::music_lyric,

@@ -343,6 +343,62 @@ const MIGRATION_V22: &str = r#"
 ALTER TABLE playlists ADD COLUMN combined INTEGER NOT NULL DEFAULT 0 CHECK(combined IN (0,1));
 "#;
 
+const MIGRATION_V23: &str = r#"
+ALTER TABLE todo_item ADD COLUMN timing TEXT NOT NULL DEFAULT '';
+CREATE TABLE task_center (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, payload TEXT NOT NULL);
+INSERT INTO task_center VALUES(1,0,'{"tasks":[],"history":[],"seen":{}}');
+"#;
+
+const MIGRATION_V24: &str = r#"
+ALTER TABLE memory ADD COLUMN category TEXT NOT NULL DEFAULT '通用';
+ALTER TABLE memory ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual' CHECK(origin IN ('manual','session','derived'));
+ALTER TABLE memory ADD COLUMN share_remote INTEGER NOT NULL DEFAULT 0 CHECK(share_remote IN (0,1));
+ALTER TABLE memory ADD COLUMN share_meta TEXT;
+UPDATE memory SET origin = 'session' WHERE source_session_id IS NOT NULL;
+CREATE INDEX idx_memory_scope_created_id ON memory(scope, created_at DESC, id DESC);
+
+CREATE TABLE finance_import_batch (
+    id TEXT PRIMARY KEY NOT NULL,
+    source_name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','undone')),
+    undone_at INTEGER,
+    records_json TEXT NOT NULL
+);
+CREATE INDEX idx_finance_import_batch_created ON finance_import_batch(created_at DESC, id DESC);
+
+CREATE TABLE brief_report (
+    id TEXT PRIMARY KEY NOT NULL,
+    day TEXT NOT NULL,
+    period TEXT NOT NULL CHECK(period IN ('morning','evening')),
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    source TEXT NOT NULL CHECK(source IN ('manual','scheduled','task_manual')),
+    related_json TEXT NOT NULL DEFAULT '{}',
+    content_hash TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_brief_report_day_period ON brief_report(day DESC, period, created_at DESC);
+
+CREATE TABLE journal_entry (
+    id TEXT PRIMARY KEY NOT NULL,
+    day TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'text' CHECK(kind IN ('text','reply','audio')),
+    source_session_id TEXT,
+    audio_id TEXT,
+    audio_name TEXT,
+    audio_duration_ms INTEGER CHECK(audio_duration_ms IS NULL OR audio_duration_ms >= 0),
+    transcript_status TEXT NOT NULL DEFAULT 'none' CHECK(transcript_status IN ('none','done','unavailable','failed')),
+    transcript_note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_journal_day_created ON journal_entry(day DESC, created_at DESC);
+CREATE INDEX idx_journal_audio_id ON journal_entry(audio_id) WHERE audio_id IS NOT NULL;
+"#;
+
 pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
     vec![
         tauri_plugin_sql::Migration {
@@ -471,6 +527,18 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             sql: MIGRATION_V22,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 23,
+            description: "todo_timing_and_task_center",
+            sql: MIGRATION_V23,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 24,
+            description: "memory_meta_finance_batches_briefs_and_journal",
+            sql: MIGRATION_V24,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ]
 }
 
@@ -478,6 +546,66 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
 mod tests {
     use super::*;
     use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
+
+    #[test]
+    fn v24_upgrade_preserves_memories_without_expanding_remote_share_and_adds_new_tables() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            for migration in migrations().into_iter().skip(8).take(14) {
+                sqlx::raw_sql(migration.sql).execute(&pool).await.unwrap();
+            }
+            sqlx::query("INSERT INTO memory(id,content,created_at,scope,source_session_id) VALUES ('m-manual','手动偏好',10,'chat',NULL),('m-sess','会话记忆',20,'work','sess-1'),('m-old','旧记忆',5,'legacy',NULL)")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::raw_sql(MIGRATION_V24).execute(&pool).await.unwrap();
+            let rows: Vec<(String, String, String, i64, Option<String>)> = sqlx::query_as(
+                "SELECT id,category,origin,share_remote,share_meta FROM memory ORDER BY id",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                rows,
+                vec![
+                    ("m-manual".into(), "通用".into(), "manual".into(), 0, None),
+                    ("m-old".into(), "通用".into(), "manual".into(), 0, None),
+                    ("m-sess".into(), "通用".into(), "session".into(), 0, None),
+                ]
+            );
+            for invalid in [
+                "INSERT INTO memory(id,content,created_at,scope,origin) VALUES ('bad1','x',1,'chat','auto')",
+                "INSERT INTO memory(id,content,created_at,scope,share_remote) VALUES ('bad2','x',1,'chat',2)",
+                "INSERT INTO finance_import_batch(id,source_name,created_at,status,records_json) VALUES ('b1','a.csv',1,'bad','[]')",
+                "INSERT INTO brief_report(id,day,period,title,content,source,created_at) VALUES ('r1','2026-12-21','noon','t','c','manual',1)",
+                "INSERT INTO journal_entry(id,day,title,content,kind,created_at,updated_at) VALUES ('j1','2026-12-21','t','c','video',1,1)",
+                "INSERT INTO journal_entry(id,day,title,content,kind,audio_duration_ms,created_at,updated_at) VALUES ('j2','2026-12-21','t','c','audio',-1,1,1)",
+            ] {
+                assert!(sqlx::query(invalid).execute(&pool).await.is_err(), "{invalid}");
+            }
+            let existing_todo: String =
+                sqlx::query_scalar("SELECT title FROM todo_item WHERE id='old'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(existing_todo, "原待办");
+        });
+    }
+
+    #[test]
+    fn task_center_upgrade_preserves_todos_and_guards_revisions() {
+        tauri::async_runtime::block_on(async {
+            let pool = version_eight().await;
+            sqlx::query("INSERT INTO todo_item(id,title) VALUES ('task-v23','example')").execute(&pool).await.unwrap();
+            sqlx::raw_sql(MIGRATION_V23).execute(&pool).await.unwrap();
+            let value: String = sqlx::query_scalar("SELECT timing FROM todo_item WHERE id='task-v23'").fetch_one(&pool).await.unwrap();
+            assert_eq!(value,"");
+            for expected in [1,0] {
+                let n = sqlx::query("UPDATE task_center SET revision=revision+1 WHERE revision=0").execute(&pool).await.unwrap();
+                assert_eq!(n.rows_affected(),expected);
+            }
+        });
+    }
 
     #[test]
     fn chat_work_migration_keeps_business_rows_and_roundtrips_sessions() {

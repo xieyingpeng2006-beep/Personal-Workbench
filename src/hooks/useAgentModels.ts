@@ -21,22 +21,26 @@ function cacheCatalog(provider: AgentProvider, models: AgentModel[]) {
     window.dispatchEvent(new Event("wb-agent-model-catalog-changed"));
   } catch { /* The live catalog stays usable even if the cache is full. */ }
 }
+export const AGENT_OPTIONS_CHANGED_EVENT = "wb-agent-options-changed";
 const onDemandOptionsChanged = "wb-agent-on-demand-options-changed";
 
 export function useAgentModels(keyState: boolean | {provider:string;configured:boolean}, showToast: (message: string) => void, onDemand = false, enabled = true) {
   const key = onDemand ? ON_DEMAND_AGENT_OPTIONS_KEY : AGENT_OPTIONS_KEY;
   const [savedOptions,setOptions]=useState(() => loadAgentOptions(key));
   useEffect(() => {
-    if (!onDemand || !enabled) return;
-    try {
-      if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify(loadAgentOptions(key)));
-    } catch { /* A session can still read the default model. */ }
+    if (!enabled) return;
+    if (onDemand) {
+      try {
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify(loadAgentOptions(key)));
+      } catch { /* A session can still read the default model. */ }
+    }
+    const eventName = onDemand ? onDemandOptionsChanged : AGENT_OPTIONS_CHANGED_EVENT;
     const sync = () => setOptions(loadAgentOptions(key));
     const storage = (event: StorageEvent) => { if (event.key === key) sync(); };
     sync();
-    window.addEventListener(onDemandOptionsChanged, sync);
+    window.addEventListener(eventName, sync);
     window.addEventListener("storage", storage);
-    return () => { window.removeEventListener(onDemandOptionsChanged, sync); window.removeEventListener("storage", storage); };
+    return () => { window.removeEventListener(eventName, sync); window.removeEventListener("storage", storage); };
   }, [key, onDemand, enabled]);
   const access = useAgentAccess();
   const savedProvider = savedOptions.provider ?? "deepseek";
@@ -101,6 +105,7 @@ export function useAgentModels(keyState: boolean | {provider:string;configured:b
     try {
       localStorage.setItem(key,JSON.stringify(next));setOptions(next);
       if (onDemand) { window.dispatchEvent(new Event(onDemandOptionsChanged)); return; }
+      window.dispatchEvent(new Event(AGENT_OPTIONS_CHANGED_EVENT));
       try {
         const all=JSON.parse(localStorage.getItem(PROVIDER_OPTIONS_KEY)||"{}");
         all[savedProvider] ??= savedOptions;

@@ -1,9 +1,14 @@
 export { bytesBase64 } from "./agentFileEncoding";
 import { MEDIA_TOOLS, sourceBytes } from "./agentMedia";
 import { EXCEL_EDIT_TOOL, EXCEL_INSPECT_TOOL } from "./agentExcel";
+import type { PermissionCategory } from "./agentPermissions";
 export type AgentMode = "chat" | "work";
-export interface WorkStep { title: string; status: "pending" | "running" | "done" }
-export interface WorkArtifact { id: string; name: string; format: "pptx" | "docx" | "xlsx" | "pdf" | "md" | "txt" | "csv" | "html" | "json" | "xml" | "svg" | "srt" | "lrc" | "text" | "file" | "zip" | "binary"; title: string; content: string; bytes: number; path?: string; sourceId?: string }
+/** `permScope` records the personal-data categories that actually entered the model turn
+ *  which derived this plan step / artifact. It is always written for new items (including an
+ *  explicit empty array). Legacy items without it are treated as unknown provenance when a
+ *  remote reference is built. */
+export interface WorkStep { title: string; status: "pending" | "running" | "done"; permScope?: PermissionCategory[] }
+export interface WorkArtifact { id: string; name: string; format: "pptx" | "docx" | "xlsx" | "pdf" | "md" | "txt" | "csv" | "html" | "json" | "xml" | "svg" | "srt" | "lrc" | "text" | "file" | "zip" | "binary"; title: string; content: string; bytes: number; path?: string; sourceId?: string; permScope?: PermissionCategory[] }
 export const WORK_TOOLS = [
   EXCEL_EDIT_TOOL,
   EXCEL_INSPECT_TOOL,

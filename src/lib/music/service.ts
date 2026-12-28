@@ -90,14 +90,22 @@ export class MusicService {
       const target = options.target ?? track;
       const persistent = isDbReady() && !target.sessionUrl && ["local", "netease"].includes(target.ref.source);
       const key = this.lyricCache.key(target);
-      // Local disk always precedes bindings and caches, including explicit reloads.
+      // A user's explicit choice overrides the disk, which still wins over automatic matches.
       const local = track.ref.source === "local" ? await this.read(ctx, () => this.adapter("local").lyrics(track.ref, ctx), "local") : null;
       current();
-      if (local && local.status !== "none") return local;
-      const stored: StoredLyrics | null = persistent ? await lyricStore.read(target, key, ctx) : null;
+      let stored: StoredLyrics | null = null;
+      if (persistent) {
+        try { stored = await lyricStore.read(target, key, ctx); }
+        catch (cause) {
+          current();
+          if (!local || local.status === "none" || cause instanceof RequestCancelled) throw cause;
+          return { ...local, notice: "读取手动歌词失败，暂用本地歌词" };
+        }
+      }
       current();
       if (stored?.binding) return { status: "available" as const, lrc: stored.binding.lrc,
         notice: stored.binding.kind === "imported_lrc" ? "已使用手动导入歌词" : "已使用手动匹配歌词" };
+      if (local && local.status !== "none") return local;
       const saveCache = async (lrc: string, matched: Track, expires?: number) => {
         current();
         if (!stored) { this.lyricCache.set(key, lrc); return; }

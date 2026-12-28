@@ -7,6 +7,8 @@ import type { LibraryTrack } from "../src/lib/music/library";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+// 首个用例会冷启动整组音乐/播放器模块；并行跑多个测试文件时 5s 默认预算会偶发超时（非功能失败）。
+vi.setConfig({ testTimeout: 20000 });
 class AudioStub extends EventTarget {
   static instances: AudioStub[] = [];
   src = ""; volume = 1; currentTime = 0; duration = 10; paused = true; ended = false; error = null;
@@ -79,13 +81,17 @@ it("reveals only by registered ID, isolates row actions from playback, and repor
   const { player } = await import("../src/lib/player");
   const play = vi.spyOn(player, "setQueue");
   await library();
-  const button = screen.getByRole("button", { name: "在文件夹中打开原标题" });
-  await act(async () => { fireEvent.click(button); fireEvent.doubleClick(button); });
+  const openReveal = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "更多操作原标题" }));
+    const button = screen.getByRole("menuitem", { name: "在文件夹中打开" });
+    await act(async () => { fireEvent.click(button); });
+  };
+  await openReveal();
   expect(invoke).toHaveBeenCalledWith("library_reveal_track", { trackId: track.id });
   expect(play).not.toHaveBeenCalled();
   const base = vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation((name, args) => name === "library_reveal_track" ? Promise.reject("[file_missing] 文件缺失") : base(name, args));
-  await act(async () => fireEvent.click(button));
+  await openReveal();
   expect(screen.getByRole("alert").textContent).toContain("文件缺失");
   expect(screen.getByRole("button", { name: "原标题" })).toBeTruthy();
 });

@@ -1,4 +1,4 @@
-import { act, cleanup, render, renderHook } from "@testing-library/react";
+import { act, cleanup, render, renderHook, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { TaskPlan } from "../src/lib/taskplan";
@@ -61,6 +61,7 @@ it("A02: two task toggles issued before disk completion should both survive", as
   });
   const { default: App } = await import("../src/App");
   await act(async () => { render(<App />); });
+  fireEvent.click(screen.getByRole("button",{name:"文件计划"}));
   expect(captured.props?.plan.tasks).toHaveLength(2);
   let first!: Promise<void>, second!: Promise<void>;
   await act(async () => {

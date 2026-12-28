@@ -47,7 +47,10 @@ it("preserves all seven primary entries in order and the workbench child order",
   expect(mainNav().getAllByRole("button").map(button => button.getAttribute("aria-label")))
     .toEqual(["工作台", "常用应用", "应用", "Agent", "用量中心", "音乐播放器", "设置"]);
   expect(within(screen.getByRole("navigation", { name: "工作台子项" })).getAllByRole("button").map(button => button.textContent))
-    .toEqual(["今日", "日程", "24h时间安排", "待办", "资金", "任务计划", "复盘"]);
+    .toEqual(["今日", "日程", "24h时间安排", "待办", "资金", "日记", "任务中心", "复盘"]);
+  const todayButton = within(screen.getByRole("navigation", { name: "工作台子项" })).getByRole("button", { name: "今日" });
+  expect(todayButton.querySelector(".today-sky-icon")?.getAttribute("data-active")).toBe("true");
+  expect(within(screen.getByRole("navigation", { name: "工作台子项" })).getByRole("button", { name: "日程" }).querySelector(".icon")).toBeTruthy();
 });
 
 it("keeps categories and applications at separate levels and preserves category collapse across entries", () => {
@@ -163,7 +166,7 @@ it("mutually excludes queue/playlists and restores focus on Escape without touch
   await player.setQueue([{ id: "one", source: "local", localUrl: "blob:fixture", name: "示例曲目", artist: "", album: "", pic: "", durationMs: 120000 }], 0);
   player.seek(35); const audio = player.audio, pauseCalls = (audio as unknown as AudioStub).pause.mock.calls.length;
   render(<MusicPlayer open onClose={vi.fn()} />); await act(async () => {});
-  const queue = screen.getByTitle("列表"); queue.focus(); fireEvent.click(queue);
+  const queue = screen.getByTitle("播放队列"); queue.focus(); fireEvent.click(queue);
   expect(screen.getByRole("dialog", { name: "播放队列" })).toBeTruthy();
   const portalPlayer = document.querySelector(".mp-mask")!;
   expect(portalPlayer.parentElement).toBe(document.body);
@@ -184,7 +187,7 @@ it("mutually excludes queue/playlists and restores focus on Escape without touch
 it("keeps closing drawers inert and cancels their removal when reopened", async () => {
   const { MusicPlayer } = await import("../src/components/MusicPlayer");
   render(<MusicPlayer open onClose={vi.fn()} />); await act(async () => {});
-  const queue = screen.getByTitle("列表");
+  const queue = screen.getByTitle("播放队列");
   const playlists = screen.getByRole("button", { name: "歌单", exact: true });
   fireEvent.click(queue);
   const panel = screen.getByRole("dialog", { name: "播放队列" });
@@ -287,7 +290,7 @@ it("uses the active local queue and playlist tab in fullscreen entered from the 
   render(<MusicPlayer open onClose={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", {name:"网易云",exact:true}));
   await act(async () => fireEvent.click(screen.getByRole("button", {name:"全屏",exact:true})));
-  fireEvent.click(screen.getByTitle("列表"));
+  fireEvent.click(screen.getByTitle("播放队列"));
   const queue = within(screen.getByRole("dialog",{name:"播放队列"}));
   expect(queue.getByText("本地 · 播放队列（1）")).toBeTruthy();
   expect(queue.getByText("本地全屏曲目")).toBeTruthy();

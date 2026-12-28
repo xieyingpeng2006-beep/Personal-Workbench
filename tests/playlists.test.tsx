@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type { LocalPlaylist,PlaylistItem } from "../src/lib/music/playlists";
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),isTauri:()=>false}));
 vi.mock("../src/lib/db",()=>({isDbReady:()=>true}));
+// 多文件并行/冷启动时首个用例会超过 5s 默认预算；断言不变，仅放宽超时避免偶发假失败。
+vi.setConfig({ testTimeout: 20000 });
 class AudioStub extends EventTarget {src="";volume=1;currentTime=0;duration=120;paused=true;ended=false;error=null;removeAttribute(){this.src="";}load(){}play=vi.fn(async()=>{this.paused=false;});pause(){this.paused=true;}}
 let list:LocalPlaylist[],rows:PlaylistItem[],failure:string;
 const song={id:"123",source:"netease",name:"在线歌",artist:"歌手",album:"专辑",pic:"",durationMs:120000};
@@ -41,7 +43,7 @@ it("deletion needs an explicit selection and failure keeps the old playlist",asy
 });
 it("plays valid songs across sources in the saved order and keeps existing queues",async()=>{
  await select();const {player}=await import("../src/lib/player");const audio=player.audio,queue=player.queueFor("local");const set=vi.spyOn(player,"playPlaylist").mockResolvedValue();
- fireEvent.click(screen.getByRole("button",{name:"播放全部"}));expect(set).toHaveBeenCalledWith([song,rows[2].song],0);fireEvent.click(screen.getByText("在线歌"));expect(set).toHaveBeenLastCalledWith([song,rows[2].song],0);expect(player.audio).toBe(audio);expect(player.queueFor("local")).toBe(queue);expect((screen.getByText("失效歌").closest("button") as HTMLButtonElement).disabled).toBe(true);
+ fireEvent.click(screen.getByRole("button",{name:"播放全部"}));expect(set).toHaveBeenCalledWith([song,rows[2].song],0,false,"p");fireEvent.click(screen.getByText("在线歌"));expect(set).toHaveBeenLastCalledWith([song,rows[2].song],0,false,"p");expect(player.audio).toBe(audio);expect(player.queueFor("local")).toBe(queue);expect((screen.getByText("失效歌").closest("button") as HTMLButtonElement).disabled).toBe(true);
 });
 it("M3U picker previews invalid rows before an atomic import and reports skipped/duplicate counts",async()=>{
  await select();fireEvent.click(screen.getByText("导入 M3U"));await screen.findByRole("dialog",{name:"M3U 导入预览"});expect(screen.getByText("第 4 行：失效，文件缺失")).toBeTruthy();expect(vi.mocked(invoke).mock.calls.some(([c])=>c==="playlist_commit_import")).toBe(false);
@@ -99,7 +101,7 @@ it("shows independent combined playlists without querying platform playlists", a
   render(<PlatformPlaylists onOpen={onOpen} onOpenLocal={onOpenLocal} />);
   await screen.findByText("已有歌单");
   fireEvent.click(screen.getByRole("tab", { name: "综合歌单" }));
-  const mine = await screen.findByRole("button", { name: /我创建的综合歌单/ });
+  const mine = await screen.findByRole("button", { name: /^我创建的综合歌单/ });
   expect(screen.queryByText("已有歌单")).toBeNull();
   expect(vi.mocked(invoke).mock.calls.some(([name]) => name.endsWith("_my_playlists"))).toBe(false);
   fireEvent.click(mine);
@@ -133,7 +135,7 @@ it("batch edits a saved combined list and plays the order returned by storage", 
   fireEvent.click(screen.getByRole("button", { name: "批量上移" }));
   await vi.waitFor(() => expect((screen.getByRole("button", { name: "播放全部" }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "播放全部" }));
-  expect(play).toHaveBeenCalledWith(rows.map(row => row.song), 0, true);
+  expect(play).toHaveBeenCalledWith(rows.map(row => row.song), 0, true, "mixed");
   expect(vi.mocked(invoke)).toHaveBeenCalledWith("playlist_move", { id: "mixed", itemIds: ["i2", "i3"], up: true });
   fireEvent.click(screen.getByRole("button", { name: "批量移出" }));
   fireEvent.click(screen.getByRole("button", { name: "确认移出" }));

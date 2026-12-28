@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+import { hasPendingMusicWrites, retryMusicWrites, subscribeMusicWrites } from "../lib/music/storage";
 import { useLocale } from "../lib/locale";
 import { OnlinePlaylistPage } from "./music/OnlinePlaylistPage";
 import { MusicPlatformBadge, MusicSourceIcon } from "./music/MusicPlatformIcon";
@@ -48,7 +50,14 @@ const SOURCES: { key: SourceId; label: string }[] = [
 interface SearchState { kw: string; results: Song[]; searchErr: string; showResults: boolean; resultKeyword: string; artists: ArtistPreview[]; artistNotice: string }
 const emptySearch = (): SearchState => ({ kw: "", results: [], searchErr: "", showResults: false, resultKeyword: "", artists: [], artistNotice: "" });
 
-export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; showDock?: boolean; rhythmMode?: MusicRhythmMode; onClose: () => void; onOpen?: () => void; showToast?: (message: string) => void }) {
+export const MusicPlayer = memo(function MusicPlayer(props: {
+  open: boolean;
+  showDock?: boolean;
+  rhythmMode?: MusicRhythmMode;
+  onClose: () => void;
+  onOpen?: () => void;
+  showToast?: (message: string) => void;
+}) {
   const { t: ui } = useLocale();
   const root = useRef<HTMLDivElement | null>(null);
   const top = useRef<HTMLDivElement | null>(null);
@@ -61,6 +70,16 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
   const playbackSource = usePlayerValue(() => player.queueSource);
   // Browsing another platform must not change the queue shown for the current track.
   const queueSource = song ? playbackSource : undefined;
+  // 综合/临时队列每首歌都可能来自不同平台。是否停留在本地曲库浏览页需要显式记录，
+  // 否则来源为 local 的混合队列会把正在播放的舞台切换成曲库列表。
+  const [browsingLocal, setBrowsingLocal] = useState(() => player.queueSource === "local" && !player.mixedQueue);
+  useEffect(() => {
+    const onOpenStage = () => setBrowsingLocal(false);
+    window.addEventListener("wb-music-open-stage", onOpenStage);
+    return () => window.removeEventListener("wb-music-open-stage", onOpenStage);
+  }, []);
+  const activeQueue = usePlayerValue(() => player.activeSource);
+  const songIdentity = song ? `${song.source}:${song.id}` : "";
   const { choices: backgrounds, defaultBackgrounds } = useBackgrounds();
   const coverUrl = usePlayerValue(() => player.coverUrl);
   const rhythmMode = props.rhythmMode ?? "album";
@@ -103,20 +122,53 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
   const [cookieInputs, setCookieInputs] = useState({ netease: "", kugou: "", qqmusic: "" });
   const { fullscreen: lyricsMode, error: fullscreenError, change: changeFullscreen } = usePlayerFullscreen(props.open);
   const hasSong = !!song;
-  const lastPlayerEntry = useRef({ open: props.open, playbackSource, hasSong });
+  const lastPlayerEntry = useRef({ open: props.open, playbackSource, hasSong, mixed: player.mixedQueue, songIdentity });
   useLayoutEffect(() => {
+    const mixed = player.mixedQueue;
     const previous = lastPlayerEntry.current;
-    lastPlayerEntry.current = { open: props.open, playbackSource, hasSong };
-    if (!props.open || !hasSong || (previous.open && previous.hasSong && previous.playbackSource === playbackSource)) return;
+    if (!props.open) {
+      // 关闭期间仅更新 open 标记，保留上次打开时的 mixed/playbackSource 以便重开时准确检测变化。
+      lastPlayerEntry.current = { ...previous, open: false };
+      return;
+    }
+    lastPlayerEntry.current = { open: props.open, playbackSource, hasSong, mixed, songIdentity };
+    if (!hasSong) return;
+    // 仅当活动队列来源/混合状态发生变化时才处理导航；同一队列内切歌不改浏览页。
+    if (previous.open && previous.hasSong && previous.playbackSource === playbackSource
+      && previous.mixed === mixed) return;
     if (!previous.hasSong || previous.playbackSource !== playbackSource) {
       setPlaylistSource(scope => scope === "combined" ? scope : playbackSource);
     }
-    if (source === playbackSource || (previous.open && (selectedPlaylist || selectedLocalPlaylist))) return;
+    const selectedPage = previous.open && (selectedPlaylist || selectedLocalPlaylist);
+    if (mixed) {
+      // 混合队列中切歌只更新歌曲、歌词与队列高亮：不改浏览来源，也不关闭当前歌单/歌手页。
+      // 重新打开播放器保持关闭前所在页面，不重放导航。
+      if (!previous.open) return;
+      // 仅在“开始播放”（首曲或起播后歌曲变化）时落到 now-playing；一次性插播
+      // 不改变当前歌曲时，仍保留用户正在浏览的本地曲库页面。
+      if (!previous.hasSong || !previous.mixed) {
+        const started = !previous.hasSong || previous.playbackSource !== playbackSource
+          || previous.songIdentity !== songIdentity;
+        if (started && !selectedPage) setBrowsingLocal(false);
+      }
+      return;
+    }
+    if (selectedPage) return;
+    const leftMixed = previous.hasSong && previous.mixed;
+    if (leftMixed) {
+      // 回到纯单源队列时，恢复既有“跟随活动队列来源”的浏览行为。
+      setBrowsingLocal(playbackSource === "local");
+      if (source === playbackSource) return;
+    } else if (source === playbackSource) {
+      if (!previous.open && playbackSource === "local") setBrowsingLocal(true);
+      return;
+    }
     setSource(playbackSource);
+    setBrowsingLocal(playbackSource === "local");
     setSelectedArtist(null);
     setSelectedPlaylist(null);
     setSelectedLocalPlaylist(null);
-  }, [props.open, playbackSource, hasSong, source, selectedPlaylist, selectedLocalPlaylist]);
+  }, [props.open, playbackSource, hasSong, source, selectedPlaylist, selectedLocalPlaylist, activeQueue, songIdentity]);
   const barHeight = useMeasuredHeight(bar, props.open);
   const topHeight = useMeasuredHeight(top, props.open);
   const dockVisible = !props.open && !!song && (props.showDock ?? true);
@@ -228,6 +280,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
       setFullscreenPlaylist({ kind: "online", playlist });
       return;
     }
+    setBrowsingLocal(false);
     setSelectedLocalPlaylist(null);
     playlistRequests.current.cancel(); setSelectedArtist(null); setShowResults(false);
     setSource(playlist.source ?? "netease"); setSelectedPlaylist(playlist); setDrawer(null);
@@ -249,16 +302,22 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
     props.onClose();
   };
 
+  const unsaved = useSyncExternalStore(subscribeMusicWrites, hasPendingMusicWrites);
   const stageHidden = !lyricsMode && !!(selectedLocalPlaylist || ((selectedArtist || selectedPlaylist) && source !== "local"));
+  // 来源为 local 但用户并未浏览曲库（例如综合歌单快速播放的 now-playing）时，
+  // 仍使用常规播放舞台，不渲染本地曲库。
+  // 队列被清空（没有正在播放的歌曲）时仍回到旧的本地曲库页面。
+  const localPage = source === "local" && (browsingLocal || !hasSong || !!selectedLocalPlaylist);
+  const localLibraryActive = props.open && !lyricsMode && !selectedLocalPlaylist && localPage;
   return createPortal(<>
     {dockVisible && song && <div ref={dock} className="player-dock island-surface" aria-label={ui("全局播放控制", "Playback controls")} style={rhythmArtwork}>
       {rhythmEnabled && <MusicRhythm />}
       <button className="player-dock-song" onClick={props.onOpen} title={ui("打开正在播放", "Open now playing")}><strong>{song.name}</strong><span>{song.artist}</span></button>
       <div className="player-dock-progress"><MusicProgress /></div>
-      <MusicControls onToggleList={trigger => { props.onOpen?.(); openDrawer("queue", trigger); }} />
+      <MusicControls compact onToggleList={trigger => { props.onOpen?.(); openDrawer("queue", trigger); }} />
     </div>}
     <div ref={root} data-player-backdrop={defaultBackgrounds[lyricsMode ? "player_fullscreen" : "player"]}
-      className={"mp-mask" + (lyricsMode ? " mp-pure" : source === "local" ? " mp-local" : "") + (props.open ? "" : " hidden")}
+      className={"mp-mask" + (lyricsMode ? " mp-pure" : localPage ? " mp-local" : "") + (props.open ? "" : " hidden")}
       style={{ ...rhythmArtwork, "--music-bar-height": `${barHeight}px`, "--music-top-height": `${topHeight}px` } as CSSProperties}>
       <BackgroundSurface key={lyricsMode ? "fullscreen" : "normal"} target={lyricsMode ? "player_fullscreen" : "player"} active={props.open} />
       {lyricsMode && defaultBackgrounds.player_fullscreen === "curves" && !backgrounds.player_fullscreen?.url &&
@@ -267,13 +326,12 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
       <div className="mp-top" ref={top}>
         <button className="mp-close" type="button" title={ui("返回主界面", "Return to workspace")} onClick={closePlayer}><Icon name="arrow-l" size={18} />{ui("返回", "Back")}</button>
         {fullscreenError && <div role="alert">{fullscreenError}</div>}
-        {accounts.error && !showCookie && <div role="alert" style={{ color: "var(--text-1)" }}>{accounts.error}</div>}
         <div className="mp-brand"><Icon name={FEATURE_ICONS.music} size={18} />{ui("音乐", "Music")}</div>
         <div className="mp-tabs">
           {SOURCES.map((s) => (
             <button key={s.key} type="button" data-platform={s.key} aria-pressed={source === s.key}
               className={"mp-tab music-source-pill" + (source === s.key ? " on" : "")}
-              onClick={() => { setSelectedLocalPlaylist(null); setSelectedArtist(null); setSelectedPlaylist(null); setSource(s.key); }}>
+              onClick={() => { setSelectedLocalPlaylist(null); setSelectedArtist(null); setSelectedPlaylist(null); setSource(s.key); setBrowsingLocal(s.key === "local"); }}>
               <MusicSourceIcon source={s.key} /><span>{s.label}</span>
             </button>
           ))}
@@ -302,7 +360,15 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
       {showResults && !lyricsMode && (
         <div ref={searchPanel} className="mp-results online-search-results" role="region" aria-label={ui("在线搜索结果", "Online results")}>
           <div className="mp-results-head">
-            <div className="online-search-heading"><span>{ui("搜索结果", "Search results")}{results.length ? `（${results.length}）` : ""}</span>{source !== "local" && <MusicPlatformBadge platform={source} />}</div>
+            <div className="online-search-heading">
+              <span>{ui("搜索结果", "Search results")}{results.length ? `（${results.length}）` : ""}</span>
+              {source !== "local" && <MusicPlatformBadge platform={source} />}
+              {results.length > 0 && (
+                <button type="button" className="mp-results-play-all" onClick={() => playResults(0)}>
+                  <Icon name="play" size={13} /><span>{ui("播放全部", "Play all")}</span>
+                </button>
+              )}
+            </div>
             <button onClick={() => setShowResults(false)} title={ui("收起", "Collapse")}><Icon name="close" size={14} /></button>
           </div>
           <div className="online-search-body">
@@ -328,12 +394,14 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
       {selectedPlaylist && source !== "local" && <OnlinePlaylistPage key={`${source}:${selectedPlaylist.id}`} playlist={selectedPlaylist} active={props.open && !lyricsMode} backLabel="我的歌单"
         onBack={() => { setSelectedPlaylist(null); loadPls(undefined, playlistSource); }} showToast={props.showToast} />}
       {selectedLocalPlaylist && props.open && !lyricsMode && <LocalPlaylists key={selectedLocalPlaylist.id} initialPlaylist={selectedLocalPlaylist} showToast={props.showToast}
+        onOpenAccounts={pf => { setAccountPlatform(pf); setShowCookie(true); }}
         onBack={() => { setSelectedLocalPlaylist(null); setDrawer("playlists"); }} />}
+      {unsaved && <div role="alert" className="mp-error mp-error-bar">音乐收藏、排序或播放记录未能写入本机，部分修改仅本次有效。<button onClick={retryMusicWrites}>重试保存</button></div>}
       <div className="music-stage" hidden={stageHidden}>
-        <MusicSong full={lyricsMode} localLayout={source === "local"} visible={props.open && !stageHidden} lyricOffset={lyricOffset} />
+        <MusicSong full={lyricsMode} localLayout={localPage} visible={props.open && !stageHidden} lyricOffset={lyricOffset} />
       </div>
-      <LocalLibrary active={props.open && source === "local" && !lyricsMode && !selectedLocalPlaylist} showToast={props.showToast} />
-      <MusicError />
+      <LocalLibrary active={localLibraryActive} showToast={props.showToast} />
+      <MusicError onOpenAccounts={pf => { setAccountPlatform(pf); setShowCookie(true); }} />
       <div ref={bar} className="mp-bar island-surface">
         {props.open && rhythmEnabled && <MusicRhythm background={rhythmBackdrop} />}
         <MusicProgress />
@@ -347,15 +415,21 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
           {fullscreenPlaylist && lyricsMode ? (
             fullscreenPlaylist.kind === "online"
               ? <OnlinePlaylistPage playlist={fullscreenPlaylist.playlist} active={props.open} onBack={() => setFullscreenPlaylist(null)} showToast={props.showToast} />
-              : <LocalPlaylists initialPlaylist={fullscreenPlaylist.playlist} onBack={() => setFullscreenPlaylist(null)} showToast={props.showToast} />
+              : <LocalPlaylists initialPlaylist={fullscreenPlaylist.playlist} onOpenAccounts={pf => { setAccountPlatform(pf); setShowCookie(true); }} onBack={() => setFullscreenPlaylist(null)} showToast={props.showToast} />
           ) : (
-            <PlatformPlaylists initialSource={playlistSource} onSourceChange={setPlaylistSource} onOpen={openPl} onOpenLocal={playlist => {
+            <PlatformPlaylists initialSource={playlistSource} onSourceChange={setPlaylistSource} onOpen={openPl}
+              onOpenAccounts={pf => { setAccountPlatform(pf); setShowCookie(true); }}
+              onOpenLocal={playlist => {
               if (lyricsMode) {
                 setFullscreenPlaylist({ kind: "local", playlist });
                 return;
               }
+              // 打开歌单详情页期间置 browsingLocal 为 true，返回抽屉并关闭后保持在本地曲库；
+              // 起播综合歌单时由 LocalPlaylists 派发 wb-music-open-stage 切回舞台。
               searchRequests.current.cancel(); setSearching(false); setShowResults(false); setSelectedArtist(null); setSelectedPlaylist(null);
-              setSource("local"); setSelectedLocalPlaylist(playlist); setDrawer(null);
+              setSource("local");
+              setBrowsingLocal(true);
+              setSelectedLocalPlaylist(playlist); setDrawer(null);
             }} showToast={props.showToast} />
           )}
         </MusicDrawer>
@@ -364,7 +438,7 @@ export const MusicPlayer = memo(function MusicPlayer(props: { open: boolean; sho
           <MusicQueue open onClose={() => setShowList(false)} source={queueSource ?? source} embedded />
         </MusicDrawer>
       </>}
-    </div><PlaylistContextMenu /></>,
+    </div><PlaylistContextMenu showToast={props.showToast} /></>,
     document.body,
   );
 });

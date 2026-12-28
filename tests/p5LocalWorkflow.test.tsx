@@ -79,6 +79,7 @@ it("playlist picker retains checked songs across searches and submits one durabl
   await screen.findByLabelText("甲 · 歌手"); fireEvent.click(screen.getByLabelText("甲 · 歌手"));
   fireEvent.change(screen.getByLabelText("搜索曲库歌曲"), { target: { value: "乙" } }); fireEvent.click(screen.getByLabelText("乙 · 歌手"));
   fireEvent.click(screen.getByText("加入歌单")); expect(added).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled();
+  // Submit in checking order: earlier picks stay first and later picks append.
   expect(invoke).toHaveBeenCalledWith("playlist_add", { id: "p", name: null, songs: [expect.objectContaining({ id: "甲", source: "local" }), expect.objectContaining({ id: "乙", source: "local" })] });
   await act(async () => pending.resolve({ persisted: true, added: 2 })); expect(added).toHaveBeenCalledWith(2);
 });

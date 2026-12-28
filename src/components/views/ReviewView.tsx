@@ -5,6 +5,12 @@ import { loadAgentOptions } from "../../lib/agentModels";
 import { isCliAgentProvider, providerName } from "../../lib/agentProviders";
 import { AppState, todayStr } from "../../lib/types";
 import { buildReviewPrompt } from "../../lib/reviewPrompt";
+import {
+  allowedReviewCategories,
+  fetchProviderConfigId,
+  useAgentPermissions,
+  type RemoteTarget,
+} from "../../lib/agentPermissions";
 import { Icon } from "../../lib/icons";
 import { FEATURE_ICONS } from "../../lib/constants";
 import { listReports, saveReport, updateReport, deleteReport, type Report } from "../../lib/db";
@@ -14,6 +20,42 @@ import { Tag, Empty } from "../ui";
 export function ReviewView(props: { state: AppState; showToast: (m: string) => void }) {
   const { t: ui } = useLocale();
   const { state, showToast } = props;
+  const { permissions } = useAgentPermissions();
+  const [configId, setConfigId] = useState<string | undefined>(undefined);
+  const [currentOptions, setCurrentOptions] = useState(() => loadAgentOptions());
+  const currentProvider = currentOptions.provider ?? "deepseek";
+  useEffect(() => {
+    let active = true;
+    let seq = 0;
+    const sync = () => {
+      const id = ++seq;
+      const opts = loadAgentOptions();
+      setCurrentOptions(opts);
+      const prov = opts.provider ?? "deepseek";
+      void fetchProviderConfigId(prov).then((cid) => { if (active && seq === id) setConfigId(cid); });
+    };
+    sync();
+    window.addEventListener("wb-api-keys-changed", sync);
+    window.addEventListener("wb-agent-options-changed", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      active = false;
+      window.removeEventListener("wb-api-keys-changed", sync);
+      window.removeEventListener("wb-agent-options-changed", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+  const reviewTarget: RemoteTarget = {
+    provider: currentProvider,
+    model: currentOptions.model,
+    ...(configId ? { configId } : {}),
+  };
+  const remoteCats = allowedReviewCategories(permissions, false, reviewTarget);
+  const authorizedNames = [
+    remoteCats.schedule && ui("日程", "Calendar"),
+    remoteCats.todo && ui("待办", "Tasks"),
+    remoteCats.finance && ui("财务与预算", "Finances"),
+  ].filter(Boolean) as string[];
   const [reports, setReports] = useState<Report[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -71,9 +113,16 @@ export function ReviewView(props: { state: AppState; showToast: (m: string) => v
       const options = loadAgentOptions();
       const provider = options.provider ?? "deepseek";
       if (isCliAgentProvider(provider)) { showToast("复盘仅支持 API 模型，请在助手中选择 API 模型后重试"); return; }
+      const liveConfigId = await fetchProviderConfigId(provider);
+      const target: RemoteTarget = { provider, model: options.model, ...(liveConfigId ? { configId: liveConfigId } : {}) };
+      const cats = allowedReviewCategories(permissions, false, target);
+      if (!cats.schedule && !cats.todo && !cats.finance) {
+        showToast(ui("日程、待办与财务均未授权发往当前模型，请在「设置 → Agent 助手权限与隐私」开启所需类别后重试", "Remote sharing is off for calendar, tasks, and finances. Enable at least one category in Settings."));
+        return;
+      }
       const hasKey = await invoke<boolean>("has_api_key", { provider });
       if (!hasKey) { showToast(`请先在用量中心的凭据管理中配置 ${providerName(provider)} API Key`); return; }
-      const prompt = buildReviewPrompt(state, type);
+      const prompt = buildReviewPrompt(state, type, cats);
       const resp = await invoke<{ content: string; usage_warning?: string }>("chat", {
         messages: [{ role: "system", content: "你是个人工作台助手，请生成简洁中文复盘报告。" }, { role: "user", content: prompt }],
         options,
@@ -103,6 +152,17 @@ export function ReviewView(props: { state: AppState; showToast: (m: string) => v
           <button className="btn btn-sm btn-soft" disabled={loading || !!loadError || !!generating} onClick={() => generate("month")}>{generating === "month" ? ui("生成中…", "Generating…") : ui("生成月报", "Generate monthly review")}</button>
         </div>
       </div>
+      <p className="muted" role="status" style={{ margin: "0 0 12px", fontSize: 12 }}>
+        {authorizedNames.length
+          ? ui(
+              `复盘远程发送范围（${providerName(currentProvider)} · ${currentOptions.model}）：仅发送 ${authorizedNames.join("、")}；未开启的类别不会外发。`,
+              `Remote review scope (${providerName(currentProvider)} · ${currentOptions.model}): ${authorizedNames.join(", ")} only.`,
+            )
+          : ui(
+              `复盘远程发送范围（${providerName(currentProvider)} · ${currentOptions.model}）：当前未授权任何业务类别，请先在「设置 → Agent 助手权限与隐私」按需开启。`,
+              `Remote review scope (${providerName(currentProvider)} · ${currentOptions.model}): no categories authorized.`,
+            )}
+      </p>
       {loading ? <p role="status">{ui("正在读取复盘报告…", "Loading reviews…")}</p> : loadError ? <p role="alert">{loadError} <button className="btn btn-sm btn-ghost" onClick={() => { setLoading(true); setLoadError(""); setLoadAttempt(previous => previous + 1); }}>{ui("重新读取", "Reload")}</button></p> : reports.length === 0 ? (
         <Empty icon={FEATURE_ICONS.review} image="/whale/empty.png" text={ui("还没有复盘报告，点右上角「生成周报」让鲸鱼娘帮你总结", "Generate a weekly review to see a summary of your work.")} />
       ) : (

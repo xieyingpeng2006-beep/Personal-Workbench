@@ -1,5 +1,6 @@
-import { readSession, type AgentSession, type AgentSessionSummary } from "./agentConversation";
-import { listSessionMemory } from "./db";
+import { readSession, type AgentSession, type AgentSessionSummary, type ChatMessage } from "./agentConversation";
+import { listSessionMemory, type MemoryRow } from "./db";
+import type { PermissionCategory } from "./agentPermissions";
 
 export type SessionReference = Pick<AgentSessionSummary, "id" | "mode" | "title" | "updated" | "origin">;
 export const MAX_SESSION_REFERENCES = 3;
@@ -43,11 +44,20 @@ function clip(value: string, budget: number) {
   return result.trimEnd() + "…";
 }
 
-function excerpt(session: AgentSession, memories: string[]) {
-  const turns = session.chat.filter(message => !message.img && message.content !== "已停止本次生成，前文已保留。");
-  const artifacts = session.artifacts.filter(file => file.format !== "file" && file.format !== "binary" && file.content?.trim());
+function excerpt(session: AgentSession, memories: string[], turnFilter?: (message: ChatMessage) => boolean) {
+  const turns = session.chat.filter(message =>
+    !message.img && message.content !== "已停止本次生成，前文已保留。" && (!turnFilter || turnFilter(message)));
+  // Plan steps and text artifacts carry the categories that actually entered the model when they
+  // were derived. When a caller supplies a permission filter (remote reference), apply the same
+  // check to them as to conversation turns; an untagged legacy step/artifact is unknown
+  // provenance and therefore withheld.
+  const scopeAllowed = (scope: ChatMessage["permScope"]) =>
+    !turnFilter || (Array.isArray(scope) && turnFilter({ role: "assistant", content: "", permScope: scope }));
+  const planSteps = session.plan.filter(step => scopeAllowed(step.permScope));
+  const artifacts = session.artifacts.filter(file => scopeAllowed(file.permScope)
+    && file.format !== "file" && file.format !== "binary" && file.content?.trim());
   const outputs = artifacts.slice(-2).map(file => clip(file.name, 90) + "：\n" + clip(file.content, 420));
-  const plan = session.plan.length ? clip(session.plan.slice(-8)
+  const plan = planSteps.length ? clip(planSteps.slice(-8)
     .map(step => `${step.title}（${{ pending: "待处理", running: "进行中", done: "已完成" }[step.status]}）`).join("；"), 240) : "";
   const work = [plan && `任务计划：${plan}`, ...outputs].filter(Boolean).join("\n\n");
   const saved = memories.length ? "该会话保存的记忆：\n" + memories.map(memory => "- " + clip(memory, 180)).join("\n") : "";
@@ -64,16 +74,34 @@ function excerpt(session: AgentSession, memories: string[]) {
     if (budget < 100) break;
   }
   if (!recent.length && !work && !saved) throw new Error("没有可引用的对话、产物正文或记忆");
-  return [recent.join("\n\n"), work && "Work 资料：\n" + work, saved].filter(Boolean).join("\n\n");
+  const scopes = new Set<PermissionCategory>();
+  for (const message of turns) for (const scope of message.permScope ?? []) scopes.add(scope);
+  for (const step of planSteps) for (const scope of step.permScope ?? []) scopes.add(scope);
+  for (const file of artifacts) for (const scope of file.permScope ?? []) scopes.add(scope);
+  if (memories.length) scopes.add("memory");
+  return {
+    text: [recent.join("\n\n"), work && "Work 资料：\n" + work, saved].filter(Boolean).join("\n\n"),
+    scopes: [...scopes],
+  };
 }
 
-export async function resolveSessionReferences(references: readonly SessionReference[], currentId: string, includeMemory: boolean) {
+export async function resolveSessionReferences(
+  references: readonly SessionReference[],
+  currentId: string,
+  includeMemory: boolean,
+  memoryFilter?: (row: MemoryRow) => boolean,
+  turnFilter?: (message: ChatMessage) => boolean,
+) {
   return Promise.all(references.map(async reference => {
     try {
       if (reference.id === currentId) throw new Error("请选择其他会话");
       const source = await readSession(reference.id);
-      const memories = includeMemory && !source.origin ? (await listSessionMemory(source.mode, source.id, false)).slice(0, 3).map(row => row.content) : [];
-      return { source: sessionReference(source), text: excerpt(source, memories) };
+      const rawMemories = includeMemory && !source.origin ? await listSessionMemory(source.mode, source.id, false) : [];
+      const memories = (memoryFilter ? rawMemories.filter(memoryFilter) : rawMemories).slice(0, 3).map(row => row.content);
+      // Imported DeepSeek website conversations never carried workbench data; they have no
+      // permission categories to filter. (Quotes from them are captured with an explicit []).
+      const { text, scopes } = excerpt(source, memories, source.origin === "deepseek-web" ? undefined : turnFilter);
+      return { source: sessionReference(source), text, scopes };
     } catch (error) {
       throw new Error(`无法引用「${reference.title}」：${error instanceof Error ? error.message : String(error)}。请移除引用或重试。`);
     }

@@ -52,10 +52,14 @@ export function LyricTimingControl({ offset, onChange }: { offset: number; onCha
       <strong id={`${id}-title`}>歌词校准</strong>
       <output aria-label="当前歌曲的校准量">{status}</output>
       <div className="mp-lyric-timing-actions">
+        <button type="button" className="btn btn-soft btn-sm" aria-disabled={offset <= -maximum}
+          onClick={() => { if (offset > -maximum) onChange(offset - 500); }}>-0.5s</button>
         <button type="button" className="btn btn-soft btn-sm" ref={earlier} aria-disabled={offset <= -maximum}
           onClick={() => { if (offset > -maximum) onChange(offset - step); }}>提前 0.1 秒</button>
         <button type="button" className="btn btn-soft btn-sm" aria-disabled={offset >= maximum}
           onClick={() => { if (offset < maximum) onChange(offset + step); }}>延后 0.1 秒</button>
+        <button type="button" className="btn btn-soft btn-sm" aria-disabled={offset >= maximum}
+          onClick={() => { if (offset < maximum) onChange(offset + 500); }}>+0.5s</button>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => onChange(0)}>重置</button>
       </div>
     </div>, document.body)}

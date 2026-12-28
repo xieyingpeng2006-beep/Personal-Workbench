@@ -49,7 +49,7 @@ it("browsing another platform keeps the queue on the song currently playing", as
   const audio = player.audio;
   render(<MusicPlayer open onClose={() => {}} />);
   await act(async () => {});
-  fireEvent.click(screen.getByTitle("列表"));
+  fireEvent.click(screen.getByTitle("播放队列"));
   expect(screen.getByText("在线 · 网易云音乐 · 播放队列（1）")).toBeTruthy();
   expect(document.querySelector(".mp-list-body")?.textContent).not.toContain("本地测试歌");
   fireEvent.click(screen.getByText("本地曲库"));
@@ -69,7 +69,7 @@ it("switching playback to local updates the open queue without deleting the onli
   player.addToQueue({ id: "local", source: "local", name: "本地测试歌", artist: "", album: "", pic: "", durationMs: 0, localUrl: "blob:test" });
   render(<MusicPlayer open onClose={() => {}} />);
   await act(async () => {});
-  fireEvent.click(screen.getByTitle("列表"));
+  fireEvent.click(screen.getByTitle("播放队列"));
   await act(async () => { await player.playAt(0, false, "local"); });
   expect(player.audio.src).toBe("blob:test");
   expect(player.queueFor("netease")).toHaveLength(1);

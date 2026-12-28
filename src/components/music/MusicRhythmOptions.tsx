@@ -8,7 +8,7 @@ import "../../styles/confirmAction.css";
 
 const rhythmEnglish: Record<MusicRhythmMode, [string, string]> = {
   album: ["Match album art", "Use colors from the current track's artwork."],
-  fixed: ["Fixed blue and purple", "Keep the animation with a consistent color palette."],
+  fixed: ["Fixed palette", "Keep the animation with a warm burgundy and amber palette."],
   off: ["Off", "Disable music-reactive lighting in the player and dock."],
 };
 

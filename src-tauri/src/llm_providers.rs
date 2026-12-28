@@ -24,8 +24,17 @@ struct Config {
     cipher: String,
 }
 
+fn is_forbidden_private_host(host: &str) -> bool {
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    !lower.contains('.')
+        || lower == "localhost"
+        || [".local", ".internal", ".localhost", ".home.arpa"]
+            .iter()
+            .any(|tail| lower.ends_with(tail))
+}
+
 fn custom_endpoint(base_url: &str) -> Result<String, String> {
-    let error = || "请填写有效的 HTTPS Base URL，本机回环地址也可使用 HTTP".to_string();
+    let error = || "请填写有效的公网 HTTPS Base URL，本机回环地址也可使用 HTTP".to_string();
     if base_url.len() > 2048
         || base_url
             .chars()
@@ -35,14 +44,19 @@ fn custom_endpoint(base_url: &str) -> Result<String, String> {
         return Err(error());
     }
     let url = reqwest::Url::parse(base_url).map_err(|_| error())?;
-    let loopback = url.host_str().is_some_and(|host| {
-        host == "localhost"
-            || host
-                .trim_matches(['[', ']'])
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    });
-    let valid_scheme = url.scheme() == "https" || (url.scheme() == "http" && loopback);
+    let host = url.host_str().ok_or_else(error)?;
+    let parsed_ip = host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok();
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || parsed_ip.is_some_and(|ip| ip.is_loopback());
+    let valid_scheme = if url.scheme() == "https" {
+        if let Some(ip) = parsed_ip {
+            crate::public_web::public_ip(ip)
+        } else {
+            !is_forbidden_private_host(host)
+        }
+    } else {
+        url.scheme() == "http" && loopback
+    };
     if !valid_scheme
         || url.host().is_none()
         || !url.username().is_empty()
@@ -57,6 +71,68 @@ fn custom_endpoint(base_url: &str) -> Result<String, String> {
         return Err("请填写 Base URL，去掉末尾的调用或模型列表路径".into());
     }
     Ok(url.as_str().trim_end_matches('/').into())
+}
+
+pub(crate) async fn resolved_client(
+    base: &str,
+    timeout: std::time::Duration,
+) -> Result<reqwest::Client, String> {
+    let normalized = custom_endpoint(base)?;
+    let url = reqwest::Url::parse(&normalized).map_err(|_| "自定义 API 地址无效")?;
+    let host = url.host_str().ok_or("自定义 API 缺少主机名")?;
+    let port = url.port_or_known_default().ok_or("自定义 API 端口无效")?;
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout);
+    if url.scheme() == "http" {
+        let addr_host = host.trim_matches(['[', ']']);
+        let addrs: Vec<std::net::SocketAddr> =
+            if let Ok(ip) = addr_host.parse::<std::net::IpAddr>() {
+                if !ip.is_loopback() {
+                    return Err("仅本机回环地址允许使用 HTTP".into());
+                }
+                vec![std::net::SocketAddr::new(ip, port)]
+            } else if addr_host.eq_ignore_ascii_case("localhost") {
+                let resolved: Vec<_> = tokio::net::lookup_host((addr_host, port))
+                    .await
+                    .map_err(|_| "无法解析本机回环地址")?
+                    .filter(|a| a.ip().is_loopback())
+                    .collect();
+                if resolved.is_empty() {
+                    return Err("localhost 未解析到本机回环地址".into());
+                }
+                resolved
+            } else {
+                return Err("仅本机回环地址允许使用 HTTP".into());
+            };
+        builder = builder.no_proxy().resolve_to_addrs(addr_host, &addrs);
+    } else {
+        let addr_host = host.trim_matches(['[', ']']);
+        let addrs: Vec<std::net::SocketAddr> =
+            if let Ok(ip) = addr_host.parse::<std::net::IpAddr>() {
+                if !crate::public_web::public_ip(ip) {
+                    return Err("自定义 HTTPS 端点不允许指向内网或保留地址".into());
+                }
+                vec![std::net::SocketAddr::new(ip, port)]
+            } else {
+                let resolved: Vec<_> = tokio::net::lookup_host((addr_host, port))
+                    .await
+                    .map_err(|_| "无法解析自定义 API 域名")?
+                    .collect();
+                if resolved.is_empty()
+                    || resolved
+                        .iter()
+                        .any(|a| !crate::public_web::public_ip(a.ip()))
+                {
+                    return Err("自定义 HTTPS 端点解析到内网或保留地址，已拒绝连接".into());
+                }
+                resolved
+            };
+        builder = builder.resolve_to_addrs(addr_host, &addrs);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))
 }
 
 pub fn custom_connection(base_url: &str, key: &str) -> Result<(String, String), String> {
@@ -191,10 +267,19 @@ fn connection_at(root: &Path, p: &str) -> Result<(String, String, Protocol), Str
         validate_key(p, &key)?;
         Ok((url, key, if p == "custom" { c.protocol } else { Protocol::default() }))
     } else if p == "deepseek" {
-        let key =
-            crate::files::read_optional(&root.join("deepseek.key"))?.ok_or("未配置 API Key")?;
-        validate_key(p, key.trim())?;
-        Ok((endpoint(p, "cn", "")?, key.trim().into(), Protocol::default()))
+        let legacy_path = root.join("deepseek.key");
+        let key = crate::files::read_optional(&legacy_path)?.ok_or("未配置 API Key")?;
+        let trimmed = key.trim();
+        validate_key(p, trimmed)?;
+        // 首次读取旧明文 deepseek.key 时自动加密迁入 llm-deepseek.json 并清理旧文件。
+        if save_at(root, "deepseek", trimmed, "cn", "").is_ok() {
+            match std::fs::remove_file(&legacy_path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => {}
+            }
+        }
+        Ok((endpoint(p, "cn", "")?, trimmed.into(), Protocol::default()))
     } else {
         Err("未配置所选服务商的 API Key".into())
     }
@@ -407,6 +492,13 @@ mod tests {
         for base in [
             "http://gateway.example/v1",
             "http://127.0.0.1.gateway.example/v1",
+            "https://127.0.0.1/v1",
+            "https://169.254.169.254/v1",
+            "https://10.0.0.1/v1",
+            "https://internal.local/v1",
+            "https://service.internal/v1",
+            "https://localhost/v1",
+            "https://intranet/v1",
             "https://name:secret@gateway.example/v1",
             "https://gateway.example/v1?secret=unsafe",
             "https://gateway.example/v1#fragment",
@@ -463,6 +555,8 @@ mod tests {
         );
         std::fs::write(dir.join("deepseek.key"), "synthetic-legacy-key").unwrap();
         assert!(connection_at(&dir, "deepseek").is_ok());
+        assert!(!dir.join("deepseek.key").exists(), "legacy deepseek.key must be removed after migration");
+        assert!(!std::fs::read_to_string(dir.join("llm-deepseek.json")).unwrap().contains("synthetic-legacy-key"));
         write_config(&dir, "deepseek", &Config::default()).unwrap();
         assert!(connection_at(&dir, "deepseek").is_err());
         std::fs::write(dir.join("llm-glm.json"), "corrupt").unwrap();

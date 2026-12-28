@@ -112,10 +112,11 @@ body.reduce-motion .mp-lyric .mp-line-copy { transition: none; }
 .mp-mask:has(>.custom-background-player) .mp-lyric-guide-play { background: #132437bd; }
 
 :is(.mp-rhythm-background,.mp-rhythm-island) {
-  --rhythm-sat: var(--rhythm-saturation, 78%);
-  --rhythm-light: 65%;
-  --rhythm-main: hsl(var(--rhythm-hue, 220) var(--rhythm-sat) var(--rhythm-light));
-  --rhythm-secondary: hsl(var(--rhythm-hue-secondary, 254) var(--rhythm-sat) var(--rhythm-light));
+  --rhythm-sat: var(--rhythm-saturation, 72%);
+  --rhythm-light: 58%;
+  /* 固定色默认同步安卓：勃艮第酒红 + 暖琥珀金 */
+  --rhythm-main: hsl(var(--rhythm-hue, 350) var(--rhythm-sat) var(--rhythm-light));
+  --rhythm-secondary: hsl(var(--rhythm-hue-secondary, 34) var(--rhythm-sat) var(--rhythm-light));
   --rhythm-crest: color-mix(in srgb, var(--rhythm-main) 66%, white);
 }
 [data-theme="light"] :is(.player-dock,.mp-mask:is(:not(.mp-pure),[data-player-backdrop="original"]):not(:has(>.custom-background-player)))

@@ -6,6 +6,7 @@ export interface LibraryTrack {
   id: string; canonical_path: string; title: string; artists: string[];
   album: string | null; duration_ms: number | null;
   availability: "available" | "missing" | "unreadable"; lyric_path: string | null;
+  added_at?: number;
   cover_key?: string | null; cover_source?: "none" | "embedded" | "sidecar" | "manual"; cover_edited?: boolean;
 }
 export interface LibraryRoot {
@@ -32,8 +33,8 @@ export function libraryTrack(track: LibraryTrack): Track {
     access: track.availability === "available" ? "public" : "unavailable",
   };
 }
-export async function listLibrary(): Promise<LibrarySnapshot> {
-  const snapshot = await libraryInvoke<LibrarySnapshot>("library_list");
+export async function listLibrary(verifyIds?: string[]): Promise<LibrarySnapshot> {
+  const snapshot = await libraryInvoke<LibrarySnapshot>("library_list", verifyIds ? { verifyIds } : {});
   if (!snapshot || !Array.isArray(snapshot.roots) || !Array.isArray(snapshot.tracks)) {
     throw new MusicError("invalid_response", "曲库返回了无效的列表");
   }

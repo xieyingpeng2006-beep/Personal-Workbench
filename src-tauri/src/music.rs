@@ -446,6 +446,30 @@ pub async fn kugou_get_playlist_detail(
         .await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedArtwork {
+    pub id: String,
+    pub pic: String,
+}
+
+/// Best-effort cover lookup for saved Kugou snapshots that lost their pic.
+/// Bounded by `kugou::resolve_covers`; individual failures are simply omitted.
+#[tauri::command]
+pub async fn music_resolve_kugou_covers(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    requests: tauri::State<'_, crate::requests::Requests>,
+    request_id: Option<String>,
+    ids: Vec<String>,
+) -> Result<Vec<ResolvedArtwork>, String> {
+    requests
+        .run(window.label(), request_id, async {
+            Ok(kugou::resolve_covers(&app, ids).await)
+        })
+        .await
+}
+
 #[tauri::command]
 pub async fn qqmusic_search_artists(
     window: tauri::Window,

@@ -94,6 +94,8 @@ pub struct Playlist {
     track_count: i64,
     artwork: Option<Song>,
     combined: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sources: Vec<String>,
 }
 #[derive(Serialize)]
 pub struct Item {
@@ -101,7 +103,16 @@ pub struct Item {
     song: Song,
     valid: bool,
     reason: Option<String>,
+    /// Addition timestamp used by the "by added time" sort modes.
+    added_at: i64,
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtworkRepair {
+    song_id: String,
+    pic: String,
+}
+const MAX_ARTWORK_REPAIRS: usize = 24;
 #[derive(Clone)]
 struct Entry {
     song: Song,
@@ -134,7 +145,7 @@ pub struct Preview {
 async fn list(pool: &SqlitePool) -> Result<Vec<Playlist>, String> {
     // Retired QQ rows may contain invalid legacy snapshots. Keep them on disk,
     // but only re-enable readable QQ entries (the same filter is used by items).
-    let rows=sqlx::query("SELECT p.id,p.name,p.combined,COUNT(t.id) AS track_count,(SELECT snapshot_json FROM playlist_tracks a WHERE a.playlist_id=p.id AND (a.source IN ('local','netease','kugou') OR (a.source='qqmusic' AND json_valid(a.snapshot_json))) ORDER BY a.position,a.id LIMIT 1) AS artwork FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id AND (t.source IN ('local','netease','kugou') OR (t.source='qqmusic' AND json_valid(t.snapshot_json))) GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)?;
+    let rows=sqlx::query("SELECT p.id,p.name,p.combined,COUNT(t.id) AS track_count,GROUP_CONCAT(DISTINCT t.source) AS sources,(SELECT snapshot_json FROM playlist_tracks a WHERE a.playlist_id=p.id AND (a.source IN ('local','netease','kugou') OR (a.source='qqmusic' AND json_valid(a.snapshot_json))) ORDER BY a.position,a.id LIMIT 1) AS artwork FROM playlists p LEFT JOIN playlist_tracks t ON t.playlist_id=p.id AND (t.source IN ('local','netease','kugou') OR (t.source='qqmusic' AND json_valid(t.snapshot_json))) GROUP BY p.id ORDER BY p.created_at,p.id").fetch_all(pool).await.map_err(error)?;
     rows.into_iter()
         .map(|row| {
             let snapshot: Option<String> = row.try_get("artwork").map_err(error)?;
@@ -146,12 +157,23 @@ async fn list(pool: &SqlitePool) -> Result<Vec<Playlist>, String> {
             if let Some(song) = &mut artwork {
                 song.validate()?;
             }
+            let raw_sources: Option<String> = row.try_get("sources").map_err(error)?;
+            let sources: Vec<String> = raw_sources
+                .map(|s| {
+                    s.split(',')
+                        .map(str::trim)
+                        .filter(|v| matches!(*v, "local" | "netease" | "kugou" | "qqmusic"))
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
             Ok(Playlist {
                 id: row.try_get("id").map_err(error)?,
                 name: row.try_get("name").map_err(error)?,
                 track_count: row.try_get("track_count").map_err(error)?,
                 artwork,
                 combined: row.try_get("combined").map_err(error)?,
+                sources,
             })
         })
         .collect()
@@ -192,7 +214,7 @@ async fn local(pool: &SqlitePool, id: &str) -> Result<Option<Entry>, String> {
     }))
 }
 async fn items(pool: &SqlitePool, id: &str) -> Result<Vec<Item>, String> {
-    let rows=sqlx::query("SELECT id,source,source_id,local_track_id,snapshot_json FROM playlist_tracks WHERE playlist_id=? AND (source IN ('local','netease','kugou') OR (source='qqmusic' AND json_valid(snapshot_json))) ORDER BY position,id").bind(id).fetch_all(pool).await.map_err(error)?;
+    let rows=sqlx::query("SELECT id,source,source_id,local_track_id,snapshot_json,added_at FROM playlist_tracks WHERE playlist_id=? AND (source IN ('local','netease','kugou') OR (source='qqmusic' AND json_valid(snapshot_json))) ORDER BY position,id").bind(id).fetch_all(pool).await.map_err(error)?;
     let mut out = Vec::new();
     for row in rows {
         let mut song: Song =
@@ -221,9 +243,64 @@ async fn items(pool: &SqlitePool, id: &str) -> Result<Vec<Item>, String> {
             song,
             valid,
             reason: (!valid).then(|| "失效：文件缺失或曲目已移除".into()),
+            added_at: row.try_get("added_at").map_err(error)?,
         });
     }
     Ok(out)
+}
+/// Best-effort repair of missing Kugou artwork in existing snapshots. Only
+/// fills an empty `pic` on a validated, identity-matching Kugou snapshot; any
+/// malformed, foreign or already-filled row is left untouched.
+async fn update_artwork(
+    pool: &SqlitePool,
+    playlist_id: &str,
+    repairs: &[ArtworkRepair],
+) -> Result<u64, String> {
+    if repairs.len() > MAX_ARTWORK_REPAIRS {
+        return Err("[invalid_response] 封面修复条目过多".into());
+    }
+    let mut updated = 0u64;
+    let mut tx = pool.begin().await.map_err(error)?;
+    for repair in repairs {
+        let Some(pic) = artwork_url(&repair.pic) else {
+            continue;
+        };
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT id,snapshot_json FROM playlist_tracks WHERE playlist_id=? AND source='kugou' AND source_id=? AND json_valid(snapshot_json)",
+        )
+        .bind(playlist_id)
+        .bind(&repair.song_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(error)?;
+        let Some((item_id, raw)) = row else {
+            continue;
+        };
+        let Ok(mut song) = serde_json::from_str::<Song>(&raw) else {
+            continue;
+        };
+        if song.source != "kugou" || song.id != repair.song_id || !song.pic.is_empty() {
+            continue;
+        }
+        song.pic = pic;
+        if song.validate().is_err() {
+            continue;
+        }
+        let snapshot = serde_json::to_string(&song).map_err(error)?;
+        let changed = sqlx::query(
+            "UPDATE playlist_tracks SET snapshot_json=? WHERE id=? AND playlist_id=? AND source='kugou'",
+        )
+        .bind(snapshot)
+        .bind(&item_id)
+        .bind(playlist_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?
+        .rows_affected();
+        updated += changed;
+    }
+    tx.commit().await.map_err(error)?;
+    Ok(updated)
 }
 async fn save(pool: &SqlitePool, id: Option<String>, title: String, combined: bool) -> Result<String, String> {
     let title = name(&title)?;
@@ -288,6 +365,7 @@ async fn commit(
     if ready.is_empty() {
         return Err("[unavailable] 没有可添加的有效歌曲，原歌单保持不变".into());
     }
+    let combined = combined || ready.iter().any(|entry| entry.song.source != "local");
     let time = now();
     let mut tx = pool.begin().await.map_err(error)?;
     let id = if let Some(id) = id {
@@ -321,42 +399,67 @@ async fn commit(
         .fetch_one(&mut *tx)
         .await
         .map_err(error)?;
-    let mut position: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(position),-1)+1 FROM playlist_tracks WHERE playlist_id=?",
+    let mut existing_keys: std::collections::HashSet<(String, String)> = sqlx::query_as(
+        "SELECT source,source_id FROM playlist_tracks WHERE playlist_id=?",
+    )
+    .bind(&id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(error)?
+    .into_iter()
+    .collect();
+    let mut fresh = Vec::new();
+    let mut duplicates = 0usize;
+    for entry in ready {
+        if existing_keys.insert((entry.song.source.clone(), entry.song.id.clone())) {
+            fresh.push(entry);
+        } else {
+            duplicates += 1;
+        }
+    }
+    if count + fresh.len() as i64 > MAX_TRACKS as i64 {
+        return Err("[invalid_response] 歌单最多保存 10000 首歌曲".into());
+    }
+    if fresh.iter().any(|entry| entry.song.source != "local") {
+        sqlx::query("UPDATE playlists SET combined=1 WHERE id=?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+    }
+    let added = fresh.len();
+    let max_added_at: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(added_at),0) FROM playlist_tracks WHERE playlist_id=?",
     )
     .bind(&id)
     .fetch_one(&mut *tx)
     .await
     .map_err(error)?;
-    let mut added = 0;
-    for entry in &ready {
-        let duplicate: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id=? AND source=? AND source_id=?",
-        )
-        .bind(&id)
-        .bind(&entry.song.source)
-        .bind(&entry.song.id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(error)?;
-        if duplicate > 0 {
-            continue;
-        }
-        if count + added as i64 >= MAX_TRACKS as i64 {
-            return Err("[invalid_response] 歌单最多保存 10000 首歌曲".into());
-        }
+    let base_added_at = time.max(max_added_at.saturating_add(1));
+    if added > 0 {
+        // New entries go above the existing manual order, while every existing
+        // row keeps its relative order (matching Android's new-add-at-top rule).
+        sqlx::query("UPDATE playlist_tracks SET position=position+? WHERE playlist_id=?")
+            .bind(added as i64)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+    }
+    for (position, entry) in fresh.iter().enumerate() {
         let local_id = (entry.song.source == "local").then_some(&entry.song.id);
         // FK rechecks concurrent library removal on this transaction connection.
         let changed=sqlx::query("INSERT INTO playlist_tracks(id,playlist_id,source,source_id,local_track_id,snapshot_json,local_path_snapshot,position,added_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(playlist_id,source,source_id) DO NOTHING")
-            .bind(uuid::Uuid::new_v4().to_string()).bind(&id).bind(&entry.song.source).bind(&entry.song.id).bind(local_id).bind(serde_json::to_string(&entry.song).map_err(error)?).bind(&entry.path).bind(position).bind(time).execute(&mut *tx).await.map_err(error)?.rows_affected();
-        added += changed as usize;
-        position += changed as i64;
+            .bind(uuid::Uuid::new_v4().to_string()).bind(&id).bind(&entry.song.source).bind(&entry.song.id).bind(local_id).bind(serde_json::to_string(&entry.song).map_err(error)?).bind(&entry.path).bind(position as i64).bind(base_added_at + (added - 1 - position) as i64).execute(&mut *tx).await.map_err(error)?.rows_affected();
+        if changed != 1 {
+            return Err("[storage] 歌单添加发生冲突，原歌单保持不变".into());
+        }
     }
     tx.commit().await.map_err(error)?;
     Ok(CommitResult {
         id,
         added,
-        duplicates: ready.len() - added,
+        duplicates,
         skipped,
         persisted: true,
     })
@@ -389,6 +492,44 @@ pub async fn playlist_items(
         })
         .await
 }
+#[tauri::command]
+pub async fn playlist_update_artwork(
+    window: tauri::Window,
+    requests: tauri::State<'_, Requests>,
+    databases: tauri::State<'_, DbInstances>,
+    request_id: String,
+    id: String,
+    repairs: Vec<ArtworkRepair>,
+) -> Result<u64, String> {
+    requests
+        .run(window.label(), Some(request_id), async {
+            update_artwork(&database_pool(&databases).await?, &id, &repairs).await
+        })
+        .await
+}
+async fn upgrade(pool: &SqlitePool, id: &str) -> Result<(), String> {
+    // An atomic flag change preserves even unavailable tracks, IDs and order.
+    let changed = sqlx::query("UPDATE playlists SET combined=1,updated_at=? WHERE id=? AND combined=0")
+        .bind(now())
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(error)?
+        .rows_affected();
+    if changed != 1 {
+        return Err("[unavailable] 歌单已删除或已升级，请刷新".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn playlist_upgrade(
+    databases: tauri::State<'_, DbInstances>,
+    id: String,
+) -> Result<(), String> {
+    upgrade(&database_pool(&databases).await?, &id).await
+}
+
 #[tauri::command]
 pub async fn playlist_save(
     databases: tauri::State<'_, DbInstances>,
@@ -474,6 +615,60 @@ pub async fn playlist_move(
     up: bool,
 ) -> Result<(), String> {
     move_items(&database_pool(&databases).await?, &id, &item_ids, up).await
+}
+async fn reorder_items(pool: &SqlitePool, id: &str, ordered_ids: &[String]) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(error)?;
+    sqlx::query("UPDATE playlists SET updated_at=? WHERE id=?")
+        .bind(now())
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(error)?;
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT id,position FROM playlist_tracks WHERE playlist_id=? AND json_valid(snapshot_json) ORDER BY position,id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(error)?;
+    if rows.len() <= 1 {
+        tx.commit().await.map_err(error)?;
+        return Ok(());
+    }
+    let existing: std::collections::HashSet<&str> = rows.iter().map(|(row_id, _)| row_id.as_str()).collect();
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut final_ids: Vec<&str> = Vec::with_capacity(rows.len());
+    for item_id in ordered_ids {
+        let key = item_id.as_str();
+        if existing.contains(key) && seen.insert(key) {
+            final_ids.push(key);
+        }
+    }
+    for (row_id, _) in &rows {
+        let key = row_id.as_str();
+        if seen.insert(key) {
+            final_ids.push(key);
+        }
+    }
+    for (position, item_id) in final_ids.into_iter().enumerate() {
+        sqlx::query("UPDATE playlist_tracks SET position=? WHERE playlist_id=? AND id=?")
+            .bind(rows[position].1)
+            .bind(id)
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(error)?;
+    }
+    tx.commit().await.map_err(error)?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn playlist_reorder(
+    databases: tauri::State<'_, DbInstances>,
+    id: String,
+    ordered_ids: Vec<String>,
+) -> Result<(), String> {
+    reorder_items(&database_pool(&databases).await?, &id, &ordered_ids).await
 }
 #[tauri::command]
 pub async fn playlist_remove_many(

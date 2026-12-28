@@ -87,6 +87,39 @@ impl Requests {
     }
 }
 
+pub(crate) async fn read_limited_bytes(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > max_bytes as u64)
+    {
+        return Err(format!("响应体超过大小上限（{max_bytes} 字节）"));
+    }
+    let mut data = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "响应体读取失败或已中断".to_string())?
+    {
+        if data.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!("响应体超过大小上限（{max_bytes} 字节）"));
+        }
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data)
+}
+
+pub(crate) async fn read_limited_json<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+    max_bytes: usize,
+    parse_err: &str,
+) -> Result<T, String> {
+    let bytes = read_limited_bytes(response, max_bytes).await?;
+    serde_json::from_slice(&bytes).map_err(|_| parse_err.to_string())
+}
+
 #[tauri::command]
 pub fn cancel_request(
     window: tauri::Window,
@@ -136,5 +169,33 @@ mod tests {
                 2
             );
         });
+    }
+
+    #[test]
+    fn read_limited_bytes_rejects_oversized_response_bodies() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut req = [0u8; 1024];
+            let _ = socket.read(&mut req);
+            let body = "0123456789abcdef";
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        tauri::async_runtime::block_on(async {
+            let resp = reqwest::Client::new()
+                .get(format!("http://{addr}"))
+                .send()
+                .await
+                .unwrap();
+            assert!(read_limited_bytes(resp, 8).await.is_err());
+        });
+        server.join().unwrap();
     }
 }

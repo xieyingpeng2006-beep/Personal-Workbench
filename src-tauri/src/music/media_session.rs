@@ -1,8 +1,9 @@
 //! Loopback-only leases. Upstream URLs and credentials never cross the IPC boundary.
 use super::{
-    account::read_cookie,
+    account::{media_cookie, store::media_identity},
     http::{mclient, USER_AGENT},
 };
+pub mod cache;
 use futures_util::stream;
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, StreamBody};
 use hyper::{
@@ -32,6 +33,7 @@ struct Lease {
     url: reqwest::Url,
     source: String,
     cookie: Option<String>,
+    cache: Option<cache::Scope>,
     cancelled: watch::Sender<u64>,
     touched: Mutex<Instant>,
     revoked: AtomicBool,
@@ -193,6 +195,7 @@ impl MediaSessions {
             .await
             .copied()
     }
+    #[cfg(test)]
     pub async fn create(
         &self,
         owner: &str,
@@ -201,19 +204,20 @@ impl MediaSessions {
         url: String,
         cookie: Option<String>,
     ) -> Result<String, String> {
-        uuid::Uuid::parse_str(id).map_err(|_| "[invalid_response] 媒体会话 ID 无效")?;
-        let url = reqwest::Url::parse(&url).map_err(|_| "[invalid_response] 音频地址无效")?;
-        validate_url(source, &url)?;
-        self.create_record(owner, id, source, url, cookie).await
+        self.create_scoped(owner, id, source, url, cookie, None).await
     }
-    async fn create_record(
+    async fn create_scoped(
         &self,
         owner: &str,
         id: &str,
         source: &str,
-        url: reqwest::Url,
+        url: String,
         cookie: Option<String>,
+        cache: Option<cache::Scope>,
     ) -> Result<String, String> {
+        uuid::Uuid::parse_str(id).map_err(|_| "[invalid_response] 媒体会话 ID 无效")?;
+        let url = reqwest::Url::parse(&url).map_err(|_| "[invalid_response] 音频地址无效")?;
+        validate_url(source, &url)?;
         let port = self.port().await?;
         let mut closed = self
             .closed
@@ -248,7 +252,7 @@ impl MediaSessions {
                 url,
                 source: source.into(),
                 cookie,
-
+                cache,
                 cancelled,
                 touched: Mutex::new(Instant::now() - Duration::from_secs(86400 - 120)),
                 revoked: AtomicBool::new(false),
@@ -437,9 +441,21 @@ async fn serve(
     if method == "HEAD" || status == 416 {
         return Ok(builder.body(reply(200).into_body()).unwrap());
     }
+    let capture = if let Some(scope) = &lease.cache {
+        let entry = cache::lookup(scope, &lease.source, &response).await;
+        if cancel.has_changed().unwrap_or(true) || lease.revoked.load(Ordering::SeqCst) { return Ok(reply(410)); }
+        match entry {
+            Some(cache::Entry::Hit(bytes)) => {
+                let data = Full::new(Bytes::from(bytes)).map_err(|never| match never {}).boxed_unsync();
+                return Ok(builder.body(data).unwrap());
+            }
+            Some(cache::Entry::Miss(capture)) => Some(capture),
+            None => None,
+        }
+    } else { None };
     let body = stream::unfold(
-        (response, cancel),
-        |(mut response, mut cancel)| async move {
+        (response, cancel, capture),
+        |(mut response, mut cancel, mut capture)| async move {
             if cancel.has_changed().unwrap_or(true) {
                 return None;
             }
@@ -448,10 +464,13 @@ async fn serve(
                 chunk = tokio::time::timeout(Duration::from_secs(30), response.chunk()) => chunk,
             };
             match chunk {
-                Ok(Ok(Some(bytes))) => Some((
-                    Ok::<_, Box<dyn std::error::Error + Send + Sync>>(Frame::data(bytes)),
-                    (response, cancel),
-                )),
+                Ok(Ok(Some(bytes))) => {
+                    if let Some(buf) = &mut capture { buf.push(&bytes); }
+                    Some((
+                        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(Frame::data(bytes)),
+                        (response, cancel, capture),
+                    ))
+                },
                 Ok(Ok(None)) => None,
                 failure => {
                     #[cfg(debug_assertions)]
@@ -470,7 +489,7 @@ async fn serve(
                             "media stream interrupted",
                         )
                         .into()),
-                        (response, cancel),
+                        (response, cancel, None),
                     ))
                 }
             }
@@ -487,8 +506,10 @@ pub(super) async fn open(
     url: String,
 ) -> Result<String, String> {
     use tauri::Manager;
+    let (raw, revision) = media_identity(app, source).await?;
+    let cache = cache::directory(app).map(|dir| cache::Scope { dir, revision });
     app.state::<MediaSessions>()
-        .create(owner, id, source, url, read_cookie(app, source).await?)
+        .create_scoped(owner, id, source, url, media_cookie(source, &raw), cache)
         .await
 }
 #[tauri::command]

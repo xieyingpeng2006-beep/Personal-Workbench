@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listSessionMemory, saveAgentSession, saveMemory } from "../src/lib/db";
 import { setFollowUpMode } from "../src/lib/agentTurn";
 import { player } from "../src/lib/player";
+import { saveWebSearchSource } from "../src/lib/webSearchSettings";
 const fixture = vi.hoisted(() => ({ sessions: new Map<string, AgentSession>(), failSave: false, failDelete: false, start: vi.fn(), interrupted: vi.fn(), done: null as null | ((r: ToolDoneResp, c: () => boolean) => Promise<void>), error: null as null | ((e: unknown) => void), delta: null as null | ((text: string) => void) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
@@ -99,7 +100,7 @@ it("lists combined playlists, reads their songs, and confirms the named playlist
     await send("播放综合歌单《通勤》");
     expect(play).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "确认执行" })));
-    expect(play).toHaveBeenCalledExactlyOnceWith([song], 0, true);
+    expect(play).toHaveBeenCalledExactlyOnceWith([song], 0, true, "mix");
     itemSource = "netease";
     await send("仅本地，播放综合歌单《通勤》");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "确认执行" })));
@@ -495,7 +496,7 @@ it("starts a fresh side conversation with the selected excerpt and keeps it out 
     chat: [{ role: "assistant" as const, content: "所选的原文。主任务其他文字。" }] };
   fixture.sessions.set(main.id, main);
   render(<AgentPanel {...props} chatOnly surface="side" initialQuote={{
-    id: "selected", sessionId: main.id, mode: main.mode, title: main.title, role: "assistant", text: "所选的原文。",
+    id: "selected", sessionId: main.id, mode: main.mode, title: main.title, role: "assistant", text: "所选的原文。", permScope: [],
   }}/>);
   await ready();
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" }).value).toBe("");
@@ -515,18 +516,25 @@ it("starts a fresh side conversation with the selected excerpt and keeps it out 
 });
 
 it.each(["chat", "work"] as const)("sends selected %s excerpts for one turn without importing memory or attachments", async sourceMode => {
+  const { createMemoryShareMeta, defaultAgentPermissions, saveAgentPermissions, updateCategoryPermission } = await import("../src/lib/agentPermissions");
+  const remoteTarget = { provider: "deepseek", model: "deepseek-flash" };
+  const perms = updateCategoryPermission(defaultAgentPermissions(), "memory", { remote: true }, remoteTarget);
+  await saveAgentPermissions(perms);
   const source = { ...newSession(sourceMode), title: "引用来源",
     chat: [{ role: "user" as const, content: "原始消息" }],
     workspace: { id: "private-workspace-grant", path: "D:/private-workspace-path" },
     history: [{ role: "system", content: "private-source-system" }, { role: "tool", content: "private-tool-result" }],
     artifacts: sourceMode === "work" ? [
-      { id: "readable", name: "进度.md", format: "md" as const, title: "", content: "真实产物正文", bytes: 100 },
-      { id: "opaque", name: "data.dat", format: "binary" as const, title: "", content: "private-binary-data", bytes: 100 },
+      { id: "readable", name: "进度.md", format: "md" as const, title: "", content: "真实产物正文", bytes: 100, permScope: [] },
+      { id: "opaque", name: "data.dat", format: "binary" as const, title: "", content: "private-binary-data", bytes: 100, permScope: [] },
     ] : [],
   };
   fixture.sessions.set(source.id, source);
   vi.mocked(listSessionMemory).mockImplementation(async (mode, id, includeManual) =>
-    mode === sourceMode && id === source.id && !includeManual ? [{ id: "scoped", content: "所选会话记忆", created_at: 1 }] : []);
+    mode === sourceMode && id === source.id && !includeManual ? [
+      { id: "scoped", content: "所选会话记忆", created_at: 1, share_remote: 1, share_meta: JSON.stringify(createMemoryShareMeta("所选会话记忆", perms, remoteTarget)) },
+      { id: "unshared", content: "未授权的会话记忆", created_at: 2, share_remote: 0, share_meta: null },
+    ] : []);
   localStorage.setItem("wb_chat_channel", "api");
   render(<AgentPanel {...props} />);
   if (sourceMode === "chat") {
@@ -548,7 +556,7 @@ it.each(["chat", "work"] as const)("sends selected %s excerpts for one turn with
   expect(context).toContain("发送时的最新消息");
   expect(context).toContain("所选会话记忆");
   if (sourceMode === "work") expect(context).toContain("真实产物正文");
-  for (const omitted of ["原始消息", "private-workspace", "private-tool-result", "private-source-system", "private-binary-data"]) {
+  for (const omitted of ["原始消息", "private-workspace", "private-tool-result", "private-source-system", "private-binary-data", "未授权的会话记忆"]) {
     expect(context).not.toContain(omitted);
   }
   expect(JSON.stringify(first[1])).not.toContain('"name":"save_memory"');
@@ -822,8 +830,10 @@ it("preserves a single Chat draft and transcript while switching between local a
   fireEvent.change(screen.getByRole("textbox"),{target:{value:"保留草稿"}});
   fireEvent.change(view.container.querySelector('input[type="file"]')!,{target:{files:[new File(["notes"],"draft.txt")]}});
   await screen.findByText("draft.txt"); await ready();
-  fireEvent.click(screen.getByRole("button",{name:"官网版",exact:true}));
-  expect(screen.queryByRole("textbox")).toBeNull();
+  const official = screen.getByRole<HTMLButtonElement>("button",{name:"官网版",exact:true});
+  await waitFor(()=>expect(official.disabled).toBe(false));
+  fireEvent.click(official);
+  await waitFor(()=>expect(screen.queryByRole("textbox")).toBeNull());
   expect(screen.queryByRole("button",{name:"本地助手",exact:true})).toBeNull();
   fireEvent.click(screen.getByRole("button",{name:"工作台对话",exact:true})); await ready();
   fireEvent.click(screen.getByRole("button",{name:"模型与思考强度"}));
@@ -1616,4 +1626,35 @@ it("restores the sixth online search result by its provider ID after reopening c
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "确认执行" })));
     expect(play).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ id: "v5", source: "qqmusic" })], 0);
   } finally { restore(); }
+});
+
+it("does not replay an answer derived from automatic context after permission revocation",async()=>{
+  const permissions=await import("../src/lib/agentPermissions");
+  const {todayStr}=await import("../src/lib/types");
+  const allowed=permissions.updateCategoryPermission(permissions.defaultAgentPermissions(),"schedule",{remote:true},{provider:"deepseek",model:"deepseek-flash"});
+  await permissions.saveAgentPermissions(allowed);
+  const state={...props.state,schedule:[{id:"m",标题:"SYNTHETIC_R01_MARK",日期:todayStr(),开始时间:"10:00",结束时间:"11:00",全天:false,备注:"",地点:"A101",remind:false}]};
+  render(<AgentView {...props} state={state}/>);await ready();
+  await act(async()=>fireEvent.click(screen.getByRole("button",{name:"Work",exact:true})));
+  await send("帮我简单总结一下");
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[0])).toContain("SYNTHETIC_R01_MARK");
+  await done("会议 SYNTHETIC_R01_MARK");
+  await act(async()=>{await permissions.saveAgentPermissions(permissions.revokeAllRemotePermissions(allowed))});
+  await send("仅回复你好");
+  expect(fixture.start).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(fixture.start.mock.calls.at(-1)?.[0])).not.toContain("SYNTHETIC_R01_MARK");
+});
+
+it("keeps quoted material in the composer when public-only search cannot use it",async()=>{
+  const main={...newSession("work"),title:"主任务",chat:[{role:"assistant" as const,content:"SYNTHETIC_R15"}]};
+  fixture.sessions.set(main.id,main);
+  render(<AgentPanel {...props} chatOnly surface="side" initialQuote={{id:"selected",sessionId:main.id,mode:main.mode,title:main.title,role:"assistant",text:"SYNTHETIC_R15"}}/>);
+  await ready();
+  act(() => { saveWebSearchSource("public"); });
+  const b=screen.getByRole("button",{name:"智能搜索"});
+  if(b.getAttribute("aria-pressed")!=="true")fireEvent.click(b);
+  await send("查找公开资料");
+  expect(fixture.start).not.toHaveBeenCalled();
+  expect(screen.getByText("1 条引用")).toBeTruthy();
+  expect(screen.getByText(/请移除附件、引用或简报/)).toBeTruthy();
 });

@@ -138,3 +138,68 @@ export function dayLabel(ds: string, anns: Anniversary[]): { text: string; kind:
   if (ann) return { text: ann.name, kind: "anniversary" };
   return null;
 }
+
+const HEAVENLY_STEMS = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
+const EARTHLY_BRANCHES = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"];
+const ZODIAC_ANIMALS = ["鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪"];
+const LUNAR_DAYS = [
+  "", "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
+  "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+  "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
+];
+const LUNAR_MONTHS = ["", "正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月"];
+
+export interface ChineseLunarDetail {
+  relativeLabel: string;
+  lunarDateText: string;
+  ganZhiYear: string;
+  summary: string;
+}
+
+export function formatRelativeDayLabel(ds: string, today: string): string {
+  const target = new Date(ds + "T00:00:00");
+  const base = new Date(today + "T00:00:00");
+  const diff = Math.round((target.getTime() - base.getTime()) / 86_400_000);
+  if (diff === 0) return "今天";
+  if (diff === 1) return "明天";
+  if (diff === 2) return "后天";
+  if (diff === -1) return "昨天";
+  if (diff === -2) return "前天";
+  return diff > 0 ? `${diff}天后` : `${Math.abs(diff)}天前`;
+}
+
+export function chineseLunarInfo(ds: string, today: string): ChineseLunarDetail {
+  const relativeLabel = formatRelativeDayLabel(ds, today);
+  const date = new Date(ds + "T12:00:00");
+  try {
+    const parts = new Intl.DateTimeFormat("zh-CN-u-ca-chinese", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    }).formatToParts(date);
+    const yearRaw = parts.find(p => p.type === "year" || (p.type as string) === "relatedYear")?.value ?? "";
+    const monthRaw = parts.find(p => p.type === "month")?.value ?? "";
+    const dayNum = Number(parts.find(p => p.type === "day")?.value ?? "");
+    const dayText = Number.isFinite(dayNum) && dayNum >= 1 && dayNum <= 30 ? LUNAR_DAYS[dayNum] : (parts.find(p => p.type === "day")?.value ?? "");
+    const monthNum = Number(monthRaw.replace(/\D/g, ""));
+    const isLeap = monthRaw.includes("闰");
+    const monthText = /月$/.test(monthRaw)
+      ? monthRaw
+      : Number.isFinite(monthNum) && monthNum >= 1 && monthNum <= 12
+        ? (isLeap ? "闰" : "") + LUNAR_MONTHS[monthNum]
+        : monthRaw;
+    const lunarYearNum = Number(yearRaw.replace(/\D/g, "")) || date.getFullYear();
+    const stem = HEAVENLY_STEMS[((lunarYearNum - 4) % 10 + 10) % 10];
+    const branchIndex = ((lunarYearNum - 4) % 12 + 12) % 12;
+    const ganZhiYear = `${stem}${EARTHLY_BRANCHES[branchIndex]}年[${ZODIAC_ANIMALS[branchIndex]}]`;
+    const lunarDateText = `${monthText}${dayText}`;
+    return {
+      relativeLabel,
+      lunarDateText,
+      ganZhiYear,
+      summary: [relativeLabel, lunarDateText, ganZhiYear].filter(Boolean).join(" · "),
+    };
+  } catch {
+    return { relativeLabel, lunarDateText: "", ganZhiYear: "", summary: relativeLabel };
+  }
+}

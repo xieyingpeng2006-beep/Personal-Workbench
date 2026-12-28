@@ -7,6 +7,8 @@ use tauri_plugin_sql::{DbInstances, DbPool};
 pub struct Statement {
     query: String,
     values: Vec<Value>,
+    #[serde(rename = "expectedRows", default)]
+    expected_rows: Option<u64>,
 }
 
 // All statements share one acquired connection; frontend BEGIN/COMMIT calls
@@ -25,7 +27,14 @@ async fn execute_batch(pool: &SqlitePool, statements: Vec<Statement>) -> Result<
                 v => query.bind(v.to_string()),
             };
         }
-        if let Err(error) = query.execute(&mut *transaction).await {
+        let result = query.execute(&mut *transaction).await;
+        if let (Some(expected), Ok(done)) = (statement.expected_rows, &result) {
+            if done.rows_affected() != expected {
+                transaction.rollback().await.map_err(|e| e.to_string())?;
+                return Err("记录或批次已变化，已撤回全部操作，请重新预览".into());
+            }
+        }
+        if let Err(error) = result {
             transaction
                 .rollback()
                 .await
@@ -61,7 +70,132 @@ mod tests {
         Statement {
             query: query.into(),
             values,
+            expected_rows: None,
         }
+    }
+
+    #[test]
+    fn changed_record_rolls_back_the_whole_batch() {
+        tauri::async_runtime::block_on(async {
+            let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+            sqlx::query("CREATE TABLE rows_test (id INTEGER PRIMARY KEY)")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO rows_test VALUES(1),(2)")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let mut guarded = statement("DELETE FROM rows_test WHERE id=3", vec![]);
+            guarded.expected_rows = Some(1);
+            let result = execute_batch(
+                &pool,
+                vec![
+                    statement("DELETE FROM rows_test WHERE id=1", vec![]),
+                    guarded,
+                ],
+            )
+            .await;
+            assert!(result.is_err());
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rows_test")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(count, 2);
+        });
+    }
+
+    #[test]
+    fn expected_rows_deserializes_from_the_frontend_camel_case_field() {
+        let guarded: Statement = serde_json::from_value(serde_json::json!({
+            "query": "DELETE FROM rows_test WHERE id=$1",
+            "values": [1],
+            "expectedRows": 1
+        }))
+        .unwrap();
+        assert_eq!(guarded.expected_rows, Some(1));
+        let plain: Statement = serde_json::from_value(serde_json::json!({
+            "query": "DELETE FROM rows_test",
+            "values": []
+        }))
+        .unwrap();
+        assert_eq!(plain.expected_rows, None);
+    }
+
+    #[test]
+    fn stale_batch_update_rolls_back_every_deleted_record() {
+        tauri::async_runtime::block_on(async {
+            let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+            sqlx::query("CREATE TABLE rows_test (id INTEGER PRIMARY KEY)")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("CREATE TABLE batches (id INTEGER PRIMARY KEY, status TEXT NOT NULL, records_json TEXT NOT NULL)")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO rows_test VALUES(1),(2)")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO batches VALUES(1,'active','[]')")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let mut first_delete = statement("DELETE FROM rows_test WHERE id=1", vec![]);
+            first_delete.expected_rows = Some(1);
+            let mut second_delete = statement("DELETE FROM rows_test WHERE id=2", vec![]);
+            second_delete.expected_rows = Some(1);
+            // 批次在事务前被另一个窗口改写：条件更新命中 0 行，必须整批回滚。
+            let mut stale_update = statement(
+                "UPDATE batches SET status='undone' WHERE id=1 AND status='active' AND records_json=$1",
+                vec!["[\"changed\"]".into()],
+            );
+            stale_update.expected_rows = Some(1);
+            let result = execute_batch(
+                &pool,
+                vec![first_delete, second_delete, stale_update],
+            )
+            .await;
+            assert!(result.is_err());
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rows_test")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(count, 2);
+            let status: String = sqlx::query_scalar("SELECT status FROM batches WHERE id=1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(status, "active");
+        });
+    }
+
+    #[test]
+    fn expected_rows_zero_confirms_an_empty_result_and_matches_on_success() {
+        tauri::async_runtime::block_on(async {
+            let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+            sqlx::query("CREATE TABLE rows_test (id INTEGER PRIMARY KEY)")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO rows_test VALUES(1)")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let mut expect_zero = statement("DELETE FROM rows_test WHERE id=99", vec![]);
+            expect_zero.expected_rows = Some(0);
+            let mut toggle = statement("UPDATE rows_test SET id=2 WHERE id=1", vec![]);
+            toggle.expected_rows = Some(1);
+            execute_batch(&pool, vec![expect_zero, toggle])
+                .await
+                .unwrap();
+            let id: i64 = sqlx::query_scalar("SELECT id FROM rows_test")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(id, 2);
+        });
     }
 
     #[test]

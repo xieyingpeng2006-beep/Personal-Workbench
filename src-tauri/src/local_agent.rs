@@ -13,7 +13,7 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::{
     fs,
     io::{AsyncReadExt, AsyncWriteExt},
-    process::{Child, Command},
+    process::Command,
     sync::{watch, Mutex, RwLock},
 };
 
@@ -168,6 +168,7 @@ pub struct LocalAgent {
     custom_import: Mutex<()>,
     inference: Mutex<Option<String>>,
     server: Mutex<Option<Server>>,
+    child_slot: crate::managed_child::ChildSlot,
     gpu: Mutex<Option<Result<Option<GpuDevice>, String>>>,
 }
 
@@ -186,13 +187,13 @@ struct OperationGuard<'a>(&'a ModelActivity);
 
 impl Drop for OperationGuard<'_> {
     fn drop(&mut self) {
-        *self.0.operation.lock().unwrap() = None;
+        *self.0.operation.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
 impl ModelActivity {
     fn begin(&self, operation: Operation) -> Result<OperationGuard<'_>, String> {
-        let mut active = self.operation.lock().unwrap();
+        let mut active = self.operation.lock().unwrap_or_else(|e| e.into_inner());
         if active.is_some() {
             return Err("该模型已有文件操作在进行".into());
         }
@@ -201,14 +202,16 @@ impl ModelActivity {
     }
 
     fn pause(&self) {
-        if let Some(Operation::Download(pause)) = &*self.operation.lock().unwrap() {
+        if let Some(Operation::Download(pause)) =
+            &*self.operation.lock().unwrap_or_else(|e| e.into_inner())
+        {
             pause.send_replace(true);
         }
     }
 }
 
 struct Server {
-    process: Child,
+    process: crate::managed_child::ManagedChild,
     #[cfg(windows)]
     _job: std::os::windows::io::OwnedHandle,
     port: u16,
@@ -403,7 +406,7 @@ pub fn local_model_status(
     let part = dir.join(format!("{}.part", model.file));
     let ready = file_size(&file) == model.size;
     let activity = state.activity(&model.id);
-    let active = activity.operation.lock().unwrap();
+    let active = activity.operation.lock().unwrap_or_else(|e| e.into_inner());
     let busy = active.is_some();
     let downloading = matches!(*active, Some(Operation::Download(_)));
     drop(active);
@@ -846,7 +849,11 @@ pub async fn local_model_remove(
     }
     remove(&dir.join(&model.file)).await?;
     if model.custom {
-        state.models.lock().unwrap().remove(&model.id);
+        state
+            .models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&model.id);
         Ok(())
     } else {
         remove(&dir.join(format!("{}.part", model.file))).await
@@ -855,18 +862,7 @@ pub async fn local_model_remove(
 
 async fn stop_server(slot: &mut Option<Server>) -> Result<(), String> {
     if let Some(server) = slot.as_mut() {
-        let running = server
-            .process
-            .try_wait()
-            .map_err(|e| e.to_string())?
-            .is_none();
-        if running {
-            server
-                .process
-                .kill()
-                .await
-                .map_err(|e| format!("无法停止本地推理进程：{e}"))?;
-        }
+        server.process.stop().await.map_err(|e| format!("无法停止本地推理进程：{e}"))?;
     }
     *slot = None;
     Ok(())
@@ -887,6 +883,7 @@ pub async fn local_model_select(
 
 pub fn shutdown(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<LocalAgent>() {
+        state.child_slot.shutdown();
         if let Ok(mut slot) = state.server.try_lock() {
             slot.take();
         }
@@ -897,7 +894,7 @@ impl LocalAgent {
     fn activity(&self, id: &str) -> Arc<ModelActivity> {
         self.models
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .entry(id.to_owned())
             .or_default()
             .clone()
@@ -978,6 +975,7 @@ impl LocalAgent {
         };
         let start = |gpu, cpu_fallback| {
             spawn_server(
+                &self.child_slot,
                 client,
                 &bin,
                 &model,
@@ -1023,6 +1021,7 @@ struct ServerLaunch {
 }
 
 async fn spawn_server(
+    child_slot: &crate::managed_child::ChildSlot,
     client: &reqwest::Client,
     bin: &Path,
     model: &Path,
@@ -1042,13 +1041,12 @@ async fn spawn_server(
         .current_dir(bin.parent().ok_or("推理组件目录无效")?)
         .arg("--model")
         .arg(model)
+        .env("LLAMA_API_KEY", &key)
         .args([
             "--host",
             "127.0.0.1",
             "--port",
             &port.to_string(),
-            "--api-key",
-            &key,
             "--ctx-size",
             &launch.context.to_string(),
             "--parallel",
@@ -1089,11 +1087,11 @@ async fn spawn_server(
     };
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let mut process = command
-        .spawn()
+    let process = child_slot
+        .spawn(&mut command)
         .map_err(|e| format!("无法启动本地推理组件：{e}"))?;
     #[cfg(windows)]
-    let job = crate::agent_harness::process_job(&process)?;
+    let job = crate::agent_harness::process_job(&process.lock())?;
     let base = format!("http://127.0.0.1:{port}");
     for _ in 0..attempts {
         if process.try_wait().map_err(|e| e.to_string())?.is_some() {
@@ -1153,12 +1151,14 @@ pub async fn local_chat_stream(
             "stream_options":{"include_usage":true}, "max_tokens":512, "cache_prompt":true,
             "chat_template_kwargs":{"enable_thinking":false}});
         if !tools.is_empty() { body["tools"] = tools.into(); }
-        let template: Value = client.post(format!("{base}/apply-template")).bearer_auth(&key).json(&body).send().await
-            .and_then(reqwest::Response::error_for_status).map_err(|_| "无法准备本地模型上下文")?.json().await.map_err(|_| "无法读取本地模型提示词")?;
+        let template_resp = client.post(format!("{base}/apply-template")).bearer_auth(&key).json(&body).send().await
+            .and_then(reqwest::Response::error_for_status).map_err(|_| "无法准备本地模型上下文")?;
+        let template: Value = crate::requests::read_limited_json(template_resp, 8 * 1024 * 1024, "无法读取本地模型提示词").await?;
         let prompt = template["prompt"].as_str().ok_or("本地模型提示词无效")?;
-        let counted: Value = client.post(format!("{base}/tokenize")).bearer_auth(&key)
+        let counted_resp = client.post(format!("{base}/tokenize")).bearer_auth(&key)
             .json(&json!({"content":prompt,"add_special":false,"parse_special":true})).send().await
-            .and_then(reqwest::Response::error_for_status).map_err(|_| "无法计算本地模型 Token")?.json().await.map_err(|_| "Token 统计格式无效")?;
+            .and_then(reqwest::Response::error_for_status).map_err(|_| "无法计算本地模型 Token")?;
+        let counted: Value = crate::requests::read_limited_json(counted_resp, 8 * 1024 * 1024, "Token 统计格式无效").await?;
         if counted["tokens"].as_array().ok_or("Token 统计缺少结果")?.len() + 512 >= context {
             return Err("LOCAL_CONTEXT_LIMIT".into());
         }
@@ -1166,7 +1166,9 @@ pub async fn local_chat_stream(
             .map_err(|e| format!("本地推理失败：{}", e.without_url()))?;
         if !response.status().is_success() {
             let code = response.status().as_u16();
-            let error: Value = response.json().await.unwrap_or_default();
+            let error: Value = crate::requests::read_limited_json(response, 8 * 1024 * 1024, "")
+                .await
+                .unwrap_or_default();
             if code == 400 && error["error"]["message"].as_str().is_some_and(|m| m.contains("context") || m.contains("n_ctx")) {
                 return Err("LOCAL_CONTEXT_LIMIT".into());
             }
@@ -1302,16 +1304,14 @@ mod tests {
             ..registered_model(Some("qwen3.5-4b-local")).unwrap()
         }
         .into();
-        let process = Command::new("ping.exe")
+        let process = state.child_slot.spawn(Command::new("ping.exe")
             .args(["-n", "30", "127.0.0.1"])
             .creation_flags(0x08000000)
             .stdout(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let job = crate::agent_harness::process_job(&process).unwrap();
+            ).unwrap();
+        let job = crate::agent_harness::process_job(&process.lock()).unwrap();
         let handle =
-            unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process.id().unwrap()) }.unwrap();
+            unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process.lock().id().unwrap()) }.unwrap();
         *state.server.lock().await = Some(Server {
             process,
             _job: job,

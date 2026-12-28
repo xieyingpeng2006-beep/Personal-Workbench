@@ -1,11 +1,15 @@
+import { CalendarTools } from "../CalendarTools";
 import { useLocale } from "../../lib/locale";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { groupBy } from "../../lib/viewIndex";
-import { AppState, ScheduleEvent, todayStr, fmtDate, parseDate, fmtCn, addDays } from "../../lib/types";
+import { AppState, ScheduleDraft, ScheduleEvent, TodoDraft, todayStr, fmtDate, parseDate, fmtCn, addDays } from "../../lib/types";
 import { Icon } from "../../lib/icons";
 import type { OpenModal } from "../../lib/constants";
-import { Empty, Tag, prioTag } from "../ui";
-import { dayLabel, OFFICIAL_DAYS, loadAnniversaries, saveAnniversaries, anniversariesOn, daysToAnniversary, Anniversary } from "../../lib/lunar";
+import { Checkbox, Empty, Tag, prioTag } from "../ui";
+import { dayLabel, OFFICIAL_DAYS, loadAnniversaries, saveAnniversaries, anniversariesOn, daysToAnniversary, chineseLunarInfo, Anniversary } from "../../lib/lunar";
+import { timingLabel, todoLocation, toScheduleDraftFromTodo, toTodoDraftFromSchedule } from "../../lib/todoTiming";
+import { useCalendarWeather, WEATHER_CITIES } from "../../lib/calendarWeather";
+import { DeleteConfirmDialog, RecordDetailModal } from "../RecordDetailModal";
 
 type CalMode = "month" | "cross" | "agenda" | "week";
 
@@ -13,38 +17,51 @@ type CalMode = "month" | "cross" | "agenda" | "week";
 function WeekView(props: {
   weekDays: string[]; state: AppState; today: string;
   setCalSelected: (s: string) => void; openModal: OpenModal; moveEvent: (id: string, newDate: string) => void;
+  onOpenTimelineDay?: (ds: string) => void;
+  onInspectSchedule?: (event: ScheduleEvent) => void;
 }) {
   const { t: ui } = useLocale();
-  const { weekDays, state, today, setCalSelected, openModal, moveEvent } = props;
+  const { weekDays, state, today, setCalSelected, openModal, moveEvent, onOpenTimelineDay, onInspectSchedule } = props;
   const [dragId, setDragId] = useState<string | null>(null);
   const eventsByDate = useMemo(() => {
     const groups = groupBy(state.schedule, item => item.日期);
     for (const group of groups.values()) group.sort((a, b) => a.开始时间.localeCompare(b.开始时间));
     return groups;
   }, [state.schedule]);
+  const todosByDate = useMemo(() => groupBy(state.todo.filter(t => t.截止日期 && t.状态 !== "已取消"), item => item.截止日期), [state.todo]);
   return (
     <div className="week-view">
       {weekDays.map((ds) => {
         const d = parseDate(ds);
         const isToday = ds === today;
         const events = eventsByDate.get(ds) ?? [];
+        const dayTodos = todosByDate.get(ds) ?? [];
         return (
           <div className={"week-col" + (isToday ? " today" : "")} key={ds} onClick={() => setCalSelected(ds)}
+            onDoubleClick={() => onOpenTimelineDay?.(ds)}
             onDragOver={(e) => e.preventDefault()}
             onDrop={() => { if (dragId) moveEvent(dragId, ds); setDragId(null); }}>
-            <div className="week-col-head">
+            <div className="week-col-head" title={ui("双击在 24h 表查看", "Double-click to open 24h timeline")}>
               <span className="week-dow">{"日一二三四五六"[d.getDay()]}</span>
               <span className="week-day">{d.getDate()}</span>
+              {dayTodos.length > 0 && <span className="week-todo-cnt" title={`待办 ${dayTodos.length} 项`}>{dayTodos.length}待</span>}
             </div>
             <div className="week-col-body">
-              {events.length === 0 && <div className="week-none">—</div>}
+              {events.length === 0 && dayTodos.length === 0 && <div className="week-none">—</div>}
               {events.map((x) => (
                 <button className="week-event" key={x.id} draggable
                   onDragStart={(e) => { setDragId(x.id); e.dataTransfer.effectAllowed = "move"; }}
                   onDragEnd={() => setDragId(null)}
-                  onClick={(e) => { e.stopPropagation(); openModal("schedule", x.id); }}>
+                  onClick={(e) => { e.stopPropagation(); if (onInspectSchedule) onInspectSchedule(x); else openModal("schedule", x.id); }}>
                   <span className="week-event-time">{x.全天 ? ui("全天", "All day") : x.开始时间 || "?"}</span>
                   <span className="week-event-title">{x.标题}</span>
+                </button>
+              ))}
+              {dayTodos.map((t) => (
+                <button className={"week-event week-todo-chip" + (t.状态 === "已完成" ? " done" : "")} key={t.id}
+                  onClick={(e) => { e.stopPropagation(); openModal("todo", t.id); }}>
+                  <span className="week-event-time">{t.状态 === "已完成" ? ui("已完成", "Done") : ui("待办", "Task")}</span>
+                  <span className="week-event-title">{t.标题}</span>
                 </button>
               ))}
             </div>
@@ -58,26 +75,34 @@ function WeekView(props: {
 /* ---------- 日历格子 ---------- */
 const DayCell = memo(function DayCell(props: {
   ds: string; dayNum: number; other: boolean; today: string; selected: boolean;
-  anns: Anniversary[]; cnt: number;
+  anns: Anniversary[]; cnt: number; todoCnt: number; hasOverdueTodo: boolean;
   onPick: (ds: string) => void;
+  onOpenTimeline?: (ds: string) => void;
 }) {
-  const { ds, dayNum, other, today, selected, anns, cnt, onPick } = props;
+  const { ds, dayNum, other, today, selected, anns, cnt, todoCnt, hasOverdueTodo, onPick, onOpenTimeline } = props;
   const label = dayLabel(ds, anns);
   const off = OFFICIAL_DAYS[ds];
   const annsHit = anniversariesOn(anns, ds);
   const subLabel = label?.text ?? (annsHit.length > 1 ? `${annsHit.length} 个纪念日` : null);
   const kind = label ? label.kind : annsHit.length ? "anniversary" : "none";
+  const totalCount = cnt + todoCnt;
   return (
     <span
-      className={"cal-day" + (other ? " other" : "") + (ds === today ? " today" : "") + (selected ? " sel" : "") + (cnt > 0 ? " has-event" : "")}
+      className={"cal-day" + (other ? " other" : "") + (ds === today ? " today" : "") + (selected ? " sel" : "") + (totalCount > 0 ? " has-event" : "")}
+      title={onOpenTimeline ? "双击直达 24h 时间表" : undefined}
       onClick={() => onPick(ds)}
+      onDoubleClick={() => onOpenTimeline?.(ds)}
     >
       <span className="cal-num">
         {dayNum}
         {off && <i className={"cal-tag " + (off.off ? "t-off" : "t-work")}>{off.off ? "休" : "班"}</i>}
       </span>
       {subLabel && <span className={"cal-sub k-" + kind}>{subLabel}</span>}
-      {cnt > 0 && <span className="cal-badge">{cnt}</span>}
+      {totalCount > 0 && (
+        <span className={"cal-badge" + (hasOverdueTodo ? " has-overdue" : "")} title={`${cnt} 日程 · ${todoCnt} 待办`}>
+          {totalCount}
+        </span>
+      )}
     </span>
   );
 });
@@ -86,11 +111,15 @@ const DayCell = memo(function DayCell(props: {
 export function ScheduleView(props: {
   state: AppState; calCursor: Date; calSelected: string;
   setCalCursor: (d: Date) => void; setCalSelected: (s: string) => void;
-  openModal: OpenModal; removeRecord: (k: "schedule", id: string) => void; moveEvent: (id: string, newDate: string) => void;
+  openModal: OpenModal; removeRecord: (k: "schedule" | "todo", id: string) => void; moveEvent: (id: string, newDate: string) => void;
+  toggleTodo?: (id: string) => void;
+  onOpenTimelineDay?: (date: string) => void;
+  onCreateTodo?: (draft: TodoDraft) => void;
+  onConvertToSchedule?: (draft: ScheduleDraft) => void;
   showToast: (m: string, undo?: () => void) => void;
 }) {
   const { t: ui } = useLocale();
-  const { state, calCursor, calSelected, setCalCursor, setCalSelected, openModal, removeRecord, moveEvent, showToast } = props;
+  const { state, calCursor, calSelected, setCalCursor, setCalSelected, openModal, removeRecord, moveEvent, toggleTodo, onOpenTimelineDay, onCreateTodo, onConvertToSchedule, showToast } = props;
   const [mode, setMode] = useState<CalMode>("month");
   const [jumpOpen, setJumpOpen] = useState(false);
   const [jy, setJy] = useState(calCursor.getFullYear());
@@ -100,9 +129,15 @@ export function ScheduleView(props: {
   const [annName, setAnnName] = useState("");
   const [annDate, setAnnDate] = useState("");
   const [annDays, setAnnDays] = useState(3);
+  const [detailTarget, setDetailTarget] = useState<{ kind: "schedule" | "todo"; id: string } | null>(null);
+  const [pendingDeleteEvent, setPendingDeleteEvent] = useState<ScheduleEvent | null>(null);
+  const weather = useCalendarWeather();
 
   const today = todayStr();
   const eventsByDate = useMemo(() => groupBy(state.schedule, item => item.日期), [state.schedule]);
+  const todosByDate = useMemo(() => groupBy(state.todo.filter(x => x.截止日期 && x.状态 !== "已取消"), item => item.截止日期), [state.todo]);
+  const lunarInfo = useMemo(() => chineseLunarInfo(calSelected, today), [calSelected, today]);
+  const selectedWeather = weather.pref.enabled ? weather.days[calSelected] : undefined;
   const pad = (n: number) => (n < 10 ? "0" : "") + n;
   const y = calCursor.getFullYear(), m = calCursor.getMonth();
 
@@ -171,7 +206,10 @@ export function ScheduleView(props: {
     for (let i = 1; i <= dim; i++) {
       const ds = `${yy}-${pad(mm + 1)}-${pad(i)}`;
       const cnt = eventsByDate.get(ds)?.length ?? 0;
-      out.push(<DayCell key={ds} ds={ds} dayNum={i} other={false} today={today} selected={ds === calSelected} anns={anns} cnt={cnt} onPick={pickDay} />);
+      const dayTodoList = todosByDate.get(ds) ?? [];
+      const openTodos = dayTodoList.filter(t => t.状态 !== "已完成");
+      const hasOverdueTodo = ds < today && openTodos.length > 0;
+      out.push(<DayCell key={ds} ds={ds} dayNum={i} other={false} today={today} selected={ds === calSelected} anns={anns} cnt={cnt} todoCnt={openTodos.length} hasOverdueTodo={hasOverdueTodo} onPick={pickDay} onOpenTimeline={onOpenTimelineDay} />);
     }
     const filled = dow + dim;
     const rem = (7 - (filled % 7)) % 7;
@@ -200,6 +238,7 @@ export function ScheduleView(props: {
 
   return (
     <>
+      <CalendarTools date={calSelected} state={state} onOpenScheduleDraft={onConvertToSchedule}/>
       <div className="card">
         <div className="card-h">
           <h2><Icon name="cal" size={20} />{ui("日程", "Calendar")}</h2>
@@ -212,6 +251,7 @@ export function ScheduleView(props: {
             </div>
             <button className="icon-btn" style={{ width: 40, height: 40 }} onClick={() => { setJy(y); setJm(m + 1); setJd(calCursor.getDate()); setJumpOpen(true); }} title={ui("跳转到日期", "Go to date")}><Icon name="search" size={18} /></button>
             <button className="btn btn-sm btn-soft" onClick={() => { setCalCursor(new Date()); setCalSelected(today); }}>{ui("回到今天", "Return to today")}</button>
+            {onOpenTimelineDay && <button className="btn btn-sm btn-soft" onClick={() => onOpenTimelineDay(calSelected)} title={ui("在 24h 时间表查看选中日期", "Open selected date in 24h timeline")}><Icon name="clock" size={15} />{ui("24h 表", "24h")}</button>}
             <button className="btn btn-sm btn-primary" onClick={() => openModal("schedule")}><Icon name="plus" size={16} />{ui("新建日程", "New event")}</button>
           </div>
         </div>
@@ -237,15 +277,17 @@ export function ScheduleView(props: {
             <div className="agenda-list">
               {agenda.map(([ds, evs]) => (
                 <div className="agenda-day" key={ds}>
-                  <div className={"agenda-head" + (ds === today ? " is-today" : "")} onClick={() => pickDay(ds)}>
+                  <div className={"agenda-head" + (ds === today ? " is-today" : "")} onClick={() => pickDay(ds)} onDoubleClick={() => onOpenTimelineDay?.(ds)} title={onOpenTimelineDay ? ui("双击直达 24h 表", "Double-click to open 24h timeline") : undefined}>
                     <span className="agenda-date">{ds === today ? ui("今天", "Today") : fmtCn(ds)}</span>
                     <span className="agenda-lunar">{dayLabel(ds, anns)?.text ?? ""}</span>
                     <span className="agenda-cnt">{evs.length} 项</span>
+                    {onOpenTimelineDay && <button type="button" className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); onOpenTimelineDay(ds); }}>{ui("24h", "24h")}</button>}
                   </div>
                   <div className="list" style={{ marginTop: 8 }}>
                     {evs.map((x) => (
                       <div className="item" key={x.id}>
-                        <div className="item-main">
+                        <div className="item-main todo-row-clickable" role="button" tabIndex={0} onClick={() => setDetailTarget({ kind: "schedule", id: x.id })}
+                          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetailTarget({ kind: "schedule", id: x.id }); } }}>
                           <div className="item-title">{x.标题}</div>
                           <div className="item-sub"><Icon name="clock" size={14} /> {x.全天 ? ui("全天", "All day") : x.开始时间}{x.地点 ? " · " + x.地点 : ""}</div>
                         </div>
@@ -267,19 +309,59 @@ export function ScheduleView(props: {
             <div className="cal-grid">{monthCells(y, m)}</div>
           </>
         )}
-        {mode === "week" && <WeekView weekDays={weekDays} state={state} today={today} setCalSelected={setCalSelected} openModal={openModal} moveEvent={moveEvent} />}
+        {mode === "week" && <WeekView weekDays={weekDays} state={state} today={today} setCalSelected={setCalSelected} openModal={openModal} moveEvent={moveEvent} onOpenTimelineDay={onOpenTimelineDay} onInspectSchedule={(x) => setDetailTarget({ kind: "schedule", id: x.id })} />}
+        <div className="cal-lunar-weather-bar">
+          <div className="cal-lunar-info">
+            <Icon name="cal" size={14} />
+            <span>{lunarInfo.summary}</span>
+            {onOpenTimelineDay && <span className="muted cal-dbl-hint">{ui("· 双击日期进入 24h 表", "· Double-click a date for 24h view")}</span>}
+          </div>
+          <div className="cal-weather-box">
+            {weather.pref.enabled && selectedWeather && (
+              <span className="cal-weather-chip" title={`${weather.city.name} ${selectedWeather.date} 天气预报（Open-Meteo）`}>
+                <Icon name="cloud-sun" size={14} />
+                <strong>{weather.city.name}</strong>
+                <span>{selectedWeather.label} {selectedWeather.tempMin}°–{selectedWeather.tempMax}°C</span>
+                {selectedWeather.precipProb !== undefined && selectedWeather.precipProb > 0 && <small>降水 {selectedWeather.precipProb}%</small>}
+              </span>
+            )}
+            <select className="select cal-weather-city" aria-label={ui("天气城市", "Weather city")} value={weather.pref.enabled ? weather.pref.cityId : "off"}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === "off") weather.updatePref({ enabled: false });
+                else weather.updatePref({ enabled: true, cityId: v });
+              }}>
+              <option value="off">{ui("隐藏天气", "Hide weather")}</option>
+              {WEATHER_CITIES.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+        </div>
       </div>
 
       {(mode !== "agenda" || true) && (
         <div className="card">
-          <div className="card-h"><h2><Icon name="clock" size={20} />{calSelected === today ? "今天 · " : fmtCn(calSelected) + " · "}{list.length} {ui("个日程", " events")}</h2></div>
+          <div className="card-h">
+            <h2><Icon name="clock" size={20} />{calSelected === today ? "今天 · " : fmtCn(calSelected) + " · "}{list.length} {ui("个日程", " events")}{dayTodos.length > 0 ? ` · ${dayTodos.length} ${ui("个待办", " tasks")}` : ""}</h2>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {onOpenTimelineDay && <button type="button" className="btn btn-soft btn-sm" onClick={() => onOpenTimelineDay(calSelected)}><Icon name="clock" size={14} />{ui("在 24h 表查看", "Open in 24h")}</button>}
+              {onCreateTodo && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onCreateTodo({ date: calSelected })}><Icon name="plus" size={14} />{ui("添加待办", "Add task")}</button>}
+            </div>
+          </div>
           {list.length === 0 ? <Empty icon="cal" text={ui("这一天没有日程", "No events on this date")} /> : (
             <div className="list">
               {list.map((x) => (
                 <div className="item" key={x.id}>
-                  <div className="item-main">
+                  <div className="item-main todo-row-clickable" role="button" tabIndex={0} onClick={() => setDetailTarget({ kind: "schedule", id: x.id })}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetailTarget({ kind: "schedule", id: x.id }); } }}>
                     <div className="item-title">{x.标题}</div>
-                    <div className="item-sub"><Icon name="clock" size={14} /> {x.全天 ? ui("全天", "All day") : (x.开始时间 + (x.结束时间 ? " - " + x.结束时间 : ""))}{x.地点 ? " · " + x.地点 : ""}{x.备注 ? " · " + x.备注 : ""}</div>
+                    <div className="item-sub">
+                      <Icon name="clock" size={14} />{" "}
+                      {[
+                        x.全天 ? ui("全天", "All day") : [x.开始时间, x.结束时间].filter(Boolean).join(" - ") || ui("未定时间", "Untimed"),
+                        x.地点,
+                        x.备注,
+                      ].filter(Boolean).join(" · ")}
+                    </div>
                     {x.attachments && x.attachments.length > 0 && (
                       <div className="item-atts">
                         {x.attachments.map((a, i) => (
@@ -291,7 +373,7 @@ export function ScheduleView(props: {
                     )}
                   </div>
                   <button className="icon-btn" onClick={() => openModal("schedule", x.id)}><Icon name="edit" size={20} /></button>
-                  <button className="icon-btn danger" onClick={() => removeRecord("schedule", x.id)}><Icon name="trash" size={20} /></button>
+                  <button className="icon-btn danger" onClick={() => setPendingDeleteEvent(x)}><Icon name="trash" size={20} /></button>
                 </div>
               ))}
             </div>
@@ -300,15 +382,26 @@ export function ScheduleView(props: {
             <div className="day-todos">
               <div className="card-h" style={{ marginBottom: 10, marginTop: 16 }}><h2><Icon name="check" size={18} />当日待办（{dayTodos.length}）</h2></div>
               <div className="list">
-                {dayTodos.map((x) => (
-                  <div className="item" key={x.id}>
-                    <div className="item-main">
-                      <div className="item-title">{x.标题}</div>
-                      <div className="item-sub">{prioTag(x.优先级)}<Tag cls="tag-soft">{x.状态}</Tag></div>
+                {dayTodos.map((x) => {
+                  const loc = todoLocation(x);
+                  const tl = timingLabel(x.timing);
+                  return (
+                    <div className={"item" + (x.状态 === "已完成" ? " done" : "")} key={x.id}>
+                      {toggleTodo && <Checkbox done={x.状态 === "已完成"} onClick={() => toggleTodo(x.id)} />}
+                      <div className="item-main todo-row-clickable" role="button" tabIndex={0} onClick={() => setDetailTarget({ kind: "todo", id: x.id })}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetailTarget({ kind: "todo", id: x.id }); } }}>
+                        <div className="item-title">{x.标题}</div>
+                        <div className="item-sub">
+                          {tl && <Tag cls="tag-soft">{tl}</Tag>}
+                          {loc && <Tag cls="tag-soft tag-location"><Icon name="map-pin" size={11} /> {loc}</Tag>}
+                          {prioTag(x.优先级)}
+                          <Tag cls={x.状态 === "已完成" ? "tag-income" : "tag-soft"}>{x.状态}</Tag>
+                        </div>
+                      </div>
+                      <button className="icon-btn" onClick={() => openModal("todo", x.id)}><Icon name="edit" size={18} /></button>
                     </div>
-                    <button className="icon-btn" onClick={() => openModal("todo", x.id)}><Icon name="edit" size={18} /></button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -363,6 +456,41 @@ export function ScheduleView(props: {
             </div>
           </div>
         </div>
+      )}
+
+      {detailTarget && (() => {
+        const scheduleItem = detailTarget.kind === "schedule" ? state.schedule.find(x => x.id === detailTarget.id) : undefined;
+        const todoItem = detailTarget.kind === "todo" ? state.todo.find(x => x.id === detailTarget.id) : undefined;
+        if (!scheduleItem && !todoItem) return null;
+        return (
+          <RecordDetailModal
+            kind={detailTarget.kind}
+            schedule={scheduleItem}
+            todo={todoItem}
+            subtasks={todoItem ? state.todo.filter(t => t.parent_id === todoItem.id) : []}
+            onEdit={() => openModal(detailTarget.kind, detailTarget.id)}
+            onDelete={() => removeRecord(detailTarget.kind, detailTarget.id)}
+            onToggleTodo={todoItem && toggleTodo ? () => toggleTodo(todoItem.id) : undefined}
+            onOpenTimeline={onOpenTimelineDay}
+            onConvert={
+              scheduleItem && onCreateTodo
+                ? () => onCreateTodo(toTodoDraftFromSchedule(scheduleItem))
+                : todoItem && onConvertToSchedule
+                  ? () => onConvertToSchedule(toScheduleDraftFromTodo(todoItem))
+                  : undefined
+            }
+            onNotify={(m) => showToast(m)}
+            onClose={() => setDetailTarget(null)}
+          />
+        );
+      })()}
+      {pendingDeleteEvent && (
+        <DeleteConfirmDialog
+          title={ui("删除该日程？", "Delete this event?")}
+          description={`「${pendingDeleteEvent.标题}」将被移出日程列表（可在提示条中撤销）。`}
+          onConfirm={() => removeRecord("schedule", pendingDeleteEvent.id)}
+          onClose={() => setPendingDeleteEvent(null)}
+        />
       )}
     </>
   );

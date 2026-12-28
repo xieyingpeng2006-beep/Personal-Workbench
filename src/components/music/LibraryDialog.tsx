@@ -46,6 +46,29 @@ export function LibraryDialog({ title, children, onClose, locked = false }: {
   </div>, document.body);
 }
 
+export interface TrackInfo {
+  track: LibraryTrack; bytes: number; format: string; sample_rate?: number; bitrate?: number;
+  bit_depth?: number; channels?: number; sidecar: boolean; embedded: boolean; manual: boolean;
+}
+
+function AudioInfo({ track }: { track: LibraryTrack }) {
+  const [info, setInfo] = useState<TrackInfo | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void libraryInvoke<TrackInfo>("library_read_tags", { trackId: track.id, apply: false, keepEdits: true })
+      .then(details => { if (active && details?.track) setInfo(details); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [track.id]);
+  if (!info) return <p className="mp-library-file-path">{failed ? "暂时无法读取文件参数" : "正在读取文件参数…"}</p>;
+  return <p className="mp-library-file-path">{[info.format, (info.bytes / 1048576).toFixed(2) + " MiB",
+    info.sample_rate && info.sample_rate + " Hz", info.bit_depth && info.bit_depth + " bit",
+    info.bitrate && info.bitrate + " kbps", info.channels && info.channels + " 声道",
+    info.manual && "保留手动标签"].filter(Boolean).join(" · ")}<br />
+    文件歌词　{[info.sidecar && "外挂 LRC", info.embedded && "内嵌歌词"].filter(Boolean).join(" / ") || "无"}（手动绑定优先）</p>;
+}
+
 export interface LibraryMetadata { title: string; artists: string[]; album: string | null; coverToken?: string }
 
 export function LibraryMetadataEditor({ track, onSave, onClose }: {
@@ -85,6 +108,7 @@ export function LibraryMetadataEditor({ track, onSave, onClose }: {
   };
   return <LibraryDialog title="歌曲详细信息" onClose={onClose} locked={saving || picking}>
     <p className="mp-library-file-path">{track.canonical_path}</p>
+    <AudioInfo key={track.id} track={track} />
     <form className="library-metadata-form" onSubmit={event => { event.preventDefault(); void save(); }}>
       <div className="field"><label htmlFor="library-title">标题（Title）</label><input className="input" id="library-title" maxLength={512} disabled={saving} value={title} onChange={event => setTitle(event.target.value)} /></div>
       <div className="field"><label htmlFor="library-artists">歌手（Artist，每行一位）</label><textarea className="textarea" id="library-artists" disabled={saving} value={artists} onChange={event => setArtists(event.target.value)} rows={3} /></div>

@@ -1,9 +1,11 @@
 import { listSessionMemory, saveMemory } from "./db";
 import { addDays, money, monthStr, todayStr, type AppState } from "./types";
+import { todoLocation } from "./todoTiming";
 import type { ToolExecution } from "./agentMutations";
 import type { AgentMode } from "./agentWork";
 import { normalizeDate } from "./validation";
 import { reviewSummary } from "./reviewPrompt";
+import { allowedReviewCategories, isMemoryShareValid, isToolAllowed, type AgentPermissions, type RemoteTarget } from "./agentPermissions";
 
 export function freeSlots(
   state: AppState,
@@ -41,6 +43,13 @@ export function freeSlots(
     .map((hour) => `${String(hour).padStart(2, "0")}:00`);
 }
 
+export interface QueryPermissionContext {
+  permissions: AgentPermissions;
+  local: boolean;
+  target?: RemoteTarget;
+  profileMemoryEnabled?: boolean;
+}
+
 export async function executeAgentQuery(
   state: AppState,
   name: string,
@@ -48,22 +57,39 @@ export async function executeAgentQuery(
   mode: AgentMode,
   sessionId: string,
   language?: "en" | "zh",
+  permissionContext?: QueryPermissionContext,
 ): Promise<ToolExecution> {
+  if (permissionContext) {
+    const check = isToolAllowed(
+      name,
+      permissionContext.permissions,
+      permissionContext.local,
+      permissionContext.target,
+      permissionContext.profileMemoryEnabled ?? true,
+    );
+    if (!check.allowed) {
+      return { result: check.reason || "当前权限配置不允许执行此查询", undo_payload: null };
+    }
+  }
   const english = language === "en";
   const englishStatus: Record<string, string> = { 待办: "pending", 进行中: "in progress", 已完成: "done", 已取消: "cancelled" };
   let result: string;
   switch (name) {
-    case "get_review_summary":
+    case "get_review_summary": {
       if (args.period !== "week" && args.period !== "month") throw Error("请选择周报或月报");
-      result = reviewSummary(state, args.period);
+      const cats = permissionContext
+        ? allowedReviewCategories(permissionContext.permissions, permissionContext.local, permissionContext.target)
+        : undefined;
+      result = reviewSummary(state, args.period, todayStr(), cats);
       break;
+    }
     case "query_todo": {
       const titleCounts = new Map<string, number>();
       for (const item of state.todo) titleCounts.set(item.标题, (titleCounts.get(item.标题) ?? 0) + 1);
       const terms = typeof args.keyword === "string" ? args.keyword.normalize("NFKC").toLowerCase().trim().split(/\s+/u) : [];
       result =
         state.todo
-          .filter(item => terms.every(term => [item.标题, item.备注].some(value => value?.normalize("NFKC").toLowerCase().includes(term))))
+          .filter(item => terms.every(term => [item.标题, item.备注, todoLocation(item)].some(value => value?.normalize("NFKC").toLowerCase().includes(term))))
           .filter(
             (item) =>
               !args.status ||
@@ -72,9 +98,11 @@ export async function executeAgentQuery(
               item.状态 === args.status,
           )
           .map(
-            (item) =>
-              (english ? `- ${item.标题} (${item.优先级}/${englishStatus[item.状态] ?? item.状态}${item.截止日期 ? ", due " + item.截止日期 : ""})`
-                : `- ${item.标题}（${item.优先级}/${item.状态}${item.截止日期 ? "，截止" + item.截止日期 : ""}）`) + (titleCounts.get(item.标题)! > 1 ? " · ID " + item.id : ""),
+            (item) => {
+              const loc = todoLocation(item);
+              return (english ? `- ${item.标题} (${item.优先级}/${englishStatus[item.状态] ?? item.状态}${item.截止日期 ? ", due " + item.截止日期 : ""}${loc ? ", at " + loc : ""})`
+                : `- ${item.标题}（${item.优先级}/${item.状态}${item.截止日期 ? "，截止" + item.截止日期 : ""}${loc ? "，地点 " + loc : ""}）`) + (titleCounts.get(item.标题)! > 1 ? " · ID " + item.id : "");
+            },
           )
           .join("\n") || (english ? "No tasks" : "无待办");
       break;
@@ -143,10 +171,13 @@ export async function executeAgentQuery(
     case "search_memory": {
       const normalize = (value: string) => value.normalize("NFKC").toLowerCase();
       const words = normalize(String(args.关键词 ?? "")).trim().split(/\s+/u).filter(Boolean);
-      const rows = await listSessionMemory(mode, sessionId, true);
+      const allRows = await listSessionMemory(mode, sessionId, true);
+      const rows = permissionContext && !permissionContext.local
+        ? allRows.filter((row) => isMemoryShareValid(row, permissionContext.permissions, permissionContext.target))
+        : allRows;
       const matches = rows.filter(item => words.every(word => normalize(item.content).includes(word)));
       const limit = words.length ? 20 : 5;
-      result = matches.slice(0, limit).map(item => "- " + item.content).join("\n") || "无相关记忆";
+      result = matches.slice(0, limit).map(item => "- " + item.content).join("\n") || (permissionContext && !permissionContext.local ? "无已授权共享的相关记忆" : "无相关记忆");
       if (matches.length > limit) result += `\n共匹配 ${matches.length} 条，已显示前 ${limit} 条。`;
       break;
     }

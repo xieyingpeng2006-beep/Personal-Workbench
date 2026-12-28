@@ -11,6 +11,7 @@ const config = JSON.parse(readFileSync(join(project, "src-tauri/tauri.conf.json"
 
 it.each(["release", "tauri"])("the actual %s entry rejects frontend failure even with stale dist", (entry) => {
   const fixture = mkdtempSync(join(tmpdir(), "wb-release-gate-"));
+  let failed = false;
   try {
     mkdirSync(join(fixture, "dist"));
     mkdirSync(join(fixture, "scripts"));
@@ -29,22 +30,33 @@ it.each(["release", "tauri"])("the actual %s entry rejects frontend failure even
     const npmCli = process.env.npm_execpath;
     expect(npmCli, "run this check through npm test").toBeTruthy();
     const args = [npmCli!, "run", entry, "--", ...(entry === "tauri" ? ["build"] : [])];
-    const result = spawnSync(process.execPath, args, { cwd: fixture, encoding: "utf8", timeout: 30000,
-      env: { ...process.env, PATH: join(project, "node_modules/.bin") + delimiter + (process.env.PATH ?? ""), CI: "true", NO_COLOR: "1" },
+    // The real CLI invokes Cargo metadata and a nested npm run. On a busy Windows
+    // host the previous 30s deadline killed npm before its child released cwd.
+    const result = spawnSync(process.execPath, args, { cwd: fixture, encoding: "utf8", timeout: 90000, windowsHide: true,
+      env: { ...process.env, PATH: join(project, "node_modules/.bin") + delimiter + (process.env.PATH ?? ""), CI: "true", NO_COLOR: "1", CARGO_NET_OFFLINE: "true" },
     });
     const output = result.stdout + result.stderr;
-    expect(result.error).toBeUndefined();
+    expect(result.error, output).toBeUndefined();
     expect(result.status, output).not.toBe(0);
     expect(existsSync(join(fixture, "build-attempted")), output).toBe(true);
     expect(output).toContain("FRONTEND_BUILD_FAILED");
     expect(output).toMatch(/beforeBuildCommand.*(failed|non-zero|exit)/i);
     expect(existsSync(join(fixture, "src-tauri/target"))).toBe(false);
     expect(readFileSync(join(fixture, "dist/index.html"), "utf8")).toBe("STALE DIST MUST NOT BE PACKAGED");
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
     const target = resolve(fixture);
     if (dirname(target) !== resolve(tmpdir()) || !basename(target).startsWith("wb-release-gate-")) {
       throw new Error("Refusing to remove an unexpected fixture path");
     }
-    rmSync(target, { recursive: true, force: true });
+    try {
+      rmSync(target, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 });
+    } catch (error) {
+      // Do not mask the actual subprocess failure with a secondary cleanup error.
+      if (!failed) throw error;
+      console.warn("Could not remove release test fixture", error);
+    }
   }
-}, 45000);
+}, 105000);

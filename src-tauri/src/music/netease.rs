@@ -56,15 +56,15 @@ async fn json_with_trace(
     }
     #[cfg(debug_assertions)]
     let final_url = resp.url().clone();
-    let body = match resp.bytes().await {
+    let body = match crate::requests::read_limited_bytes(resp, 8 * 1024 * 1024).await {
         Ok(body) => body,
         Err(error) => {
             #[cfg(debug_assertions)]
             if let Some((operation, id)) = trace {
-                diagnostics::failure(operation, id, "响应体未完整读取");
+                diagnostics::failure(operation, id, "响应体读取失败或超限");
             }
             response::status(status)?;
-            return Err(request_error(error));
+            return Err(response::error("invalid_response", &error));
         }
     };
     #[cfg(debug_assertions)]

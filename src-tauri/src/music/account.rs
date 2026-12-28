@@ -30,25 +30,24 @@ pub(super) fn parse_cookie_map(raw: &str) -> Result<serde_json::Value, String> {
     }
 }
 
-pub(super) fn read_cookie_map(app: &tauri::AppHandle) -> Result<serde_json::Value, String> {
-    let raw = crate::files::read_optional(&cookie_file(app)?)?.unwrap_or_default();
-    parse_cookie_map(&raw)
-}
-
 pub(super) async fn read_cookie(
     app: &tauri::AppHandle,
     platform: &str,
 ) -> Result<Option<String>, String> {
     let value = store::read(app, platform).await?;
+    Ok(media_cookie(platform, &value))
+}
+
+pub(super) fn media_cookie(platform: &str, value: &str) -> Option<String> {
     let value = value.trim();
     if value.is_empty() {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(if platform != "netease" || value.contains('=') {
+    Some(if platform != "netease" || value.contains('=') {
         value.to_string()
     } else {
         format!("MUSIC_U={value}")
-    }))
+    })
 }
 
 pub(super) async fn set_music_cookie_impl(

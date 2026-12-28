@@ -215,7 +215,7 @@ export function readLocalContext(): LocalContext {
   } catch { return 4096; }
 }
 
-export const asksForLocalRoute = (question: string) => /(?:请勿|不要|禁止|无需|不用|别|不)\s*(?:联网|上网|用\s*API|调用\s*API|用云端)|仅本地|只在本地|\b(?:offline only|local only|do not (?:browse|use the cloud)|don't (?:browse|use the cloud))\b/i.test(question);
+export const asksForLocalRoute = (question: string) => /(?:请勿|不要|禁止|无需|不用|别|不)\s*(?:联网|上网|用\s*API|调用\s*API|用云端)|仅本地|只在本地|只用本地|离线回答|\b(?:offline only|local only|do not (?:browse|use the cloud)|don't (?:browse|use the cloud))\b/i.test(question);
 
 export function autoChatCapability(question: string, attachments: { kind?: string; cloudFileId?: string }[]): "web" | "image" | "document" | "api" | undefined {
   if (asksForLocalRoute(question)) return;
@@ -234,7 +234,7 @@ export function apiChatHistory(history: ModelMessage[], route: string) {
     if (scope === route) return [wire];
     if (wire.role !== "user" && wire.role !== "assistant") return [];
     const text = modelText(wire.content);
-    return text ? [{ role: wire.role, content: text }] : [];
+    return text ? [{ role: wire.role, content: text, ...(Array.isArray(wire._permScope) ? { _permScope: wire._permScope } : {}) }] : [];
   });
 }
 
