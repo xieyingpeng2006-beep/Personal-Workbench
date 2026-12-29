@@ -8,12 +8,34 @@
 
 <p align="center">
   <a href="#download">Windows 与 macOS 下载</a> ·
+  <a href="#preview">界面预览</a> ·
   <a href="#try">试用助手</a> ·
   <a href="#privacy">数据与备份</a> ·
   <a href="https://github.com/xieyingpeng2006-beep/Hourchord-Android">Android 版</a>
 </p>
 
 早上打开「今日」，先看会议和待办。工作时，按 Markdown 计划逐项勾选任务，把进度写回文件。晚上打开账本查看本周开销，或让助手按你授权的范围生成周报。时弦把这些记录保存在本机，桌面上还可以留一只会随操作变化的鲸鱼娘。
+
+<a id="preview"></a>
+## 界面预览
+
+**示例场景 · 筹备一场夏日摄影展**
+
+以下截图来自 Windows v0.2.0 的实际前端界面，在隔离浏览器中运行。日程、任务和账目均为模拟数据，未连接个人数据库或在线账号。点击图片可查看原图。
+
+[![今日工作台，展示早间简报、摄影展日程和三件待办](docs/screenshots/today.png)](docs/screenshots/today.png)
+
+早上打开「今日」，可以看到当天的 5 个日程和 3 件待办。切换到周视图查看布展前后的空档，再到看板核对海报和图注的进度。
+
+| 一周时间安排 | 待办看板 |
+| :---: | :---: |
+| [![24 小时周视图，周三上午布展、下午校样](docs/screenshots/week.png)](docs/screenshots/week.png) | [![待办看板，按待办、进行中和已完成分列](docs/screenshots/board.png)](docs/screenshots/board.png) |
+
+「资金」按分类汇总支出，显示本月预算用了多少。在助手里输入「安排明天下午三点开会」，可以先核对日期和时间，再确认或取消。
+
+| 月度预算与支出 | 本地助手 · 日程确认卡 |
+| :---: | :---: |
+| [![资金页，本月支出分类和预算进度](docs/screenshots/finance.png)](docs/screenshots/finance.png) | [![本地助手识别会议安排，在写入前显示确认卡](docs/screenshots/assistant.png)](docs/screenshots/assistant.png) |
 
 <a id="download"></a>
 ## 下载与安装
